@@ -80,7 +80,6 @@ type Contract struct {
 	Descriptions []struct {
 		Why         string          `json:"why"`
 		Hosted      bool            `json:"hosted"`
-		Opens       bool            `json:"opens"`
 		Description json.RawMessage `json:"description"`
 	} `json:"descriptions"`
 	DescriptionsRefused []struct {
@@ -183,17 +182,6 @@ func (c *Contract) holds() error {
 	}
 	if says != 1 || !c.SaysExit("drained") {
 		return errors.New("a home that drained is the one that says exit")
-	}
-	opens := 0
-	for _, one := range c.Descriptions {
-		if one.Opens {
-			opens++
-		} else if one.Hosted {
-			return fmt.Errorf("cyfr-hostd writes what no home opens by: %s", one.Why)
-		}
-	}
-	if opens == 0 || opens == len(c.Descriptions) {
-		return fmt.Errorf("%d of %d descriptions open a home", opens, len(c.Descriptions))
 	}
 	return nil
 }

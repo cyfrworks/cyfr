@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { AGAIN_MS, People, SOON_MS } from "../src/people.ts";
+import { People } from "../src/people.ts";
+import { AGAIN_MS, SOON_MS } from "../../shared/src/names.ts";
 import { greeting } from "../src/welcome.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { type Page, page, settle } from "./page.ts";

@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use arca::{ReadTx, ScopedRead, StoreError};
-use prima::answer::{self, Piece};
+use prima::answer;
 use prima::json::{self, Document, Value};
+use prima::piece::of_text;
 use prima::task::BoxFuture;
 use prima::{Operation, Refusal, RunId, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
@@ -20,8 +21,9 @@ use crate::runs::{Answered, Origin, RUN_ENDED, RUN_EVENTS, RunEnd, RunState, Run
 use crate::watch::{Look, watch};
 use crate::{Opus, runs};
 
-/// The least room a piece of what a run returned is read in.
-const LEAST_ROOM: usize = 1024;
+/// The least room the first piece of what a run returned has, however much
+/// describes the run.
+const LEAST_ROOM: usize = answer::TO_A_TURN / 4;
 /// The most runs one answer lists, and how many things of a run are read at
 /// once.
 const AT_ONCE: u64 = 50;
@@ -164,18 +166,23 @@ impl RunHandlers for Opus {
             let view = opus.runs().get(&rows, args.run)?.ok_or(runs::NOT_FOUND)?;
             opus.lately.notes(&rows, args.run, tx.now().0)?;
             drew_on!(call, view);
-            let input = input(&call, &rows, args.run)?;
-            let uncertain = view.uncertain_posts.iter().take(POSTS);
+            // What describes the run comes with the first piece of what it returned
+            // alone, so that the pieces after it always have room.
+            let is_first = args.from.unwrap_or_default() == 0;
+            let posts = if is_first { POSTS } else { 0 };
+            let uncertain = view.uncertain_posts.iter().take(posts);
             let uncertain = uncertain.map(|post| run::Uncertain {
                 op: post.op.clone(),
                 key: post.key.clone(),
             });
             let uncertain = uncertain.collect();
+            let input = input(&call, &rows, args.run)?.filter(|_| is_first);
             let returned = match &view.state {
                 RunState::Ended(RunEnd::Completed(output)) => Some(json::write(output)),
                 _ => None,
             };
-            let changes = view.changes.as_deref().map(Document::parse).transpose();
+            let changes = view.changes.as_deref().filter(|_| is_first);
+            let changes = changes.map(Document::parse).transpose();
             let changes = changes.map_err(|_| rows::CORRUPT)?;
             let mut answer = RunGetAnswer::Run {
                 run: run::Run {
@@ -188,16 +195,11 @@ impl RunHandlers for Opus {
                 next: None,
                 uncertain,
             };
-            // What else is said of a run may be long as well. Where that leaves
-            // it little, a turn is told the beginning of it all.
-            let left = answer::TO_A_TURN.checked_sub(answer::bytes(&answer));
-            let room = left.filter(|room| *room >= LEAST_ROOM);
-            let room = room.unwrap_or(answer::TO_A_TURN);
+            let left = answer::TO_A_TURN.saturating_sub(answer::bytes(&answer));
             let RunGetAnswer::Run { output, next, .. } = &mut answer;
             if let Some(text) = returned {
-                let (Piece::Text(piece) | Piece::Base64(piece), goes_on) =
-                    answer::piece(text.as_bytes(), args.from, room)?;
-                (*output, *next) = (Some(piece), goes_on);
+                let (piece, goes_on) = of_text(&text, args.from, left.max(LEAST_ROOM))?;
+                (*output, *next) = (Some(piece.to_owned()), goes_on);
             }
             Ok(answer)
         }))
@@ -214,13 +216,11 @@ impl RunHandlers for Opus {
                 open: args.open.unwrap_or_default(),
                 most: AT_ONCE + 1,
             };
-            let mut views = rows::views(&rows, &listed)?;
-            let more = views.len() as u64 > AT_ONCE;
-            views.truncate(AT_ONCE as usize);
+            let views = rows::views(&rows, &listed)?;
+            // That there is more says that the next one is there too.
             for view in &views {
                 drew_on!(call, view);
             }
-            let next = views.last().filter(|_| more).map(|view| view.id);
             let runs = views.into_iter().map(|view| {
                 let input = input(&call, &rows, view.id)?;
                 Ok(run::Run {
@@ -228,7 +228,10 @@ impl RunHandlers for Opus {
                     ..view.into()
                 })
             });
-            let runs = runs.collect::<Result<_, StoreError>>()?;
+            let runs = runs.collect::<Result<Vec<run::Run>, StoreError>>()?;
+            let room = answer::room(call.execution().is_some());
+            let (runs, more) = answer::page(runs, AT_ONCE as usize, room);
+            let next = runs.last().filter(|_| more).map(|run| run.run);
             Ok(RunListAnswer::Runs { runs, next })
         }))
     }

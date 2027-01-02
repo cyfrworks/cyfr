@@ -122,7 +122,7 @@ pub(crate) fn is_function(name: &str) -> bool {
         Some((from, function)) => (Some(from), function),
         None => (None, name),
     };
-    prima::form::is_name(name) && from.is_none_or(interface) && is_label(function)
+    prima::entry::is_function_name(name) && from.is_none_or(interface) && is_label(function)
 }
 
 fn text(value: &Value) -> Reads<&str> {
@@ -355,7 +355,7 @@ mod tests {
             });
             prima::op::read::<FeedSetArgs>(&args.to_string()).is_ok()
         };
-        let most = prima::form::MAX_NAME_CHARS;
+        let most = prima::entry::MAX_FUNCTION_CHARS;
         assert_eq!((run(most), run(most + 1)), (true, false));
         assert!(feed(NAME_BYTES, most));
         assert!(!feed(NAME_BYTES + 1, most) && !feed(NAME_BYTES, most + 1));

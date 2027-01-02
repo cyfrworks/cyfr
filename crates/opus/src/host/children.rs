@@ -157,7 +157,7 @@ impl Opus {
             return invalid("Name the child as the dependency is named: r:publisher.name:version.");
         };
         let function = &child.function;
-        let called = prima::form::is_name(function)
+        let called = prima::entry::is_function_name(function)
             && function.contains('#')
             && !function.contains(char::is_control);
         if !called {

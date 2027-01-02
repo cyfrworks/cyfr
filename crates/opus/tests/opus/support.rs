@@ -6,14 +6,13 @@
 
 #![allow(dead_code, reason = "each test file plays the parts it needs")]
 
-use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::net::IpAddr;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use arca::testkit::opening_in;
@@ -21,25 +20,21 @@ use arca::{AthanorRead, FileStanding, Lane, LeaseKeeper, Quota};
 use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use compendium::testkit::FakeBuilds;
 use compendium::{Acted, Compendium, Shipped};
-use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
+use opus::ops::{RunHandlers, RunStart, RunStartAnswer};
 use opus::ports::{Called, LocusDial};
 pub use opus::testkit::locus::runtime::Runtime;
 pub use opus::testkit::locus::worker::*;
-use opus::testkit::{Hosts, Papers, Tools};
+use opus::testkit::{Hosts, Papers};
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
 use prima::json::Value;
 use prima::locus::host_api::Callback;
-use prima::task::BoxFuture;
 use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq, ThreadId};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
 use sanctum::testing::{
     Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Outside, Parts, alice,
     athanor_kept, athanor_of, bob, person,
 };
-use sanctum::{
-    Caller, Custody, Foundation, Handlers, Outcome, RawCall, RawSubject, Sanctum, Subscribe,
-    Subscription,
-};
+use sanctum::{Caller, Custody, Foundation, Outcome, RawCall, RawSubject, Sanctum};
 use serde_json::json;
 use serde_json::value::to_raw_value;
 use wit_component::{
@@ -164,79 +159,6 @@ impl sanctum::ExecutionFences for RunFences {
     }
 }
 
-/// What a test's tool server does of the next call.
-pub enum Served {
-    /// Answers this, having read these scopes.
-    Returns(&'static str, Vec<ScopeId>),
-    /// Refuses so, having read these scopes.
-    Refuses(Refusal, Vec<ScopeId>),
-    /// Is asked, and never answers.
-    Stalls,
-}
-
-/// Whoever answers `toolserver.call` in a test's home. The Gate admits each
-/// call first, as it does in any home. Clones are the same servers.
-#[derive(Clone, Default)]
-pub struct Servers(Arc<Serving>);
-
-#[derive(Default)]
-struct Serving {
-    sanctum: OnceLock<Weak<Sanctum>>,
-    script: Mutex<VecDeque<Served>>,
-    asked: Mutex<Vec<String>>,
-}
-
-impl Servers {
-    pub fn then(&self, served: Served) {
-        self.0.script.lock().unwrap().push_back(served);
-    }
-
-    /// The tool of every call that was admitted, in order.
-    pub fn asked(&self) -> Vec<String> {
-        self.0.asked.lock().unwrap().clone()
-    }
-}
-
-impl Handlers for Servers {
-    fn call(&self, call: sanctum::Dispatch) -> BoxFuture<'_, Outcome> {
-        Box::pin(async move {
-            let sanctum = self.0.sanctum.get().and_then(Weak::upgrade).unwrap();
-            let serving = self.0.clone();
-            let answered = sanctum.gate().answer::<ToolserverCall>(
-                &call.caller,
-                call.raw,
-                |call| {
-                    Box::pin(async move {
-                        serving.asked.lock().unwrap().push(call.args().tool.clone());
-                        let next = serving.script.lock().unwrap().pop_front();
-                        match next.expect("the test says what its server does") {
-                            Served::Returns(content, read) => {
-                                read.into_iter().for_each(|scope| call.drew_on(scope));
-                                Ok(ToolserverCallAnswer::Returned {
-                                    content: content.to_owned(),
-                                    cut: false,
-                                    failed: false,
-                                })
-                            }
-                            Served::Refuses(why, read) => {
-                                read.into_iter().for_each(|scope| call.drew_on(scope));
-                                Err(why)
-                            }
-                            Served::Stalls => std::future::pending().await,
-                        }
-                    })
-                },
-                sanctum::unrepeatable,
-            );
-            answered.await
-        })
-    }
-
-    fn subscribe(&self, _: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>> {
-        unreachable!("a run opens no stream")
-    }
-}
-
 /// Where a test's browser is.
 pub const ORIGIN: &str = "https://home.example";
 
@@ -286,8 +208,6 @@ pub struct Home {
     pub papers: Papers,
     /// Opus as a home opens it, whose runs reach the files it keeps itself.
     bare: Opus,
-    /// The servers whose tools its runs call.
-    pub servers: Servers,
     /// What the threads of its people are called.
     pub threads: Threads,
     /// The store's clock, which a test moves by hand.
@@ -392,7 +312,7 @@ impl Home {
     ) -> (Self, Option<sanctum::Caller>) {
         let clock = arca::testkit::clock();
         let tasks = Arc::new(sanctum::testing::Inline::default());
-        let (servers, threads) = (Servers::default(), Threads::default());
+        let threads = Threads::default();
         let turns = sanctum::testing::Fences::default();
         let parts = Parts {
             clock: clock.clone(),
@@ -401,7 +321,6 @@ impl Home {
                 Catalog::default(),
             ))),
             custody: teller,
-            handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
             definitions: Arc::new(opus::ports::DefinitionTable {
                 egress: egress.clone(),
@@ -431,8 +350,6 @@ impl Home {
             }
         };
         let sanctum = Arc::new(sanctum);
-        let kept = servers.0.sanctum.set(Arc::downgrade(&sanctum));
-        assert!(kept.is_ok());
         let papers = Papers::new(sanctum.store());
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(NoQuota);
@@ -465,8 +382,7 @@ impl Home {
         let opus = hosts.clone().under(egress);
         let opus = opus.opus(sanctum.clone(), compendium.clone(), endpoint);
         let bare = opus;
-        let opus = Tools::named(&["toolserver.call"]).of(&papers.of(&bare));
-        let opus = Arc::new(opus);
+        let opus = Arc::new(papers.of(&bare));
         let home = Self {
             sanctum,
             compendium,
@@ -477,7 +393,6 @@ impl Home {
             turns,
             papers,
             bare,
-            servers,
             threads,
             clock,
             tasks,

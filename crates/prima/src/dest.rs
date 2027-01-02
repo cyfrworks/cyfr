@@ -6,6 +6,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use serde::de::IntoDeserializer;
+use serde::de::value::{self, StrDeserializer};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::op::{Bounded, OutOfBounds, check_each, check_integer, check_len, check_text};
@@ -133,6 +135,12 @@ impl Method {
             Self::Delete => "DELETE",
             Self::Options => "OPTIONS",
         }
+    }
+
+    /// The one `word` spells, in just that spelling.
+    pub fn parse(word: &str) -> Option<Self> {
+        let word: StrDeserializer<'_, value::Error> = word.into_deserializer();
+        <Self as Deserialize>::deserialize(word).ok()
     }
 }
 

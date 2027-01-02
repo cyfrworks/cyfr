@@ -50,6 +50,7 @@ pub mod channel {
             fresh: Some(::prima::op::Fresh::ChannelPairing),
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[("label", "Name")],
@@ -126,6 +127,7 @@ pub mod channel {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -218,6 +220,7 @@ pub mod channel {
             fresh: Some(::prima::op::Fresh::ChannelPairing),
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "bot",
@@ -305,6 +308,7 @@ pub mod channel {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "channel",
@@ -389,6 +393,7 @@ pub mod channel {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::ByArguments,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "channel",

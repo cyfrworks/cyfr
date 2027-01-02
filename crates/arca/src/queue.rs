@@ -92,7 +92,7 @@ impl<J> Queue<J> {
             Slot::Lease => &mut lanes.lease,
             Slot::Ships => &mut lanes.ships,
             Slot::Lane(Lane::Control) => &mut lanes.control,
-            Slot::Lane(Lane::Normal) => &mut lanes.normal,
+            Slot::Lane(Lane::Room | Lane::Normal) => &mut lanes.normal,
             Slot::Lane(Lane::Audit) if is_full => return Err(Refused::Full),
             Slot::Lane(Lane::Audit) => &mut lanes.audit,
         };
@@ -128,7 +128,7 @@ impl<J> Queue<J> {
             Slot::Lease => &lanes.lease,
             Slot::Ships => &lanes.ships,
             Slot::Lane(Lane::Control) => &lanes.control,
-            Slot::Lane(Lane::Normal) => &lanes.normal,
+            Slot::Lane(Lane::Room | Lane::Normal) => &lanes.normal,
             Slot::Lane(Lane::Audit) => &lanes.audit,
         };
         let first = waiting.front().map(|(since, _)| since.elapsed());

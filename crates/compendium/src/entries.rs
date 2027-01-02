@@ -16,7 +16,7 @@ use prima::words::{counted, in_words};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision, ScopeSet};
 use sanctum::Admitted;
 use sanctum::asking::{About, Doing, Leave};
-use sanctum::cards::{Code, Fact, ToolVersion};
+use sanctum::cards::{Code, Fact, LINE_NOT_SHOWN, ToolVersion};
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
@@ -24,6 +24,7 @@ use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Files};
 use crate::defaults::{Elsewhere, Moved, Others, STILL, Sends};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
+use crate::handlers::FOUND;
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
@@ -87,7 +88,7 @@ pub struct EntryView {
     pub manifest: Digest,
     pub description: String,
     pub provenance: Provenance,
-    /// A reagent's functions, as `prima::form` reads them.
+    /// A reagent's functions, as `json_form.json` notes them.
     pub functions: Option<json::Value>,
 }
 
@@ -358,7 +359,7 @@ impl Entries {
             let cards = core.sanctum.cards();
             let asked = match cards.turn(tx, &op, asks.clone()) {
                 // How many facts there is room for the card alone knows.
-                Err(why) if why.reason.as_str() == "line_not_shown" => {
+                Err(why) if why.reason == LINE_NOT_SHOWN => {
                     asks.facts.retain(|fact| fact.label != STILL);
                     cards.turn(tx, &op, asks)?
                 }
@@ -432,8 +433,8 @@ impl Entries {
 
     /// Removes an entry: its versions, its source and its builds.
     pub async fn remove(&self, op: Admitted<EntryRemove>) -> Result<Acted<EntryRef>, Refusal> {
-        let core = self.core.clone();
-        let removed = self.core.store().write(Lane::Normal, move |tx| {
+        let (core, lane) = (self.core.clone(), op.lane());
+        let removed = self.core.store().write(lane, move |tx| {
             let grant = op.enter(tx)?;
             let (rows, entry) = (tx.athanor(&grant), op.args().entry.clone());
             if entry.version().is_some() {
@@ -1007,7 +1008,6 @@ pub(crate) fn search(
     kind: Option<EntryKind>,
     after: Option<&EntryRef>,
 ) -> Result<(Vec<rows::Found>, Option<rows::Found>), Refusal> {
-    const PAGE: usize = 50;
     let words = text.unwrap_or_default().to_lowercase();
     let words: Vec<&str> = words.split_whitespace().collect();
     let matches = |found: &rows::Found| {
@@ -1018,12 +1018,12 @@ pub(crate) fn search(
     let mut at = after.map(EntryRef::to_string).unwrap_or_default();
     let mut found = Vec::new();
     loop {
-        let page = rows::entries(rows, &at, number(PAGE as u64)?)?;
-        let last = page.len() < PAGE;
+        let page = rows::entries(rows, &at, number(FOUND as u64)?)?;
+        let last = page.len() < FOUND;
         for entry in page {
             at = entry.entry.to_string();
             if matches(&entry) {
-                if found.len() == PAGE {
+                if found.len() == FOUND {
                     return Ok((found, Some(entry)));
                 }
                 found.push(entry);

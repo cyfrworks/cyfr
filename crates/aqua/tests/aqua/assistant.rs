@@ -1731,6 +1731,29 @@ async fn no_note_is_ever_taken_for_one_that_was_thrown_away() {
     assert_eq!(again, [r#"{"added":{"note":"1"}}"#; 2]);
 }
 
+/// A turn is told which note is too long for it and how long it is, and where
+/// the next page begins.
+#[tokio::test]
+async fn a_turn_is_told_of_a_note_too_long_for_it_and_reads_on() {
+    let script = Scripted::default()
+        .then(ended(&calls("note-list", "{}")))
+        .then(ended(&says("One is long.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let long = "\u{1f30a}".repeat(8_192);
+    let note = json!({ "at": 1, "body": long, "by": "person", "note": "7" });
+    let answer = json!({ "notes": { "next": "7", "notes": [note] } });
+    home.tool_says(&answer, ScopeSet::new());
+    home.say("k1", "What do I know?").await;
+    home.carry().await;
+    let told = prima::json::write(&home.runs.started()[1].input);
+    let row = r#"{\"at\":1,\"by\":\"person\",\"left_out\":{\"body\":32770},\"note\":\"7\"}"#;
+    assert!(
+        told.contains(row) && told.contains(r#"\"next\":\"7\""#),
+        "{told}"
+    );
+}
+
 /// However long what they wrote is, whoever asks for a list is sent each page of
 /// it, and comes to the last.
 #[tokio::test]

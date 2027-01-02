@@ -440,6 +440,38 @@ async fn offers_are_listed_a_page_at_a_time() {
     assert_eq!(page(next.as_deref()).await, (made[16..].to_vec(), None));
 }
 
+/// As many as one frame holds, where each says as much as an offer may: the rest
+/// are on the next page, and none is missing.
+#[tokio::test]
+async fn offers_of_long_names_are_on_as_many_pages_as_they_need() {
+    let home = Home::new().await;
+    let (mut made, mut paths) = (Vec::new(), Vec::new());
+    for nth in 0..32_u8 {
+        let last = char::from(b'A' + nth % 26);
+        let path = format!("data/{nth}/{}{last}", "\"".repeat(239));
+        home.writes(home.sender, &path, &"x".repeat(100)).await;
+        paths.push(path);
+    }
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    for _ in 0..16 {
+        made.push(home.offers(&paths).await);
+    }
+    made.reverse();
+    let (mut listed, mut pages, mut args) = (Vec::new(), 0, json!({ "thread": home.thread }));
+    loop {
+        let page = home.ask(home.recipient, "offers", args.clone()).await;
+        assert!(prima::answer::bytes(&page) <= prima::answer::TO_A_PERSON + 128);
+        pages += 1;
+        let offers = page["offers"]["offers"].as_array().unwrap().iter();
+        listed.extend(offers.map(|it| it["offer"].as_str().unwrap().to_owned()));
+        match page["offers"]["next"].as_str() {
+            Some(next) => args["before"] = next.into(),
+            None => break,
+        }
+    }
+    assert_eq!((listed, pages), (made, 2));
+}
+
 /// Files offered in the thread two people have between them, which closes for
 /// both as either is let in no more. What the home does about that by itself
 /// has not begun.

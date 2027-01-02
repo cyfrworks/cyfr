@@ -13,11 +13,10 @@
 //! A file here has the calls of one kind: `life` an attempt from its claim
 //! to its close, `egress` where it sends requests, `secrets` what of a
 //! credential it is shown, `questions` what it asks its person, `children`
-//! the runs it starts, `tools` the operations it calls, `storage` the files
-//! it reaches, and `events` what it says. `aloud` is what it says where
-//! others read, and `shown` what the teller looks at before a card shows it.
+//! the runs it starts, `tools` the operations it asks for, `storage` the files
+//! it reaches, and `events` what it says. `shown` is what the teller looks at
+//! before a card shows it.
 
-mod aloud;
 mod children;
 mod egress;
 mod events;
@@ -26,7 +25,7 @@ mod questions;
 mod secrets;
 mod shown;
 pub(crate) mod storage;
-pub(crate) mod tools;
+mod tools;
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -61,7 +60,6 @@ use compendium::described;
 
 use shown::{Guard, Looked, Unasked};
 
-pub use aloud::{Aloud, Spoken};
 pub(crate) use events::{MAX_EVENTS, Unsaid};
 pub(crate) use life::deliverable;
 
@@ -728,7 +726,7 @@ impl Opus {
             Callback::QuestionWait => self.question_wait(&of, &call.args).await,
             Callback::AdmitChild => self.admit_child(of, &call.args).await,
             Callback::ReleaseChild => self.release_child(of, &call.args).await,
-            Callback::ToolCall => self.tool_call(of, &call.args, &call.gone).await,
+            Callback::ToolCall => self.tool_call(of, &call.args).await,
             Callback::Storage => self.stored(of, &call.args).await,
             // A worker service's reports come under its own key.
             Callback::RunnerExited | Callback::ReportEvents => unread(),

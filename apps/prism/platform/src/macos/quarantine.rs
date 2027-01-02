@@ -7,6 +7,8 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::rights::KEEPS_NONE;
+
 #[expect(unsafe_code, reason = "a file's attributes are the system's to set")]
 unsafe extern "C" {
     fn setxattr(
@@ -22,7 +24,7 @@ unsafe extern "C" {
 const NAME: &CStr = c"com.apple.quarantine";
 
 /// The mark a browser puts on what it saves: that it was downloaded, when,
-/// and by which program.
+/// and by which program. A disk that keeps no such mark has none, as with a browser.
 #[expect(unsafe_code, reason = "a file's attributes are the system's to set")]
 pub fn came_from_elsewhere(path: &Path) -> io::Result<()> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -41,8 +43,15 @@ pub fn came_from_elsewhere(path: &Path) -> io::Result<()> {
         )
     };
     if ended == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+        return Ok(());
+    }
+    match io::Error::last_os_error() {
+        why if why
+            .raw_os_error()
+            .is_some_and(|it| KEEPS_NONE.contains(&it)) =>
+        {
+            Ok(())
+        }
+        why => Err(why),
     }
 }

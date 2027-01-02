@@ -14,10 +14,10 @@ Prima holds the shared types, grammars, codecs, and pure functions that multiple
 - `Secret<T>` and constant-time comparison helpers.
 - Canonical JSON (RFC 8785), base64 and digest rules, and strict JSON wire parsing rules.
 - The network address policy, destination grammar, placement grammar, and egress rules.
-- Signing domains, MAC and seal codecs, and wire types for the Locus, Teller, device, link, and MCP protocols.
+- Signing domains, MAC and seal codecs, and wire types for the Locus, Teller, device, and link protocols.
 - `Pointing`: what a person picked out on a canvas, as a message carries it.
-- Entry-reference, version-ordering, path-safety, and manifest-limit grammars.
-- The five distinct limit types.
+- Entry-reference, version-ordering, and path-safety grammars.
+- The types of how much may be held at once and how deep calls may nest.
 
 **Never owns**
 
@@ -36,7 +36,7 @@ Prima sits at the base of the Rust workspace and allows no I/O or upward depende
 | Layer | Layer 0 |
 | Language | Rust |
 | Linked into | `cyfrd`, `cyfr-teller`, `cyfr-runner`, and Prism's native host through `prism-host` |
-| Allowed dependencies | `serde`, `serde_json`, `sha2`, `sha1` (for a WebSocket's opening alone, by the feature `websocket`, which `emissary` and `prism-host` turn on and the teller does not), `hmac`, `aes-gcm`, `hkdf`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
+| Allowed dependencies | `serde`, `serde_json`, `sha2`, `sha1` (for a WebSocket's opening alone, by the feature `websocket`, which `emissary` and `prism-host` turn on and the teller does not), `hmac`, `aes-gcm`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
 | Forbidden dependencies | Any workspace crate, `tokio`, `std::fs`, `std::net` sockets, `std::env`, `std::time::{SystemTime, Instant}`, `getrandom`, `tracing` |
 | Unsafe code | `#![forbid(unsafe_code)]` |
 | Enforcement | `clippy.toml` disallowed types and methods; workspace manifest check |
@@ -170,15 +170,12 @@ Heap allocation (`Box<T>`) keeps secret bytes at a single memory address so movi
 
 ### 3.4 Limits
 
-Five distinct types separate per-work limits, platform bounds, capacity caps, nesting depth, and cumulative budgets, with no conversions between them:
+Two limits that are read in more than one place have a type each, and neither converts to the other:
 
 | Type | Meaning | Zero | Absent |
 |---|---|---|---|
-| `ResourceLimit` | Resource cap for one unit of work | Refused at declaration | Platform default |
-| `PlatformCeiling` | Maximum value any limit may request | Not representable | Not representable |
 | `CapacityCeiling` | Concurrent usage limit for a person or home | Nothing may start | Explicitly unlimited |
 | `DepthCap` | Maximum call-chain nesting depth | No child calls permitted | Not representable |
-| `InvocationBudget` | Total cumulative spend for one root invocation | Exhausted (nothing left) | Explicitly unlimited |
 
 ### 3.5 Pointing
 
@@ -234,8 +231,8 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `placement` | `Placement`: where in a request a credential goes, and whether a request fills that place itself | `placements.json` |
 | `mac`, `seal` | HMAC-derived keys, AES-256-GCM envelopes, and wire headers | `worker_auth.json` |
 | `locus::{stream, identity}` | The home's stream to its Locus: frames, hello, fencing, and the credit ledger both ends hold each other to; and the Loci a home takes for its own | `locus_stream.json`, `locus_homes.json` |
-| `locus::{worker, host_api, builds, backends, pool, roles, keeper}` | Locus wire types and codecs | `worker_api.json`, `host_api.json`, `authority_wire.json`, `instance_wire.json`, `locus_builds.json`, `locus_backends.json`, `locus_pool.json`, `locus_roles.json`, `keeper_protocol.json` (reserved names and bounds) |
-| `locus::recipient` | Who a disclosed value is sealed to: what the Locus signs for a key, and what the value is bound to | `host_api.json`, `locus_backends.json` |
+| `locus::{worker, host_api, authority, envelope, instance, pool}` | What the home, its Locus's runtime, and a runner read alike. The wires of builds and of the backends are Opus's alone ([opus.md](opus.md) §4.11) | `worker_api.json`, `host_api.json`, `authority_wire.json`, `instance_wire.json`, `locus_pool.json` |
+| `locus::{recipient, attested}` | Who a disclosed value is sealed to: what the Locus signs for a key, and what the value is bound to | `host_api.json`, `locus_backends.json` |
 | `teller` | Jobs, answers, refusals, `Binding`, and `Recipient` | `teller_wire.json` |
 | `identity::directory` | What an account's directory answers whoever reads its log, page by page, and the registry beside it of the account's name. A home and the native host both read them | `registry_wire.json` (`answers`) |
 | `identity`, `confirm` | Key logs, sign-in requests, and confirmation records. A passkey or the recovery code changes an account; an entry that a device's key signs spoils its log until a recovery ([SECURITY.md](../SECURITY.md) §2.1) | Identity group ([contracts.md](contracts.md) §4.4) |
@@ -245,17 +242,19 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `websocket` | By the feature of its name. The client's half of a WebSocket, as bytes: a home's to a chat platform, and the native host's to a home | — |
 | `canvas` | `Pointing` and the shapes inside it (§3.5) | `canvas_pointing.json` (shape and bounds; [Canvas](canvas.md) reads the outcomes) |
 | `link` | The link's text, `cyfr-link-control/v1`, and the name a home's lasting key gives it | `link.json` |
-| `mcp` | Message shapes and error codes | `mcp_wire.json` |
-| `entry` | `EntryRef`, version ordering, and path safety | `entry_refs.json` |
+| `entry` | `EntryRef`, version ordering, path safety, and how long a function's name is | `entry_refs.json` |
 | `file` | What a person's files may be called: as they are stored, as a run reaches them, and as a manifest names them | — |
-| `form` | JSON representation of a reagent's typed functions, and how long a function's name is | `json_form.json` |
-| `answer` | How much one answer holds: 31 KiB to a turn, inside the 32 KiB it keeps of a result, and 240 KiB to anybody else, inside one `/sync` frame. A list ends early, with `next`, before it passes that, and has one item at the least. What is read a piece at a time fits a turn, whoever reads it | — |
+| `answer` | How much one answer holds: 31 KiB to a turn, inside the 32 KiB it keeps of a result, and 240 KiB to anybody else, inside one `/sync` frame. A list ends early, with `next`, before it passes that, and has one item at the least | — |
 | `model` | Chat grammar between Aqua and a model reagent | `model_chat.json` |
 | `mask` | Masked forms of a secret and streaming matcher | `locus_backends.json` (masking sections) |
 | `chat` | `ChatBridge`, `Inbound`, and `Outbound` shared by bridges and the gateway ([emissary.md](emissary.md) §4) | — |
 | `ingress` | `Ingress` and `AcceptedIngress` ([cyfr-host.md](cyfr-host.md) §4.5) | — |
 | `task` | `Tasks` for spawning work without depending on `cyfrd` ([cyfr-host.md](cyfr-host.md) §4.3); `BoxFuture` for async `dyn` ports | — |
-| `flow` | `wider(read_scopes, shared_thread, seats)`: set arithmetic computing which sources some thread participant cannot open. `sanctum::Flow::clear` applies it in the committing transaction, for runs and turns alike ([sanctum.md](sanctum.md) §4.11) | — |
+| `picture` | Which kind a PNG, JPEG, or WebP is and how large, by its header | — |
+| `piece` | The pieces that what is longer than one answer is handed out in, each measured as it is written out. One of a file, a log or a result fits a turn, whoever reads it | — |
+| `words` | What somebody wrote, as it is shown beside words of the home's; counts, values, and times in words | `names.json` |
+| `limits` | How much may be held at once, and how deep calls may nest (§3.4) | — |
+| `flow` | `wider(read_scopes, shared_thread, seats)`: set arithmetic computing which sources some thread participant cannot open. `sanctum::Flow::clear` applies it in the committing transaction of what a turn writes ([sanctum.md](sanctum.md) §4.11) | — |
 
 ## 4. Core mechanics and invariants
 

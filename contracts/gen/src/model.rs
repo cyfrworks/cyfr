@@ -35,6 +35,7 @@ pub struct Operation {
     pub replay: String,
     /// `false`, `true`, `by_card` or `by_arguments`.
     pub reduces_authority: String,
+    pub gives_room: bool,
     pub recorded: bool,
     pub resource: Option<(String, String)>,
     pub args: Object,
@@ -424,6 +425,7 @@ impl Operation {
                 Value::String(by_card) => by_card.clone(),
                 other => other.as_bool().unwrap_or(false).to_string(),
             },
+            gives_room: flag(value, "gives_room", false),
             recorded: flag(value, "recorded", true),
             resource: value
                 .get("resource")

@@ -34,7 +34,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::admin::RELEASE;
 use crate::capture::CaptureBridge;
-use crate::description::{At, Blobs, Description};
+use crate::description::{At, Description};
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
 use crate::files::PersonsFiles;
@@ -73,14 +73,6 @@ impl Prepared {
         let wrong = |name: &str, why: &dyn std::fmt::Display| {
             Stop::Refused(format!("the description: {name}: {why}"))
         };
-        match &d.blobs {
-            None => {}
-            Some(Blobs::Folder(at)) if *at == d.folder.join("blobs") => {}
-            Some(Blobs::Folder(_) | Blobs::Bucket(_)) => {
-                let why = "this release keeps them in the home's folder, in blobs";
-                return Err(wrong("blobs", &why));
-            }
-        }
         listen::apart(d)?;
         let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
         let ships = |at| {
@@ -621,13 +613,12 @@ fn is_short((what, followed): (&str, Followed)) -> Option<String> {
 }
 
 impl Home {
-    /// Settles what the last opening left undone, each part after those it
-    /// asks. Nobody is let in before it ends.
+    /// Settles what the last opening left undone that nobody may meet: who is let
+    /// in, and the runs that went on. Nobody is let in before it ends. Builds and
+    /// turns are taken up again once it is open (`start`).
     pub(crate) async fn settle(&self) -> Result<(), Refusal> {
         self.sanctum.settle().await?;
-        self.compendium.settle().await?;
-        self.opus.settle().await?;
-        self.aqua.settle().await
+        self.opus.settle().await
     }
 
     /// Has every athanor follow the release the home opens with. Nobody is let

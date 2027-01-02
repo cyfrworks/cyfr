@@ -34,7 +34,7 @@ pub(crate) const THREADS: usize = 50;
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("tile_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// One item, with the fields of its kind and no other.

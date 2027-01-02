@@ -39,6 +39,16 @@ fn admitted(
     person: PersonId,
     root: Option<RunId>,
 ) -> Result<RunId, Refusal> {
+    admitted_with(rows, person, root, None)
+}
+
+/// The same, whose person had made these `changes`.
+fn admitted_with(
+    rows: &AthanorTx<'_, '_>,
+    person: PersonId,
+    root: Option<RunId>,
+    changes: Option<&str>,
+) -> Result<RunId, Refusal> {
     let id = RunId::mint(1, [7; 10]);
     let new = rows::Admits {
         id,
@@ -46,7 +56,7 @@ fn admitted(
         manifest: Digest::of(b"it"),
         artifact: Digest::of(b"its bytes"),
         most_output: 1,
-        changes: None,
+        changes,
         function: "api#fetch",
         input: &json::read(b"{}").unwrap(),
         origin: Origin::Interactive,
@@ -1210,6 +1220,40 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
     home.opus.looks_after_runs(&mut None).await.unwrap();
     let told = home.among(move |rows| Ok(rows::view(rows, root)?.is_some()));
     assert!(!told.await);
+}
+
+/// What describes a run may be longer than a turn is told at once. It comes with
+/// the first piece of what the run returned, and every piece after that goes on.
+#[tokio::test]
+async fn what_a_run_returned_is_read_to_its_end_whatever_describes_it() {
+    let home = Home::open().await;
+    let person = people().seated[0];
+    let changes = format!(r#"{{"text":"{}"}}"#, "x".repeat(40_000));
+    let root = home.among(move |rows| admitted_with(rows, person, None, Some(&changes)));
+    let root = root.await;
+    let returned = Json::from("y".repeat(50_000).as_str());
+    let whole = json::write(&returned);
+    home.ends(root, RunEnd::Completed(returned)).await;
+    let (mut read, mut from) = (String::new(), 0);
+    loop {
+        let args = serde_json::json!({ "run": root, "from": from });
+        let call = home.admits::<RunGet>(args).await;
+        let answer = RunHandlers::get(&home.opus, call).await.unwrap();
+        let fits = prima::answer::bytes(&answer) <= prima::answer::MAX_RESULT_BYTES;
+        let RunGetAnswer::Run {
+            changes,
+            output,
+            next,
+            ..
+        } = answer;
+        assert_eq!((fits, changes.is_none()), (from > 0, from > 0), "{from}");
+        read.push_str(&output.unwrap());
+        match next {
+            Some(next) => from = next,
+            None => break,
+        }
+    }
+    assert_eq!(read, whole);
 }
 
 /// Room is made before any of what is merely looked at again, however much of

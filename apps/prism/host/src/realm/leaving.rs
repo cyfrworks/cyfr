@@ -141,10 +141,12 @@ impl Homes {
     }
 
     /// The app is started, and a newer one lies in this one's place. Where nobody
-    /// pressed for that, nobody is there to say that what is not sent may go.
+    /// pressed for that, nobody is there to say that what is not sent may go, or that
+    /// the next start may do what one that stands would have it do.
     pub fn gives_way(&mut self, is_pressed: bool, now: Now) -> Vec<Act> {
         let by = Leaves::Ends(Leaving::Newer);
-        if !is_pressed && (self.is_unsent() || self.is_typing(by)) {
+        let waits = self.is_unsent() || self.is_typing(by) || self.owes.is_unsettled();
+        if !is_pressed && waits {
             return Vec::new();
         }
         self.asks_to_leave(by, now)

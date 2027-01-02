@@ -178,7 +178,7 @@ const IS_RETIRED: Refusal = Refusal::new(
 const NOT_KEPT: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("turn_member_not_kept"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 const TOLD_ONLY: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -835,9 +835,8 @@ impl Crew {
                 ..member
             });
         }
-        let held = answer::listed(&listed, PAGE, room.saturating_sub(answer::bytes(&aqua)));
-        let more = listed.len() > held;
-        listed.truncate(held);
+        let left = room.saturating_sub(answer::bytes(&aqua));
+        let (listed, more) = answer::page(listed, PAGE, left);
         let next = listed.last().filter(|_| more).map(|last| last.name.clone());
         Ok((aqua, listed, next))
     }

@@ -10,6 +10,7 @@ use arca::{Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::answer::{self, TO_A_TURN, begins};
 use prima::json::{self, Document};
 use prima::op::Projected;
+use prima::piece::{NO_PIECE, of_bytes};
 use prima::task::BoxFuture;
 use prima::{Actor, Class, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
 use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
@@ -42,6 +43,9 @@ use crate::tiles::{Acted, NO_TILE, Reach, Tiles};
 use crate::turns::{self, Begun};
 use crate::{Aqua, canvas, events, lists};
 
+/// The most bytes of an attachment one answer has, which no turn is told.
+const ATTACHED_BYTES: usize = 32 * 1024;
+
 const NOT_ASIDE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("aside_needs_a_shared_thread"),
@@ -51,11 +55,6 @@ const NOT_BASE64: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("attachment_malformed"),
     "An attached file couldn't be read.",
-);
-const NO_PIECE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("piece_invalid"),
-    "You can't read from there. Continue from the point the last piece gave.",
 );
 const NO_NOTE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -68,9 +67,6 @@ const NO_THREAD_NAMED: Refusal = Refusal::new(
     Reason::new("thread_unnamed"),
     "Say which thread's tiles you want.",
 );
-
-/// The most bytes of an attached file one answer has.
-const PIECE_BYTES: usize = 32 * 1024;
 
 fn sent(message: &MessageRow) -> MessageSendAnswer {
     MessageSendAnswer::Sent {
@@ -207,14 +203,12 @@ impl MessageHandlers for Aqua {
                 return Err(NO_PIECE);
             }
             let bytes = self.engine.blobs.read(&blob).await?;
-            let from = usize::try_from(from).map_err(|_| NO_PIECE)?;
-            let end = bytes.len().min(from + PIECE_BYTES);
-            let piece = bytes.get(from..end).ok_or(NO_PIECE)?;
+            let (piece, next) = of_bytes(&bytes, Some(from), ATTACHED_BYTES)?;
             Ok(MessageAttachmentAnswer::Piece {
                 base64: prima::b64::encode(piece),
                 media_type: file.media_type,
                 name: file.name,
-                next: (end < bytes.len()).then_some(end as u64),
+                next,
                 size: file.size,
             })
         })
@@ -318,15 +312,13 @@ impl ThreadHandlers for Aqua {
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let args = call.args();
-            let mut found = Threads::list(&rows, args.before, args.archived.unwrap_or(false))?;
-            let more = found.len() as u64 > threads::PAGE;
-            found.truncate(threads::PAGE as usize);
-            let next = found.last().filter(|_| more).map(|thread| thread.id);
+            let found = Threads::list(&rows, args.before, args.archived.unwrap_or(false))?;
             let threads = found.into_iter().map(|row| thread(&rows, row));
-            Ok(ThreadListAnswer::Threads {
-                next,
-                threads: threads.collect::<Result<_, _>>()?,
-            })
+            let threads = threads.collect::<Result<Vec<Thread>, _>>()?;
+            let room = answer::room(call.execution().is_some());
+            let (threads, more) = answer::page(threads, threads::PAGE as usize, room);
+            let next = threads.last().filter(|_| more).map(|thread| thread.id);
+            Ok(ThreadListAnswer::Threads { next, threads })
         }))
     }
 
@@ -547,7 +539,7 @@ impl NoteHandlers for Aqua {
             let rows = tx.athanor(&call.enter(tx)?);
             let before = call.args().before.as_deref().map(numbered).transpose()?;
             let found = Notes::list(&rows, before, notes::PAGE as u64 + 1)?;
-            let (read, mut notes): (Vec<_>, Vec<_>) = found
+            let (read, notes): (Vec<_>, Vec<_>) = found
                 .into_iter()
                 .map(|note| {
                     let told = Note {
@@ -564,11 +556,9 @@ impl NoteHandlers for Aqua {
                 })
                 .unzip();
             let room = answer::room(call.execution().is_some());
-            let held = answer::listed(&notes, notes::PAGE, room);
-            let more = notes.len() > held;
-            notes.truncate(held);
+            let (notes, more) = answer::page(notes, notes::PAGE, room);
             // Whoever reads a note has read what it was written from.
-            for scope in read.iter().take(held).flat_map(ScopeSet::iter) {
+            for scope in read.iter().take(notes.len()).flat_map(ScopeSet::iter) {
                 call.drew_on(*scope);
             }
             let next = notes.last().filter(|_| more).map(|note| note.note.clone());

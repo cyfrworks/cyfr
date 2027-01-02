@@ -10,7 +10,6 @@ import type { Program } from "./gen/program.ts";
 import { type Has, type Keyed, keyFor, keyed } from "./keyed.ts";
 import { calledOf, isAquas } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
-import { SOON_MS } from "./people.ts";
 import { aquaStands, says } from "./standing.ts";
 import { uses } from "./settings/aqua.ts";
 import { AWAY } from "./standing-view.ts";
@@ -18,6 +17,7 @@ import { type Standings, standingsOf } from "./standings.ts";
 import { why } from "./thread.ts";
 import { lent } from "./unanswered.ts";
 import { FREE, UNSET, greeting, welcome } from "./welcome.ts";
+import { SOON_MS } from "../../shared/src/names.ts";
 
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";
@@ -46,9 +46,9 @@ async function read({ kernel }: Ground): Promise<Read> {
 const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ program }) => program === is.program) : undefined);
 /** What whoever has a key is told, while nobody is their Aqua: whose it is and that one press uses it, where it goes to a service, and else where the one they are given is set up if it is for a model: of a key nobody knows what it is for. */
 export const keySays = (has: Has, called: (person: string) => string | undefined): string => {
-  if ("elsewhere" in has) return `${called(has.elsewhere) ?? "Somebody"} shares a key with you. If it’s for a model, set it up under Your Aqua.`;
+  if ("elsewhere" in has) return `${called(has.elsewhere) ?? "Someone"} shares a key with you. If it’s for a model, set it up under Your Aqua.`;
   const { service, by } = has;
-  return `${by === undefined ? "You have a key" : `${called(by) ?? "Somebody"} shares a key`} for ${service.title}${by === undefined ? "" : " with you"}. Use it, and your Aqua can reply.`;
+  return `${by === undefined ? "You have a key" : `${called(by) ?? "Someone"} shares a key`} for ${service.title}${by === undefined ? "" : " with you"}. Use it, and your Aqua can reply.`;
 };
 /** What the one press for it is called. */
 const KEY_PRESS = { own: "Use your key", shared: "Use the key shared with you" };

@@ -24,7 +24,7 @@ use prima::{Class, GateRejection};
 
 use super::leaving::Goes;
 use super::{Act, Homes};
-use crate::kept::{Kept, Owed, Written};
+use crate::kept::{Kept, Owed, There};
 use crate::keys::HolderError;
 use crate::outside::Now;
 use crate::refusals::refused;
@@ -33,7 +33,7 @@ use crate::system::page::Left;
 /// What the disk has, and what waits for it to have something else.
 #[derive(Default)]
 pub(super) struct Owes {
-    disk: Kept,
+    disk: There,
     /// What each write has it say that nobody was told of yet.
     handed: VecDeque<Kept>,
     waits: Option<Waits>,
@@ -78,22 +78,19 @@ struct Stays {
 impl Owes {
     /// The process started, and found this.
     pub(super) fn begins(&mut self, kept: &Kept) {
-        self.disk = kept.clone();
+        self.disk = There::is(kept.clone());
     }
 
     pub(super) fn is_handed(&mut self, kept: &Kept) {
         self.handed.push_back(kept.clone());
     }
 
-    pub(super) fn is_told(&mut self, came: Written) {
-        let Some(handed) = self.handed.pop_front() else {
-            return;
-        };
-        match came {
-            Written::Done => self.disk = handed,
-            Written::Aside => self.disk = std::mem::take(&mut self.disk).aside(),
-            Written::Not => {}
-        }
+    /// The disk has this after the write that is the next to be told of. Answers whether
+    /// that is what was to be written.
+    pub(super) fn is_told(&mut self, there: There) -> bool {
+        self.disk = there;
+        let handed = self.handed.pop_front();
+        handed.is_none_or(|handed| self.disk.all(|it| *it == handed))
     }
 
     /// Whether a removal is neither under way for certain nor called off.
@@ -117,8 +114,8 @@ impl Owes {
     /// Whether a start by what the disk has signs nobody in, whatever comes of the writes
     /// that are on their way.
     fn is_out(&self) -> bool {
-        let is_in = |it: &Kept| it.comes_to().account.is_some_and(|it| it.signed_in);
-        !std::iter::once(&self.disk).chain(&self.handed).any(is_in)
+        let is_out = |it: &Kept| it.lets_in().0.is_none();
+        self.disk.all(is_out) && self.handed.iter().all(is_out)
     }
 }
 
@@ -126,7 +123,8 @@ impl Homes {
     /// Whether the next start comes to what is kept now, whatever could not be written:
     /// whoever asked to be out is, by what was set aside for that too.
     pub(super) fn is_nothing_lost(&self) -> bool {
-        self.kept.comes_to() == self.owes.disk.comes_to()
+        let comes_to = self.kept.comes_to();
+        self.owes.disk.all(|it| it.comes_to() == comes_to)
     }
 
     /// Whether what stands before them waits for the disk. Until they hear of it, it
@@ -136,17 +134,14 @@ impl Homes {
         page.is_some_and(|page| self.surface.has_up(page))
     }
 
-    /// They pressed to sign out, and are about to be asked how. Where that can't be
-    /// kept they are told, whatever they were told of anything else.
+    /// They pressed to sign out, and are about to be asked how.
     pub(super) fn owes_sign_out(&mut self, acts: &mut Vec<Act>) {
-        self.is_unkept_told = false;
         self.keeps(|kept| kept.owed = Some(Owed::SignOut), acts);
     }
 
-    /// They are out, or said that they stay, which they are told the same of.
+    /// They are out, or said that they stay.
     pub(super) fn owes_no_sign_out(&mut self, acts: &mut Vec<Act>) {
         if self.kept.owed == Some(Owed::SignOut) {
-            self.is_unkept_told &= !self.is_signed_in();
             self.keeps(|kept| kept.owed = None, acts);
         }
     }
@@ -215,7 +210,12 @@ impl Homes {
         let Some(Waits { then, .. }) = self.owes.waits.take_if(is_over) else {
             return false;
         };
-        let is_owed = self.owes.disk.owed == Some(Owed::Removal);
+        let is_removal = |it: &Kept| it.owed == Some(Owed::Removal);
+        // Nothing is done for what the disk may have, nor called off.
+        let (is_owed, may_be_owed) = (
+            self.owes.disk.all(is_removal),
+            self.owes.disk.any(is_removal),
+        );
         let is_unkept = self.unkept.is_some();
         let is_said = match then {
             Then::Removes(page) if is_owed => {
@@ -233,7 +233,7 @@ impl Homes {
                 );
                 is_unkept
             }
-            Then::Stays(stays) if is_owed => {
+            Then::Stays(stays) if may_be_owed => {
                 let stands = stays.stands || self.says_on(stays.page, not_called_off(), now, acts);
                 self.waits_to_hear(Then::Stays(Stays { stands, ..stays }));
                 stands

@@ -4,7 +4,7 @@
 use std::fmt;
 
 use prima::answer::{MAX_RESULT_BYTES, begins};
-use prima::json::{self, Document, Value};
+use prima::json::{self, Document, Members, Value, object};
 use prima::{
     CardId, Class, MessageId, Reason, Refusal, ScopeSet, SharedThreadId, ThreadId, ThreadRef,
 };
@@ -15,16 +15,6 @@ use crate::brain::to_model;
 use crate::parse::{Parsed, THREAD, parse};
 use crate::tiles::TileEdit;
 use crate::words::{Picture, Pointed, Sight};
-
-/// A thread turns run in. A shared thread is none of these: no turn runs in
-/// one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OwnThreadKind {
-    Daily,
-    Workspace,
-    Crew,
-}
 
 /// Where a turn is. `Ended` takes no further event and decides nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +138,21 @@ pub enum ToolOutcome {
 const CUT: &str = " [cut: the rest was too long]";
 
 impl ToolOutcome {
+    /// What an operation of CYFR's answered. Where that is past
+    /// `MAX_RESULT_BYTES`, each row of a list and each thing it describes is told
+    /// by what is short of it: what is long is left out, the longest first, and
+    /// how long it was is said in its place. No row is cut and none is missing,
+    /// so whoever reads on does so from the last.
+    pub fn answered(mut answer: Value) -> Self {
+        while json::write(&answer).len() > MAX_RESULT_BYTES {
+            match without_the_longest(&answer) {
+                Some(shorter) => answer = shorter,
+                None => break,
+            }
+        }
+        Self::of(answer)
+    }
+
     /// What was answered. One past `MAX_RESULT_BYTES` is its beginning, as a
     /// text that says so.
     pub fn of(answer: Value) -> Self {
@@ -160,6 +165,56 @@ impl ToolOutcome {
         // What was just written reads.
         Document::parse(&text).map_or(Self::Uncertain, Self::Done)
     }
+}
+
+/// What a part of an answer says of what was left out of it: how many bytes
+/// each was written in, by its name.
+const LEFT_OUT: &str = "left_out";
+/// What is no longer than this names a part, and is never left out.
+const SHORT: usize = 256;
+
+/// `answer` without the longest thing that a part of it holds. Its parts are the
+/// rows of its lists and the things it describes, and a list within one is none
+/// of what is left out: its beginning says more. None where there is nothing
+/// long in any.
+fn without_the_longest(answer: &Value) -> Option<Value> {
+    let (case, held) = answer.as_object()?.iter().next()?;
+    let held = held.as_object()?;
+    let mut longest: Option<(usize, &str, usize, &str)> = None;
+    for (name, value) in held.iter() {
+        let rows = value.as_list().unwrap_or(std::slice::from_ref(value));
+        for (row, part) in rows.iter().enumerate() {
+            for (field, value) in part.as_object().into_iter().flat_map(Members::iter) {
+                let bytes = json::write(value).len();
+                let is_longer = longest.is_none_or(|(most, ..)| bytes > most);
+                let goes = value.as_list().is_none() && field != LEFT_OUT && bytes > SHORT;
+                if goes && is_longer {
+                    longest = Some((bytes, name, row, field));
+                }
+            }
+        }
+    }
+    let (bytes, name, row, field) = longest?;
+    let without = |part: &Value| {
+        let mut part = part.as_object().cloned().unwrap_or_default();
+        part.remove(field);
+        let said = part.get(LEFT_OUT).and_then(Value::as_object).cloned();
+        let mut said = said.unwrap_or_default();
+        said.insert(field.to_owned(), (bytes as u64).into());
+        part.insert(LEFT_OUT.to_owned(), Value::Object(said));
+        Value::Object(part)
+    };
+    let mut held = held.clone();
+    let shorter = match held.get(name)? {
+        Value::List(rows) => {
+            let mut rows = rows.clone();
+            rows[row] = without(&rows[row]);
+            Value::List(rows)
+        }
+        part => without(part),
+    };
+    held.insert(name.to_owned(), shorter);
+    Some(object([(case, Value::Object(held))]))
 }
 
 /// How much is left of what one turn may spend.
@@ -367,7 +422,6 @@ pub struct TurnState {
     pub phase: Phase,
     /// The thread it is of, its person's own.
     pub thread: ThreadId,
-    pub thread_kind: OwnThreadKind,
     /// The shared thread its question was asked beside. It writes into that
     /// one and no other.
     pub beside: Option<SharedThreadId>,
@@ -456,7 +510,6 @@ impl Settlement {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleNote {
-    pub schedule: String,
     pub body: String,
     /// When it fired, in the home's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -466,27 +519,6 @@ pub struct ScheduleNote {
 prima::lengths_only! {
     NewMessage { body }
     ScheduleNote { body }
-}
-
-/// Who stopped a turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StopReason {
-    Person,
-    /// The right it was admitted under is gone.
-    StandingEnded,
-    /// Its person sits no more in the thread it was asked beside.
-    SeatLost,
-    /// Nobody carries it on: the home was closed on it.
-    Abandoned,
-}
-
-/// What ran out of time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TimerId {
-    Turn,
-    Brain,
 }
 
 /// A step that was committed before the home was closed on its turn.
@@ -554,10 +586,13 @@ pub enum TurnEvent {
     /// Something else goes on in its thread while it waits at its cards: it
     /// ends there, and each of them waits for its person still.
     SetAside,
-    Stop(StopReason),
+    /// Its person stopped it, the right it was admitted under is gone, they sit no
+    /// more in the thread it was asked beside, or nobody carries it on.
+    Stop,
     /// It cannot be carried on, for this, and nobody stopped it.
     Failed(Refusal),
-    Timeout(TimerId),
+    /// Its time ran out.
+    Timeout,
     /// The home opened again: every step that was committed, in order.
     Recovered(Vec<StepRecord>),
 }
@@ -773,11 +808,10 @@ impl TurnState {
         }
         let (idle, asked) = (self.phase == Phase::Idle, self.phase == Phase::AwaitBrain);
         match event {
-            TurnEvent::Stop(_) => self.end(EndReason::Stopped),
+            TurnEvent::Stop => self.end(EndReason::Stopped),
             TurnEvent::SetAside if self.phase == Phase::AwaitCard => self.end(EndReason::Waiting),
             TurnEvent::Failed(why) => self.end(EndReason::Failed(why)),
-            TurnEvent::Timeout(TimerId::Turn) => self.end(EndReason::Timeout),
-            TurnEvent::Timeout(TimerId::Brain) if asked => self.end(EndReason::Timeout),
+            TurnEvent::Timeout => self.end(EndReason::Timeout),
             TurnEvent::UserMessage(message) if idle => {
                 self.transcript.0.push(message);
                 self.ask()
@@ -809,7 +843,6 @@ impl TurnState {
             TurnEvent::SetAside
             | TurnEvent::TakenUp
             | TurnEvent::LeftUndone
-            | TurnEvent::Timeout(TimerId::Brain)
             | TurnEvent::UserMessage(_)
             | TurnEvent::ScheduleFired(_)
             | TurnEvent::BrainDrew(_)

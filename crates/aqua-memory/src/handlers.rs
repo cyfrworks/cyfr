@@ -47,9 +47,8 @@ fn remembered(hit: &MemoryHit) -> Remembered {
 /// As many of `hits` as one answer to `call` holds, from the first. Whoever is
 /// told of them has read all they were written from.
 fn told<O: Operation>(call: &Admitted<O>, hits: &[MemoryHit]) -> Vec<Remembered> {
-    let mut memories: Vec<_> = hits.iter().map(remembered).collect();
     let room = answer::room(call.execution().is_some());
-    memories.truncate(answer::listed(&memories, PAGE, room));
+    let (memories, _) = answer::page(hits.iter().map(remembered).collect(), PAGE, room);
     for hit in &hits[..memories.len()] {
         for scope in hit.source_scopes.iter().chain([&hit.learned_in]) {
             call.drew_on(*scope);

@@ -491,7 +491,7 @@ async fn what_is_no_asset_and_what_changed_meanwhile_is_not_brought() {
         home.apply(&home.alice, ops("data/large.png", over.0))
             .await
             .refused(),
-        "asset_too_large"
+        "asset_bytes"
     );
     home.apply(&home.alice, ops("data/p.png", seen.0))
         .await

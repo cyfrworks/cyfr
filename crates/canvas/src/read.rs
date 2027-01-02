@@ -44,7 +44,7 @@ const NO_SUCH_PLACE: Refusal = Refusal::new(
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("canvas_unreadable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 pub(crate) async fn read(
