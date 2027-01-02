@@ -40,7 +40,7 @@ not.
 | `device_confirm` | a chat app's token, asked for in the browser at X, waits for a signature. The device reads the card by its reference and signs it, and the token is made once. Another key's signature is refused, and Y shows the same device nothing of X's card (`not_found`) |
 | `renewal` | the device's certificate is renewed on its open channel: for the same client, and longer. The channel goes on |
 | `remove_passkey` | the passkey that let it in is removed at the account's page, with the other. Both homes close the device's channel (`4403`) and list it as removed. The browser's sessions, which the other passkey opened, go on |
-| `back` | the device waits at X and is let back in by the other passkey, on a page that says that it was removed. Y lets it in no more than before |
+| `back` | the device waits at X and is let back in by the other passkey, on a page that asks to let it back in. Y lets it in no more than before |
 | `replace` | everything of the account is replaced with its recovery code. X closes the channel (`4403`). By the passkey that the account is given next the device is let back in, and goes on through X's next reading |
 | `restore` | X is closed, its restore is declared (`cyfrd admin restore-declare`) and it is opened again. The device's certificate is refused. Its person signs in again, and X lists the device as suspended. It says hello and waits, and is let in once they sign for it. The account's log is as it was |
 

@@ -84,7 +84,7 @@ async function main(browser, proxyPort) {
     const { waits } = await letsIn(channel, async (request) => {
       const { what, facts, answer, error } = await letsInHere(page, keys, { directory: DIR, request });
       assert.ok(answer, `it was not signed for: ${error}`);
-      const title = told === IS_OUT ? "Let this removed computer back in?" : "Let this computer in?";
+      const title = told === IS_OUT ? "Let this computer back in?" : "Let this computer in?";
       assert.deepEqual([what, facts], [title, [["CYFR", home.origin], ["Code", code]]], "the page says another thing than which computer, and where");
       return (signed = answer);
     });
