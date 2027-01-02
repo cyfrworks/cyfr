@@ -345,7 +345,7 @@ class Stack(imagesuite.Stack):
         except http.client.HTTPException as error:
             raise ConnectionError(f"the answer broke off: {error!r}") from error
 
-    def build_lines(self, sources, language, target_type, resolve=False, version=VERSION, athanor_id=None, home=None,
+    def build_lines(self, sources, language, target_type, version=VERSION, athanor_id=None, home=None,
                     key=None, libraries=None):
         """Signs and POSTs a build, and reads its answer: (HTTP status, progress lines, terminal line).
 
@@ -362,7 +362,6 @@ class Stack(imagesuite.Stack):
             "athanor_id": athanor_id or f"ath_{uuid.uuid4()}",
             "language": language,
             "target_type": target_type,
-            "resolve": resolve,
             # Past the builder's own ceiling, so the ceiling is the budget.
             "deadline": int(time.time() * 1000) + 900_000,
             "sources": [{"path": path, "base64": base64.b64encode(text.encode()).decode()} for path, text in sources.items()],

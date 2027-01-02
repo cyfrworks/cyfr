@@ -106,60 +106,6 @@ func TestAPostMidTurnIsLaterAndWritesNothing(t *testing.T) {
 	}
 }
 
-// A forget is OpenCode's own delete, proved by its listing: the session
-// leaves it and another stays, and one already absent is forgotten. A delete
-// refused is a plain refusal once the session is shown still there; one that
-// answered well and kept it, or never answered, or whose listing does not
-// read, is uncertain.
-func TestOpenCodesForgetIsItsDeleteProvedByItsListing(t *testing.T) {
-	s := startOpenCode(t, "")
-	first := freshOpenCode(s, map[string]any{})
-	s.end()
-	o := startOpenCode(t, s.home)
-	second := freshOpenCode(o, map[string]any{})
-	o.end()
-	forget := func(session string) map[string]any {
-		f := startOpenCode(t, s.home)
-		// Only the delete never answered waits its bound out.
-		if os.Getenv("FAKE_DELETE") == "silent" {
-			f.d.answerWait = 3 * time.Second
-		}
-		f.expect("hello")
-		f.send(map[string]any{"t": "forget", "id": "obx_1", "session": session})
-		e := f.next()
-		f.end()
-		return e
-	}
-	for _, c := range []struct {
-		env, value string
-		why        any
-	}{{"FAKE_DELETE", "refuse", nil}, {"FAKE_DELETE", "keeps", "uncertain"}, {"FAKE_DELETE", "silent", "uncertain"}} {
-		t.Setenv(c.env, c.value)
-		if e := forget(first); e["t"] != "refused" || e["why"] != c.why || strings.Contains(fmt.Sprint(e), "HARNESS-WORDS") || !strings.Contains(openCodeStore(s.home), first) {
-			t.Fatalf("%s: a forget not proved is refused in the driver's words: %v", c.value, e)
-		}
-		t.Setenv(c.env, "")
-	}
-	// A listing that lacks the session does not make a failed delete one.
-	t.Setenv("FAKE_DELETE", "refuse")
-	if e := forget("ses_" + strings.Repeat("a", 26)); e["t"] != "refused" || e["why"] != "uncertain" {
-		t.Fatalf("a delete that failed removed nothing, whatever is listed: %v", e)
-	}
-	t.Setenv("FAKE_DELETE", "")
-	for range 2 {
-		if e := forget(first); e["t"] != "forgot" || e["id"] != "obx_1" || e["session"] != first {
-			t.Fatalf("the session is forgotten, and again once absent: %v", e)
-		}
-	}
-	if store := openCodeStore(s.home); strings.Contains(store, first) || !strings.Contains(store, second) {
-		t.Fatalf("the forgotten session left the program's store and another stayed: %q", store)
-	}
-	t.Setenv("FAKE_LISTING", "error")
-	if e := forget(second); e["t"] != "refused" || e["why"] != "uncertain" {
-		t.Fatalf("a removal no listing shows is uncertain: %v", e)
-	}
-}
-
 // A prompt's usage sums its output with its thoughts and is partial. A count
 // OpenCode leaves out is none only because those it gives make its total: a
 // total they do not make names no count.
@@ -309,8 +255,8 @@ func TestOpenCodeCallsInsideItsExecuteAreAsks(t *testing.T) {
 	// The program's line announcing execute and its stub's call reach the
 	// driver by two ways, the program's output and the tool socket, so
 	// either may come first; nothing CYFR shows or keeps rests on their
-	// order (Aqua.Harness.Program tells a batch's asks before its own
-	// tools, and keeps nothing of these). Both are awaited.
+	// order, since the holder passes over the program's own tools (Hearing,
+	// crates/aqua/src/brain.rs). Both are awaited.
 	var ask map[string]any
 	var before []map[string]any
 	for ask == nil || len(ofType(before, "own")) == 0 {
@@ -381,7 +327,7 @@ func TestOpenCodesBlankStepIsNotSaid(t *testing.T) {
 
 // A sub-agent's frames, each marked as its child session's, are none of the
 // turn's: its words, reasoning and tool emit nothing, and the call that
-// started it starts and ends (#1237, S3 F5).
+// started it starts and ends.
 func TestOpenCodesActivityIsItsCallsAndOwnWords(t *testing.T) {
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})

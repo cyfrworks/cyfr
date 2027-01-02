@@ -2,13 +2,15 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package backendstest is a client of the backends wire for tests, one home's,
-// signing as CYFR signs (Prima.LocusBackends): control messages under the control
-// key, session messages and closes under their owner version's key; and of its
-// teller, which seals a sync's environment to the key the service's hello named.
+// signing as a home signs (crates/opus/src/locus/backends): control messages
+// under the control key, session messages and closes under their owner
+// version's key; and of its teller, which seals a sync's environment to the key
+// the service's hello named.
 package backendstest
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -46,9 +48,11 @@ var (
 // Home whose boot is CyfrBoot, its instants from Now (Unix ms). Root is what the
 // service is given of the home (locushomes.RoleKey of backends).
 type Client struct {
-	Home string
-	Root macenvelope.Key
-	Base string
+	// Speaks is the version of the wire the home writes, lb.Version where it is 0.
+	Speaks int
+	Home   string
+	Root   macenvelope.Key
+	Base   string
 	// HTTP is what asks there, http.DefaultClient where it is nil.
 	HTTP     *http.Client
 	G        uint64
@@ -120,7 +124,7 @@ var drawn atomic.Uint64
 // under the service's boot, or "-" for a hello.
 func (c *Client) Control(t testing.TB, typ string, members map[string]any) Answer {
 	t.Helper()
-	members["version"], members["type"] = lb.Version, typ
+	members["version"], members["type"] = cmp.Or(c.Speaks, lb.Version), typ
 	draws(members)
 	body, err := json.Marshal(members)
 	if err != nil {

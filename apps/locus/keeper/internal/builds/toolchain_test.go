@@ -53,7 +53,7 @@ func TestAProbeThatOutlivesTheDeadlineIsEndedAndAnsweredAsTheDeadline(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := Prepare(ctx, request("rust", "reagent", false, "src/lib.rs", "x"), Options{})
+	_, err := Prepare(ctx, request("rust", "reagent", "src/lib.rs", "x"), Options{})
 	if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 300*time.Millisecond+probePipeWait+time.Second {
 		t.Fatalf("Prepare answered %v after %v", err, took)
 	}
@@ -66,7 +66,7 @@ func TestAProbeWhoseClientLeavesIsEndedAndAnsweredAsTheCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(200*time.Millisecond, cancel)
 	start := time.Now()
-	_, err := Prepare(ctx, request("rust", "reagent", false, "src/lib.rs", "x"), Options{})
+	_, err := Prepare(ctx, request("rust", "reagent", "src/lib.rs", "x"), Options{})
 	if took := time.Since(start); !errors.Is(err, context.Canceled) || took > 5*time.Second {
 		t.Fatalf("Prepare answered %v after %v", err, took)
 	}
@@ -79,8 +79,8 @@ func TestAToolchainNotOnThePathIsUnavailableThoughTheDeadlinePassed(t *testing.T
 	ended, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 	for _, req := range []builderprotocol.Request{
-		request("rust", "reagent", false, "src/lib.rs", "x"),
-		request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}"),
+		request("rust", "reagent", "src/lib.rs", "x"),
+		request("javascript", "tincture", "package.json", "{}", "package-lock.json", "{}"),
 	} {
 		_, err := Prepare(ended, req, Options{})
 		var refused *Refused
@@ -255,7 +255,7 @@ func TestABuildIsGivenTheThreeNamesAndNoOther(t *testing.T) {
 }
 
 // The probe's environment is the role's less RUSTUP_TOOLCHAIN, with a
-// build's names set over it, as System.cmd/3 sets them.
+// build's names set over it.
 func TestTheProbeTakesTheRolesEnvironmentLessItsToolchain(t *testing.T) {
 	got := probeEnvironment([]string{"PATH=/bin", "RUSTUP_TOOLCHAIN=nightly", "RUSTUP_HOME=", "LANG=C", "X=y=z"},
 		map[string]string{"RUSTUP_HOME": "/h/.rustup", "LANG": "C"})

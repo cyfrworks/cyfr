@@ -8,8 +8,10 @@ package role
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
@@ -176,14 +178,27 @@ func TestEveryBuildsRefusalOfTheVectorIsItsMessage(t *testing.T) {
 	}
 }
 
-// A bind that is not UTF-8 is refused as one that does not parse, as
-// Prima.PinnedTarget.parse_ip/1 refuses it, and shown as inspect/1 shows
-// it, its bytes: JSON carries no such text, so the vector holds no case
-// of it.
+// A bind that is not UTF-8 is refused as one that does not parse, and shown with
+// the byte escaped: JSON carries no such text, so the vector holds no case of it.
 func TestABindThatIsNotUTF8IsRefused(t *testing.T) {
 	_, err := Builds(environ(map[string]string{"LOCUS_BUILDS_BIND": "fe80::1%" + "\xff"}))
-	want := "LOCUS_BUILDS_BIND=<<102, 101, 56, 48, 58, 58, 49, 37, 255>> is not an IPv4 or IPv6 address."
+	want := `LOCUS_BUILDS_BIND="fe80::1%\xff" is not an IPv4 or IPv6 address.`
 	if err == nil || err.Error() != want {
 		t.Errorf("Builds answers %v, not %q", err, want)
+	}
+}
+
+// A refused value of any length is shown as far as a line takes it, and no
+// character of it in half.
+func TestALongValueIsShownByItsBeginning(t *testing.T) {
+	for value, want := range map[string]string{
+		strings.Repeat("1", maxShown):            strconv.Quote(strings.Repeat("1", maxShown)),
+		strings.Repeat("1", maxShown+1):          strconv.Quote(strings.Repeat("1", maxShown)) + "…",
+		"1" + strings.Repeat("é", maxShown):      strconv.Quote("1"+strings.Repeat("é", maxShown/2-1)) + "…",
+		strings.Repeat("\xbf", maxShown+1)[:201]: strconv.Quote(strings.Repeat("\xbf", maxShown-utf8.UTFMax)) + "…",
+	} {
+		if got := shown(value); got != want {
+			t.Errorf("%d bytes are shown as %s", len(value), got)
+		}
 	}
 }

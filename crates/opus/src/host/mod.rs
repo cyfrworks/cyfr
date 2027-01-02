@@ -724,8 +724,8 @@ impl Opus {
             Callback::ReleaseChild => self.release_child(of, &call.args).await,
             Callback::ToolCall => self.tool_call(of, &call.args).await,
             Callback::Storage => self.stored(of, &call.args).await,
-            // A worker service's reports come under its own key.
-            Callback::RunnerExited | Callback::ReportEvents => unread(),
+            // A worker service's report comes under no attempt's keys.
+            Callback::RunnerExited => unread(),
         }
     }
 }

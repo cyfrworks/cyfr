@@ -15,11 +15,8 @@ import (
 
 // starting is a start as the holder asked for it.
 type starting struct {
-	session, system string
-	pending         []string
-	tools           []brainwire.Tool
-	config          brainwire.Config
-	policy          threadPolicy
+	brainwire.Start
+	policy threadPolicy
 	// roots are the `skills/` folders of the athanor's packs in the space
 	// (packRoots), named to Codex before the thread starts or resumes.
 	roots []string
@@ -40,29 +37,22 @@ const unlistedAccess = "The crew member's access is not one CYFR runs OpenAI Cod
 // start starts Codex's app-server, and in it a new thread or the one the
 // start names, with the start's tools, under the policy of its access. An
 // access the driver does not list ends the driver.
-func (d *driver) start(members map[string]json.RawMessage, str func(string) string) error {
+func (d *driver) start(asked brainwire.Start) error {
 	if d.h != nil || d.aside != nil {
 		return brainwire.Fail(2, brainwire.WhyBroken, "a start while the harness runs")
 	}
-	s := starting{session: str("session"), system: str("system"), roots: packRoots()}
-	_ = json.Unmarshal(members["config"], &s.config)
-	if raw, ok := members["pending"]; ok {
-		_ = json.Unmarshal(raw, &s.pending)
-	}
-	if raw, ok := members["tools"]; ok {
-		_ = json.Unmarshal(raw, &s.tools)
-	}
-	access, listed := brainwire.Choose(accessChoices, s.config.Access)
+	s := starting{Start: asked, roots: packRoots()}
+	access, listed := brainwire.Choose(accessChoices, s.Config.Access)
 	if !listed {
 		return brainwire.Fail(2, brainwire.WhyUnfit, unlistedAccess)
 	}
 	s.policy = access.Native
-	if len(s.tools) > 0 {
+	if len(s.Tools) > 0 {
 		sock, err := toolsock.Serve(d.socketName, d.inbox, d)
 		if err != nil {
 			return brainwire.Fail(1, brainwire.WhyUnrunnable, "CYFR's tool socket: "+err.Error())
 		}
-		d.sock, d.tools = sock, s.tools
+		d.sock, d.tools = sock, s.Tools
 	}
 	d.apart(func(stop <-chan struct{}) (func() error, *client) {
 		c, err := openClient(d.spawn, stop)
@@ -140,7 +130,7 @@ func (d *driver) open(c *client, s starting) (opened, error) {
 		}
 	}
 	var server map[string]any
-	if len(s.tools) > 0 {
+	if len(s.Tools) > 0 {
 		persons, err := personsServers(c)
 		if err != nil {
 			return t, startFailed(c, err, brainwire.WhyServersUnlisted, "OpenAI Codex did not list its MCP servers, so no name for CYFR's could be chosen beside the person's own")
@@ -155,32 +145,32 @@ func (d *driver) open(c *client, s starting) (opened, error) {
 		} `json:"thread"`
 	}
 	refused, err = c.read(func(id string) []byte {
-		if s.session != "" {
-			return threadResume(id, s.session, s.system, server, s.config, s.policy, d.c.Keys())
+		if s.Session != "" {
+			return threadResume(id, s.Session, s.System, server, s.Config, s.policy, d.c.Keys())
 		}
-		return threadStart(id, s.system, server, s.config, s.policy, d.c.Keys())
+		return threadStart(id, s.System, server, s.Config, s.policy, d.c.Keys())
 	}, &answer)
 	if err != nil {
 		return t, startFailed(c, err, brainwire.WhyUnreadable, "OpenAI Codex's thread")
 	}
-	if refused != nil && s.session == "" {
+	if refused != nil && s.Session == "" {
 		return t, brainwire.Fail(1, brainwire.WhyRefused, "OpenAI Codex refused to start the session")
 	}
 	if refused != nil {
-		return t, notResumed(c, s.session, *refused)
+		return t, notResumed(c, s.Session, *refused)
 	}
 	t.session, t.model = answer.Thread.ID, answer.Model
-	if !brainwire.IsID(t.session) || s.session != "" && t.session != s.session {
+	if !brainwire.IsID(t.session) || s.Session != "" && t.session != s.Session {
 		return t, brainwire.Fail(1, brainwire.WhyUnreadable, "OpenAI Codex started no thread the driver can name")
 	}
-	if len(s.tools) > 0 {
-		if err := bound(c, t.session, t.server, s.tools); err != nil {
+	if len(s.Tools) > 0 {
+		if err := bound(c, t.session, t.server, s.Tools); err != nil {
 			return t, startFailed(c, err, brainwire.WhyUnanswered, "CYFR's tools did not reach OpenAI Codex")
 		}
 	}
 	t.held = []string{}
-	if s.session != "" && len(s.pending) > 0 {
-		if t.held, err = heldPosts(c, t.session, s.pending); err != nil {
+	if s.Session != "" && len(s.Pending) > 0 {
+		if t.held, err = heldPosts(c, t.session, s.Pending); err != nil {
 			return t, startFailed(c, err, brainwire.WhyUnreadable, "OpenAI Codex's thread")
 		}
 	}
@@ -245,16 +235,16 @@ func heldPosts(c *client, thread string, pending []string) ([]string, error) {
 // reads what Codex wrote meanwhile.
 func (d *driver) started(s starting, t opened, kept [][]byte) error {
 	d.session, d.model, d.server = t.session, t.model, t.server
-	d.config, d.signedIn = s.config, t.signedIn
-	d.resumed = s.session != ""
+	d.config, d.signedIn = s.Config, t.signedIn
+	d.resumed = s.Session != ""
 	switch {
-	case s.system == "":
-	case d.resumed && !wasHanded(d.home, d.session, s.system):
-		d.handing = s.system
+	case s.System == "":
+	case d.resumed && !wasHanded(d.home, d.session, s.System):
+		d.handing = s.System
 	// A new thread has them from its start. One started signed out takes no
 	// post, and CYFR keeps no session of it.
 	case !d.resumed && t.account.Standing != brainwire.SignedOut:
-		recordHanded(d.home, d.session, s.system)
+		recordHanded(d.home, d.session, s.System)
 	}
 	if err := d.c.Emit(brainwire.NewEvent("started").Set("session", d.session).Set("fresh", !d.resumed).Set("held", t.held).
 		SetOptional("account", signedOut(t.account.Standing)).SetOptional("version", d.c.Version())); err != nil {

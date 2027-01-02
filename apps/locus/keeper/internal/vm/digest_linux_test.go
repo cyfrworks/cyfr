@@ -39,7 +39,7 @@ func digestOf(t *testing.T, root string) string {
 	return d
 }
 
-// The review's two links: one named "link -> middle" to "target", one named
+// Two links: one named "link -> middle" to "target", one named
 // "link" to "middle -> target". Their fields cannot run together, so the
 // two trees are two images.
 func TestTwoLinksWhoseNameAndTargetRunTogetherAreTwoImages(t *testing.T) {

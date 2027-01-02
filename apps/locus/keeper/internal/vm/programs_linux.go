@@ -40,7 +40,7 @@ const (
 	// Mksquashfs is the maker, from the image's squashfs-tools.
 	Mksquashfs = "/usr/bin/mksquashfs"
 	// MakeWait bounds a start's wait for a device another start is making.
-	// Warm, the making took 1.1 to 3.2 s (plan V1); cold, it is one read
+	// Warm, the making took 1.1 to 3.2 s; cold, it is one read
 	// of the image's 2.1 GB root.
 	MakeWait = 3 * time.Minute
 	// MakeDeadline bounds the making itself. It is below MakeWait, so a

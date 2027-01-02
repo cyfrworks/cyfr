@@ -402,14 +402,12 @@ fn folded(name: &str) -> String {
     name.chars().flat_map(char::to_lowercase).collect()
 }
 
-/// Whether a manifest's egress `methods`, in any case, hold `method`.
+/// Whether a manifest's egress `methods` hold `method`, the case of ASCII
+/// letters aside and of no other: the Locus's relay decides it so too.
 pub fn method_allowed(method: &str, methods: &[String]) -> bool {
-    methods.iter().any(|allowed| {
-        allowed
-            .chars()
-            .flat_map(char::to_uppercase)
-            .eq(method.chars())
-    })
+    methods
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(method))
 }
 
 #[cfg(test)]

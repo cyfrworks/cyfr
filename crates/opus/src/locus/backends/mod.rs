@@ -28,12 +28,13 @@ use prima::teller::SessionOwner;
 use message::Owner;
 
 /// The version every body and every answer carries.
-pub const VERSION: u64 = 14;
+pub const VERSION: u64 = 15;
 
 /// What every key is derived over and every signature begins with.
 pub const LABEL: &str = "cyfr-locus/v1/backends";
 
 /// The header an answer names the service's own start in.
+#[cfg(feature = "testkit")]
 pub const BOOT_HEADER: &str = "x-cyfr-boot";
 
 /// What a greeting names as the service's start: it is how one is learned.
@@ -41,6 +42,7 @@ pub const NO_BOOT: &str = "-";
 
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 pub const MAX_SESSION_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(feature = "testkit")]
 pub const MAX_HEALTH_BYTES: usize = 4096;
 /// The most values of a message. An answer with as many lines as the service
 /// keeps of one process has three for each.
@@ -103,11 +105,14 @@ pub const LITERAL_ENV_NAMES: [&str; 7] = [
     "DEBUG",
 ];
 /// What a terminal's process is told `TERM` is, where its program names none.
+#[cfg(feature = "testkit")]
 pub const TERMINAL_TYPE: &str = "xterm-256color";
 
 /// Where a message is posted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Route {
+    /// No home asks: the service's own machine does.
+    #[cfg(feature = "testkit")]
     Health,
     Control,
     Session,
@@ -115,10 +120,12 @@ pub enum Route {
 }
 
 impl Route {
+    #[cfg(feature = "testkit")]
     pub const ALL: [Self; 4] = [Self::Health, Self::Control, Self::Session, Self::Close];
 
     pub const fn path(self) -> &'static str {
         match self {
+            #[cfg(feature = "testkit")]
             Self::Health => "/locus/v1/backends/health",
             Self::Control => "/locus/v1/backends/control",
             Self::Session => "/locus/v1/backends/session",
@@ -129,6 +136,7 @@ impl Route {
     /// The most bytes of a body posted there, and of its answer.
     pub const fn most(self) -> usize {
         match self {
+            #[cfg(feature = "testkit")]
             Self::Health => MAX_HEALTH_BYTES,
             Self::Control | Self::Close => MAX_CONTROL_BYTES,
             Self::Session => MAX_SESSION_BYTES,
@@ -139,6 +147,7 @@ impl Route {
 /// What a home asks of the service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Operation {
+    #[cfg(feature = "testkit")]
     Health,
     Hello,
     Reconcile,
@@ -146,8 +155,8 @@ pub enum Operation {
     Renew,
     Release,
     Status,
-    Home,
-    Homes,
+    RetireHome,
+    Disks,
     RemoveDisk,
     Open,
     Send,
@@ -168,8 +177,8 @@ impl Operation {
         Self::Renew,
         Self::Release,
         Self::Status,
-        Self::Home,
-        Self::Homes,
+        Self::RetireHome,
+        Self::Disks,
         Self::RemoveDisk,
     ];
     pub const SESSION: [Self; 8] = [
@@ -185,6 +194,7 @@ impl Operation {
 
     pub const fn name(self) -> &'static str {
         match self {
+            #[cfg(feature = "testkit")]
             Self::Health => "health",
             Self::Hello => "hello",
             Self::Reconcile => "reconcile",
@@ -192,8 +202,8 @@ impl Operation {
             Self::Renew => "renew",
             Self::Release => "release",
             Self::Status => "status",
-            Self::Home => "home",
-            Self::Homes => "homes",
+            Self::RetireHome => "retire_home",
+            Self::Disks => "disks",
             Self::RemoveDisk => "remove_disk",
             Self::Open => "open",
             Self::Send => "send",
@@ -212,6 +222,7 @@ impl Operation {
     /// so what is heard of a slow one is its answer.
     pub const fn within_ms(self) -> u64 {
         match self {
+            #[cfg(feature = "testkit")]
             Self::Health => 5_000,
             Self::Hello | Self::Reconcile | Self::Sync | Self::Renew | Self::Release => 10_000,
             Self::Recv | Self::Output => 10_000,
@@ -219,8 +230,8 @@ impl Operation {
             Self::Status | Self::Close => CLOSE_WAIT_MS + 3_000,
             Self::Send | Self::Input | Self::Resize => 30_000,
             // Neither has a bound at the service, which first ends what runs
-            // in a home it changes. Both may be asked again.
-            Self::Home | Self::Homes => 120_000,
+            // in a home it retires. Both may be asked again.
+            Self::RetireHome | Self::Disks => 120_000,
             Self::RemoveDisk => REMOVE_DISK_WAIT_MS + 10_000,
             // The service waits for the key's last process, for room and for
             // the person's own space to be made.
@@ -272,7 +283,6 @@ codes! {
     NonceCacheFull = "nonce_cache_full" 503,
     PacksBusy = "packs_busy" 409,
     PacksRefused = "packs_refused" 409,
-    ProgramFailed = "program_failed" 409,
     Replay = "replay" 409,
     StaleBoot = "stale_boot" 409,
     StaleControl = "stale_control" 409,
@@ -468,6 +478,7 @@ impl Lifetime {
 
     /// Whether it was minted for the service's start `boot`. No other start
     /// holds anything of it.
+    #[cfg(feature = "testkit")]
     pub fn is_of(&self, boot: &str) -> bool {
         let of = self.0.strip_prefix("lt_").and_then(|it| it.split_once('_'));
         of.is_some_and(|(tag, _)| tag == Self::tag(boot))

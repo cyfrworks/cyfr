@@ -200,9 +200,8 @@ def scripted_controller(image):
         expect(seqs == list(range(seqs[0], seqs[0] + len(seqs))), "the kept lines are numbered one after another")
 
         # ————— the home retired with its row —————
-        status, retired, _ = c.home(OWNER["athanor"], HOME, "retire")
-        expect((status, retired) == (200, {"version": VERSION, "home_id": HOME, "state": "absent"}),
-               "a retire answers the home absent", retired)
+        status, retired, _ = c.retire_home(OWNER["athanor"], HOME)
+        expect((status, retired) == (200, {"version": VERSION, "home_id": HOME}), "a retirement answers the home", retired)
         eventually(lambda: not stack.under_uid(uid), f"every process of uid {uid} to end with its home")
         expect(not cat_processes(stack), "the session's process is gone")
         expect(home_gone(stack, stack.home_of(OWNER, HOME)), "the retired home's folder is gone")

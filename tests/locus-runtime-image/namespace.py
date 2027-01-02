@@ -69,7 +69,7 @@ runner's own uid, outside that namespace, may not):
   after it is `run` of that athanor and holds at least half of those
   bytes more than the reading before the work was sent; the work then
   closes its attempt completed and the runner says on its control stream
-  that it entered the work's authority and then `complete`, clean.
+  `complete`, clean.
   Assigned `warm` for that athanor and `run` again for another run, each
   measure answers above zero under the owner of the moment; after its
   `release`, a measure sent with it is still answered with a reading
@@ -147,7 +147,7 @@ TOKEN = "0123456789abcdef" * 4
 # The place every spawn of the keeper steps but `measure` names.
 PLACE = "p1"
 # The keeper's protocol: every line carries its version.
-V = 21
+V = 22
 BOOT_S = 90
 NO_CAPS = "0000000000000000"
 
@@ -909,6 +909,9 @@ def judge_places(read, detail):
            detail)
 
 
+# The version every line of a runner's control stream carries (contracts/vectors/runner_control.json).
+CONTROL_VERSION = 2
+
 # The work's host calls, in order, as the plane answers them, and the events its two emits carry.
 WORK_CALLS = ("attach", "fetch_artifact", "push_deltas", "push_deltas", "complete")
 WORK_EVENTS = [[{"type": "memory.ready"}], [{"type": "memory.holding"}]]
@@ -933,12 +936,9 @@ def judge_work(served, calls, attempt):
            and held_output(calls[4]["args"]["outcome"]["output"]),
            f"measure: the runner attached, fetched the probe, ran it to its answer while its emit of holding {HOLD_BYTES >> 20} MiB "
            "was held until the client had read it, and closed the attempt completed", calls)
-    entered = {"v": 1, "type": "event", "name": "engine.authority_entered", "measurements": {},
-               "metadata": {"execution_id": attempt["execution_id"], "reference": PROBE_REF}}
-    complete = {"v": 1, "type": "complete", "execution_id": attempt["execution_id"], "clean": True}
-    expect(served.get("control") == [json.dumps(frame, separators=(",", ":")) for frame in (entered, complete)],
-           "measure: the runner said on its control stream that it entered the work's authority and that the work's subtree "
-           "is complete and clean, and nothing else", served)
+    complete = {"v": CONTROL_VERSION, "type": "complete", "execution_id": attempt["execution_id"], "clean": True}
+    expect(served.get("control") == [json.dumps(complete, separators=(",", ":"))],
+           "measure: the runner said on its control stream that the work's subtree is complete and clean, and nothing else", served)
 
 
 def relay_frame(frame):
@@ -974,7 +974,7 @@ def host_answers(call, status, body):
 
 def control_assign(assignment, input_, keys):
     """A control channel's `assign` line: the assignment token, the input text's bytes and the opened keys."""
-    return (json.dumps({"v": 1, "type": "assign", "assignment": assignment, "input": base64.b64encode(input_.encode()).decode(),
+    return (json.dumps({"v": CONTROL_VERSION, "type": "assign", "assignment": assignment, "input": base64.b64encode(input_.encode()).decode(),
                         "keys": keys}, separators=(",", ":")) + "\n").encode()
 
 

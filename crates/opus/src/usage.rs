@@ -81,7 +81,7 @@ impl Consumer for Counted {
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         if let Some(ScopeId::Athanor(made)) = record.scope()
-            && self.0.reactions().is_there(tx, record)?
+            && self.0.reactions().is_there(tx, made)?
         {
             let AthanorMade { person } = record.read()?;
             counts(&tx.home(), made, person)?;

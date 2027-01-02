@@ -1092,7 +1092,7 @@ project_new() {
   env_set CYFR_PORT "$FREE_PORT"
   env_set CYFR_DIRECTORY_URL "http://dir.test:$DIR_PORT"
   if [ "$CASE" = shutdown ]; then
-    env_set CYFR_PRIVATE_EGRESS_TARGETS "locus,shutdown-upstream"
+    env_set CYFR_PRIVATE_EGRESS_TARGETS "shutdown-upstream"
   fi
   if ! update_case; then
     env_set PROOF_APP_IMAGE "$IMAGE"

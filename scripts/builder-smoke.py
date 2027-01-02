@@ -10,9 +10,9 @@ wire, signed as that home by tests/builder-image/stack.py, through a reagent's
 life: a Rust build of a
 crate with its own WIT and the image's cyfr:host that streams its progress,
 answers reagent.wasm with the WIT it was built against and resolves its
-Cargo.lock, a dependency added without re-resolving (refused by
-`--locked`), a re-resolve, a locked rebuild, a compiler error that reports
-its diagnostics, and a tincture build from its lockfile through npm and
+Cargo.lock, a dependency added beside the old lock (refused by
+`--locked`), the same without a lock (resolved anew), a locked rebuild, a
+compiler error that reports its diagnostics, and a tincture build from its lockfile through npm and
 Vite; no process of a build uid may be left running and no build home may
 remain. A request at another protocol version is
 refused naming both ends' versions, and one signed with another key and one of
@@ -161,9 +161,9 @@ def main(image):
         expect(status == 422 and answer.get("class") == "failed" and "status" in answer["reason"] and "--locked" in diagnostics(answer),
                "a dependency the lock does not cover is refused", brief(answer))
 
-        status, answer = stack.build({**sources, "Cargo.toml": widened, "Cargo.lock": lock}, "rust", "reagent", resolve=True)
+        status, answer = stack.build({**sources, "Cargo.toml": widened}, "rust", "reagent")
         resolved = output_file(answer, "Cargo.lock") or ""
-        expect(status == 200 and 'name = "smallvec"' in resolved, "resolve re-resolves the lock", brief(answer))
+        expect(status == 200 and 'name = "smallvec"' in resolved, "without its lock it resolves one that covers the dependency", brief(answer))
 
         status, answer = stack.build({**sources, "Cargo.toml": widened, "Cargo.lock": resolved}, "rust", "reagent")
         expect(status == 200 and output_file(answer, "Cargo.lock") == resolved, "a locked rebuild keeps its lock", brief(answer))

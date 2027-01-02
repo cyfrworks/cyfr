@@ -53,12 +53,10 @@ pub enum Callback {
     SecretGet,
     /// The worker service's: a runner of its ended.
     RunnerExited,
-    /// The worker service's: what its runners did, for the operator.
-    ReportEvents,
 }
 
 impl Callback {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 19] = [
         Self::Attach,
         Self::Renew,
         Self::Complete,
@@ -78,7 +76,6 @@ impl Callback {
         Self::QuestionWait,
         Self::SecretGet,
         Self::RunnerExited,
-        Self::ReportEvents,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -102,7 +99,6 @@ impl Callback {
             Self::QuestionWait => "question_wait",
             Self::SecretGet => "secret_get",
             Self::RunnerExited => "runner_exited",
-            Self::ReportEvents => "report_events",
         }
     }
 
@@ -130,15 +126,14 @@ impl Callback {
             | Self::ToolCall
             | Self::RecordDenial
             | Self::AttachedFetch
-            | Self::SecretGet
-            | Self::ReportEvents => Retry::Never,
+            | Self::SecretGet => Retry::Never,
         }
     }
 
     /// Whether a worker service reports it for itself, rather than a runner
     /// calling it under its attempt's keys.
     pub const fn is_report(self) -> bool {
-        matches!(self, Self::RunnerExited | Self::ReportEvents)
+        matches!(self, Self::RunnerExited)
     }
 }
 
@@ -1248,7 +1243,7 @@ mod tests {
     /// The callbacks whose arguments nothing here reads yet. Whoever writes
     /// a reader takes its callback off this list, and the test that goes
     /// through the calls fails until they do.
-    const DEFERRED_ARGUMENTS: [Callback; 9] = [
+    const DEFERRED_ARGUMENTS: [Callback; 8] = [
         Callback::OauthToken,
         Callback::Storage,
         Callback::AdmitChild,
@@ -1257,8 +1252,6 @@ mod tests {
         Callback::QuestionAsk,
         Callback::QuestionWait,
         Callback::SecretGet,
-        // Its own section, `events_report`, is unread too.
-        Callback::ReportEvents,
     ];
 
     #[test]
@@ -1306,13 +1299,9 @@ mod tests {
                 "pinned_urls",
                 "urls",
                 "domain_bytes",
-                "method_bytes",
-                "upcase_special",
                 "connect_timeout_ms",
                 // Calls whose arguments nothing here reads, and what the owner
                 // of runs decides of those it does.
-                "max_report_events",
-                "events_report",
                 "retry_identity",
                 "connection_cases",
                 "question_cases",
@@ -1416,11 +1405,8 @@ mod tests {
                 | Callback::QuestionAsk
                 | Callback::QuestionWait
                 | Callback::SecretGet => panic!("{} has no reader", callback.name()),
-                // A worker service's own, which `report` and `events_report`
-                // hold.
-                Callback::RunnerExited | Callback::ReportEvents => {
-                    panic!("{} is no runner's call", callback.name())
-                }
+                // A worker service's own, which `report` holds.
+                Callback::RunnerExited => panic!("{} is no runner's call", callback.name()),
             };
             assert_ne!(read_args, Some(false), "{}", callback.name());
 
@@ -1463,7 +1449,6 @@ mod tests {
         unread.sort_unstable();
         unread.dedup();
         let mut deferred = DEFERRED_ARGUMENTS.map(Callback::name).to_vec();
-        deferred.retain(|name| *name != Callback::ReportEvents.name());
         deferred.sort_unstable();
         assert_eq!(unread, deferred);
     }

@@ -63,7 +63,8 @@ func argOf(cmdline, name string) (string, bool) {
 
 // netOf is the address and gateway cmdline's vm.NetArg names, and whether
 // it names them: <inner>,<gateway>, two IPv4 addresses (netip takes each in
-// its one form alone).
+// its one form alone). With them come the private hosts vm.PrivateArg names,
+// which the guest's guard reads.
 func netOf(cmdline string) (vm.Network, bool, error) {
 	value, ok := argOf(cmdline, vm.NetArg)
 	if !ok {
@@ -75,7 +76,8 @@ func netOf(cmdline string) (vm.Network, bool, error) {
 	if !ok || ierr != nil || gerr != nil || !inner.Is4() || !gateway.Is4() {
 		return vm.Network{}, false, fmt.Errorf("%s is %q, not <inner>,<gateway>", vm.NetArg, value)
 	}
-	return vm.Network{Inner: inner, Gateway: gateway}, true, nil
+	private, _ := argOf(cmdline, vm.PrivateArg)
+	return vm.Network{Inner: inner, Gateway: gateway, PrivateHosts: private}, true, nil
 }
 
 // personOf reads what the host attached: the card's address and the
@@ -170,13 +172,14 @@ func keeperArgs(memory string) []string {
 	return append(argv, "--", vm.GuestAgent, "relay")
 }
 
-// guardEnv is the guest guard's environment: a person's VM's asks its
-// routes' names of the host's guard.
-func guardEnv(person bool) []string {
-	env := []string{path, "CYFR_GUARD_CONTROL=" + vm.GuestGuardControl, "CYFR_GUARD_CONTROL_PLANE=192.0.2.1",
-		"CYFR_PRIVATE_EGRESS_TARGETS="}
-	if person {
-		env = append(env, "CYFR_GUARD_RESOLVER="+netip.AddrPortFrom(guard.MachineNames, 53).String())
+// guardEnv is the guest guard's environment: that of p's VM asks its routes'
+// names of the host's guard, and passes on what they ask of the private hosts the
+// host's guard lets them reach. p is nil for a guest that is no person's.
+func guardEnv(p *person) []string {
+	env := []string{path, "CYFR_GUARD_CONTROL=" + vm.GuestGuardControl, "CYFR_GUARD_CONTROL_PLANE=192.0.2.1"}
+	if p == nil {
+		return append(env, "CYFR_PRIVATE_EGRESS_TARGETS=")
 	}
-	return env
+	return append(env, "CYFR_PRIVATE_EGRESS_TARGETS="+p.network.PrivateHosts,
+		"CYFR_GUARD_RESOLVER="+netip.AddrPortFrom(guard.MachineNames, 53).String())
 }

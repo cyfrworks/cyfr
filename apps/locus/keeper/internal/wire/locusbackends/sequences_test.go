@@ -204,10 +204,10 @@ func controlAnswer(t *testing.T, typ, answer string) {
 		writesAs(t, answer, WriteRenew)
 	case "status":
 		writesAs(t, answer, WriteStatus)
-	case "home":
-		writesAs(t, answer, WriteHome)
-	case "homes":
-		writesAs(t, answer, WriteHomes)
+	case "retire_home":
+		writesAs(t, answer, WriteRetireHome)
+	case "disks":
+		writesAs(t, answer, WriteDisks)
 	case "remove_disk":
 		writesAs(t, answer, WriteRemoveDisk)
 	default:

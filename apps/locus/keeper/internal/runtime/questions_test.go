@@ -175,7 +175,7 @@ func TestAStartWithNoPlaceIsToldThatItNeverBegan(t *testing.T) {
 	if status, answer := r.start(r.attempt(reagent(t, "echo.wasm"))); status != 503 || answer != noRoomAnswer(t) {
 		t.Fatalf("a start with no place was answered %d %s", status, answer)
 	}
-	if status, answer := r.call("status", map[string]any{}); status != 503 || answer != `{"v":5,"error":"unavailable"}` {
+	if status, answer := r.call("status", map[string]any{}); status != 503 || answer != `{"v":6,"error":"unavailable"}` {
 		t.Fatalf("a status with no place was answered %d %s", status, answer)
 	}
 	room.gone()
@@ -376,8 +376,8 @@ func TestARefusedQuestionKeepsNothing(t *testing.T) {
 	r := startService(t)
 	for what, q := range map[string]string{
 		"a list":    "[" + strings.Repeat("0,", 1<<18) + "0]",
-		"its args":  `{"v":5,"op":"start","args":{"a":0` + strings.Repeat(`,"a":0`, 1<<16) + `}}`,
-		"an object": `{"v":5,"op":"start","args":{"assignment":[` + strings.Repeat("{},", 1<<18) + `{}],"input":"{}","sealed_keys":"k"}}`,
+		"its args":  `{"v":6,"op":"start","args":{"a":0` + strings.Repeat(`,"a":0`, 1<<16) + `}}`,
+		"an object": `{"v":6,"op":"start","args":{"assignment":[` + strings.Repeat("{},", 1<<18) + `{}],"input":"{}","sealed_keys":"k"}}`,
 	} {
 		if _, answer := askOver(t, r.stream, "start", []byte(q)); answer != malformedAnswer {
 			t.Errorf("%s of many values was answered %s", what, answer)
@@ -386,9 +386,9 @@ func TestARefusedQuestionKeepsNothing(t *testing.T) {
 	long := strings.Repeat("a", 10_000)
 	for what, q := range map[string]string{
 		"another version": `{"v":4,"op":"start","args":{"assignment":"` + long + `"}}`,
-		"another op":      `{"v":5,"op":"kill","args":{"execution_id":"` + long + `"}}`,
-		"no assignment":   `{"v":5,"op":"start","args":{"input":"` + long + `"}}`,
-		"no token":        `{"v":5,"op":"start","args":{"assignment":"` + long + `","input":"{}","sealed_keys":"k"}}`,
+		"another op":      `{"v":6,"op":"kill","args":{"execution_id":"` + long + `"}}`,
+		"no assignment":   `{"v":6,"op":"start","args":{"input":"` + long + `"}}`,
+		"no token":        `{"v":6,"op":"start","args":{"assignment":"` + long + `","input":"{}","sealed_keys":"k"}}`,
 	} {
 		if _, answer := askOver(t, r.stream, "start", []byte(q)); answer == okAnswer {
 			t.Errorf("%s was answered ok", what)

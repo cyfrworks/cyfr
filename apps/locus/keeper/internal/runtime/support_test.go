@@ -98,8 +98,8 @@ func equal(t *testing.T, what string, got, want any) {
 
 // The listener's plain answers, as the tests read them.
 const (
-	okAnswer          = `{"v":5,"ok":true}`
-	malformedAnswer   = `{"v":5,"error":"malformed"}`
-	unavailableAnswer = `{"v":5,"error":"unavailable"}`
-	notFoundAnswer    = `{"v":5,"error":"not_found"}`
+	okAnswer          = `{"v":6,"ok":true}`
+	malformedAnswer   = `{"v":6,"error":"malformed"}`
+	unavailableAnswer = `{"v":6,"error":"unavailable"}`
+	notFoundAnswer    = `{"v":6,"error":"not_found"}`
 )

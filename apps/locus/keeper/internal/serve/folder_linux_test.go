@@ -4,7 +4,6 @@
 package serve
 
 import (
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -31,23 +30,22 @@ func (k *vmKeeper) recorded(athanor, home string) bool {
 	return d != nil && d.Holds(home)
 }
 
-// A folder's reset or retirement on an image, with no VM of its person's
-// running, boots their VM for it, which the log names as such: the guest's
-// keeper resets or retires the home, a retired home leaves the disk's
-// record, and the VM is then an ordinary idle VM, which a second operation
+// A folder's retirement on an image, with no VM of its person's running, boots
+// their VM for it, which the log names as such: the guest's keeper retires the
+// home, which leaves the disk's record, and the VM is then an ordinary idle VM, which a second operation
 // finds standing and the idle bound ends.
 func TestAFoldersOperationBootsItsPersonsVMAndLeavesItIdle(t *testing.T) {
 	k := newVMKeeper(t)
 	log := &lockedLog{}
 	k.s.log = logx.NewWriter(log, "cyfr-locus", false)
-	k.disk(t, "ath_a", "vlt_a1", "vlt_a2")
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "ath_a", "vlt_a1"); m["type"] != "home_made" || m["uid"] != float64(os.Getuid()) {
-		t.Fatalf("a folder's reset answered %v", m)
+	k.disk(t, "ath_a", "vlt_a1", "vlt_a2", "vlt_a3")
+	if m := k.homeOp(t, protocol.TypeHomeRetire, "r1", "ath_a", "vlt_a1"); m["type"] != "home_retired" {
+		t.Fatalf("a folder's retirement answered %v", m)
 	}
 	if n := len(k.guest.booted()); n != 1 {
-		t.Fatalf("the reset booted %d VMs, want its person's one", n)
+		t.Fatalf("the first retirement booted %d VMs, want its person's one", n)
 	}
-	if got := log.lines("booted for a folder's reset"); len(got) != 1 {
+	if got := log.lines("booted for a folder's retirement"); len(got) != 1 {
 		t.Fatalf("the keeper's log says of the boot %q", log.lines("booted"))
 	}
 	m := k.machineOfAthanor("ath_a")
@@ -55,19 +53,20 @@ func TestAFoldersOperationBootsItsPersonsVMAndLeavesItIdle(t *testing.T) {
 	standing, admitted, held := m != nil && m.vm != nil, m != nil && m.entry.Admitted(), m.places
 	k.s.mu.Unlock()
 	if !standing || !admitted || held != 0 {
-		t.Fatalf("after the reset the VM stands %t, admitted %t, held by %d", standing, admitted, held)
+		t.Fatalf("after the retirement the VM stands %t, admitted %t, held by %d", standing, admitted, held)
 	}
-	if !slices.Contains(k.guest.requests(), protocol.TypeHomeReset) {
-		t.Fatalf("the guest read %v, no reset", k.guest.requests())
+	if !slices.Contains(k.guest.requests(), protocol.TypeHomeRetire) {
+		t.Fatalf("the guest read %v, no retirement", k.guest.requests())
 	}
 	if m := k.homeOp(t, protocol.TypeHomeRetire, "r2", "ath_a", "vlt_a2"); m["type"] != "home_retired" {
 		t.Fatalf("a folder's retirement answered %v", m)
 	}
 	if n := len(k.guest.booted()); n != 1 {
-		t.Fatalf("the retirement booted %d VMs, want the standing one alone", n)
+		t.Fatalf("the second retirement booted %d VMs, want the standing one alone", n)
 	}
-	if k.recorded("ath_a", "vlt_a2") || !k.recorded("ath_a", "vlt_a1") {
-		t.Fatalf("the disk's record holds vlt_a1 %t and vlt_a2 %t after vlt_a2's retirement", k.recorded("ath_a", "vlt_a1"), k.recorded("ath_a", "vlt_a2"))
+	if k.recorded("ath_a", "vlt_a1") || k.recorded("ath_a", "vlt_a2") || !k.recorded("ath_a", "vlt_a3") {
+		t.Fatalf("the disk's record holds vlt_a1 %t, vlt_a2 %t and vlt_a3 %t after the first two's retirement",
+			k.recorded("ath_a", "vlt_a1"), k.recorded("ath_a", "vlt_a2"), k.recorded("ath_a", "vlt_a3"))
 	}
 	// The guest's keeper finds a home only for its person's athanor, which
 	// every home ask of it names.
@@ -98,36 +97,36 @@ func TestAFoldersOperationWithNoRoomChangesNothing(t *testing.T) {
 	}
 }
 
-// The sessions of a folder in its person's VM end before its reset, as on
+// The sessions of a folder in its person's VM end before its retirement, as on
 // the host: the guest is asked their release first, and the keeper says
-// they ended before it answers the reset. Another folder's session runs on.
-func TestAFoldersSessionsInTheVMEndBeforeItsReset(t *testing.T) {
+// they ended before it answers the retirement. Another folder's session runs on.
+func TestAFoldersSessionsInTheVMEndBeforeItsRetirement(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1", "vlt_a2")
 	k.session(t, "s1", "ath_a", "vlt_a1", nil)
 	s2, _ := k.session(t, "s2", "ath_a", "vlt_a2", nil)
-	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
 	var seen []string
 	for {
 		m := k.next(t)
 		seen = append(seen, m["type"].(string))
-		if m["type"] == "home_made" || m["type"] == "error" {
+		if m["type"] == "home_retired" || m["type"] == "error" {
 			break
 		}
 	}
-	if i := slices.Index(seen, "exited"); i < 0 || seen[len(seen)-1] != "home_made" {
-		t.Fatalf("the keeper said %v, want the session's end before the reset's answer", seen)
+	if i := slices.Index(seen, "exited"); i < 0 || seen[len(seen)-1] != "home_retired" {
+		t.Fatalf("the keeper said %v, want the session's end before the retirement's answer", seen)
 	}
 	asked := k.guest.requests()
-	if r, h := slices.Index(asked, protocol.TypeRelease), slices.Index(asked, protocol.TypeHomeReset); r < 0 || h < r {
-		t.Fatalf("the guest read %v, want the session's release before the reset", asked)
+	if r, h := slices.Index(asked, protocol.TypeRelease), slices.Index(asked, protocol.TypeHomeRetire); r < 0 || h < r {
+		t.Fatalf("the guest read %v, want the session's release before the retirement", asked)
 	}
 	m := k.machineOfAthanor("ath_a")
 	k.s.mu.Lock()
 	_, runs := m.sessions[s2]
 	k.s.mu.Unlock()
 	if !runs {
-		t.Fatal("another folder's session ended with the reset")
+		t.Fatal("another folder's session ended with the retirement")
 	}
 }
 
@@ -172,7 +171,7 @@ func TestAFoldersOperationWaitsForItsVMsRoom(t *testing.T) {
 	if m := k.next(t); m["type"] != "placed" {
 		t.Fatalf("the place that fills the pool answered %v", m)
 	}
-	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
+	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
 	vmEventually(t, "the VM's wait for room", func() bool {
 		m := k.machineOfAthanor("ath_a")
 		k.s.mu.Lock()
@@ -185,7 +184,7 @@ func TestAFoldersOperationWaitsForItsVMsRoom(t *testing.T) {
 	k.s.mu.Lock()
 	k.s.admit(k.s.ledger.Drop(held, now()))
 	k.s.mu.Unlock()
-	if m := k.next(t); m["type"] != "home_made" {
-		t.Fatalf("the reset answered %v once room came", m)
+	if m := k.next(t); m["type"] != "home_retired" {
+		t.Fatalf("the retirement answered %v once room came", m)
 	}
 }

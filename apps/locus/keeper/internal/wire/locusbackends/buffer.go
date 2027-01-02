@@ -16,9 +16,9 @@ import (
 const lineOverhead = 32
 
 // ValidText is b made text: each maximal subpart of it that is no UTF-8
-// replaced with one U+FFFD, Unicode's practice and Elixir's
-// String.replace_invalid/1 (a lead byte and the continuation bytes that
-// may follow it are one subpart; any other byte is one of its own).
+// replaced with one U+FFFD, Unicode's practice (a lead byte and the
+// continuation bytes that may follow it are one subpart; any other byte is one
+// of its own).
 func ValidText(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
@@ -155,11 +155,10 @@ type Entry struct {
 }
 
 // Buffer is one session's buffer of numbered lines or chunks and the
-// stderr it keeps (Prima's text, "The buffer"): each entry charged its
-// bytes and LineChargeBytes, at most MaxBufferBytes and MaxBufferLines of
-// them, the oldest dropped and counted past either; an `after` lets go of
-// every entry at or below it, and the same `after` answers the same
-// entries again.
+// stderr it keeps: each entry charged its bytes and LineChargeBytes, at most
+// MaxBufferBytes and MaxBufferLines of them, the oldest dropped and counted
+// past either; an `after` lets go of every entry at or below it, and the same
+// `after` answers the same entries again.
 type Buffer struct {
 	terminal    bool
 	entries     []Entry

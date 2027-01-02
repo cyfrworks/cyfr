@@ -135,14 +135,11 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 	if !held && !removed {
 		e := &admission.Entry{Role: c.role.spec.Name, Floor: c.role.spec.Floor, Kind: req.Kind,
 			Athanor: req.Athanor, Subject: req.Subject, Ref: placeRef{c: c, id: req.ID}}
-		if req.AthanorMax != nil {
-			e.AthanorMax = *req.AthanorMax
-		}
 		p := &place{whose: whoseOf(req), entry: e, known: known}
 		// On a keeper that gives the wall every session of a person runs in
 		// their VM, charged once by it.
 		if s.wall && c.role.spec.Kept && admission.Kinds[req.Kind] == admission.Session && req.Athanor != "" {
-			p.machine = s.machineFor(c.role, req.Athanor, req.AthanorMax, known)
+			p.machine = s.machineFor(c.role, req.Athanor, known)
 			p.machine.places++
 			e.Machine = p.machine.entry
 		} else if s.cfg.Memory == 0 {

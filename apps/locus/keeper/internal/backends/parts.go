@@ -6,6 +6,7 @@ package backends
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/homekeys"
@@ -37,6 +38,8 @@ type part struct {
 	mark   macenvelope.Key
 	t      *table
 	nonces *nonces
+	// release is for the log to be told once that the home is of another.
+	release sync.Once
 }
 
 func markOf(key macenvelope.Key) macenvelope.Key { return macenvelope.Derive(key, lb.Label+"/part") }

@@ -14,8 +14,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
-// vectors is the part of contracts/vectors/worker_api.json, the vector file
-// of Prima.WorkerAPI, that a worker service's side reproduces.
+// vectors is the part of contracts/vectors/worker_api.json that a worker service's side reproduces.
 type vectors struct {
 	Version    int               `json:"version"`
 	Retries    map[string]string `json:"retries"`
@@ -32,12 +31,11 @@ type vectors struct {
 		} `json:"invalid"`
 	} `json:"status"`
 	KeeperRefusals []struct {
-		Why        string          `json:"why"`
-		Code       *string         `json:"code" wire:"null,required"`
-		Reason     string          `json:"reason"`
-		Message    string          `json:"message"`
-		Held       json.RawMessage `json:"held" wire:"optional"`
-		ElixirOnly bool            `json:"elixir_only" wire:"optional"`
+		Why     string          `json:"why"`
+		Code    string          `json:"code"`
+		Reason  string          `json:"reason"`
+		Message string          `json:"message"`
+		Held    json.RawMessage `json:"held" wire:"optional"`
 		// Held by workerwire's test, which writes the start's answer.
 		Answer json.RawMessage `json:"answer"`
 	} `json:"keeper_refusals"`
@@ -51,7 +49,7 @@ func load(t *testing.T) vectors {
 	t.Helper()
 	var v vectors
 	wiretest.Load(t, "worker_api.json", &v)
-	if v.Version != 5 {
+	if v.Version != 6 {
 		t.Fatalf("the vector file's version %d", v.Version)
 	}
 	return v
@@ -154,9 +152,6 @@ func TestTheKeepersRefusalsAreHeldInTheVectorsWords(t *testing.T) {
 	}
 	held := 0
 	for _, c := range v.KeeperRefusals {
-		if c.ElixirOnly {
-			continue
-		}
 		var h map[string]any
 		if len(c.Held) > 0 {
 			held++
@@ -170,7 +165,7 @@ func TestTheKeepersRefusalsAreHeldInTheVectorsWords(t *testing.T) {
 		// read again after it: a refusal that changes the keeper's held in
 		// place differs from both.
 		wantHeld, _ := wirejson.Write(h)
-		got := KeeperRefusal(*c.Code, h)
+		got := KeeperRefusal(c.Code, h)
 		gotHeld, _ := wirejson.Write(got.Held)
 		var again map[string]any
 		if len(c.Held) > 0 {

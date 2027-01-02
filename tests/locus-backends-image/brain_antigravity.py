@@ -46,9 +46,9 @@ exactly its members.
 - agy's prompt for a call of CYFR's own server, the one this process named,
   is settled by its own allow; the call is then CYFR's ask. Each other
   question of agy's in a turn, leave to run its own command and its
-  questions as an ACP form, goes out as one `question` in its words and
-  options, and its person's `reply` is its answer, once: a choice, a form
-  filled, a decline. A question agy withdraws is `unasked`, and a Stop
+  questions as an ACP form, goes out as one `question`, the first in its words
+  and options and the form by its words alone, and the holder's `reply` is its
+  answer, once: a choice, and the form declined. A question agy withdraws is `unasked`, and a Stop
   cancels a waiting one with the turn.
 - A new process, started resuming the session, holds it: the session's
   history, the start's tools and instructions, and `held` naming none; a
@@ -56,10 +56,6 @@ exactly its members.
   load's replay reaches the wire.
 - A resume of a session the folder does not hold is `gone`, and a fresh
   start runs in the same driver.
-- `forget` is the program's own removal, proved by a new server's word that
-  it has no such session: that one is gone, another, the index every
-  session shares and the sign-in stay, and so do its logs, which agy
-  keeps and CYFR never touches; the running session is not forgotten.
 - Every command line the vectors refuse (their `refuse` lines from the
   holder) ends the driver, its one line its `ending`, `broken`; a start
   naming an access the driver does not list, fresh or resuming, ends it
@@ -106,9 +102,6 @@ FILES = {
 SYSTEM = "You are a crew member of this athanor."
 WORK = "trn_brain_1"
 CLI = ".gemini/antigravity-cli"
-# The program's index of every session, by the names fake-acp.mjs keeps it
-# under, as Antigravity does.
-SHARED = (f"{CLI}/*_summaries.db", f"{CLI}/*_summaries_proto.pb")
 SIGNIN = ".gemini/oauth_creds.json"
 PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
 LEVELS = ["low", "medium", "high", "xhigh"]
@@ -184,15 +177,6 @@ def home_has(c, path):
     word = probe_run(c, "folder", f'for f in "$HOME"/{path}; do test -e "$f" && echo present && exit; done; echo absent').strip()
     expect(word in ("present", "absent"), f"the probe of {path} answers", word)
     return word == "present"
-
-
-def database(session):
-    """The session's database, by a pattern that leaves out the program's own word for its folder."""
-    return f"{CLI}/*/{session}.db"
-
-
-def logs(session):
-    return f"{CLI}/brain/{session}"
 
 
 def ending_event(why):
@@ -393,14 +377,7 @@ def main():
                   {"kind": "permission", "text": "echo hi > made.txt", "decline": False,
                    "options": [{"id": "allow", "label": "Allow", "is": "allow_once"}, {"id": "deny", "label": "Deny", "is": "reject_once"}],
                    "about": {"name": "run_command", "kind": "run", "detail": "echo hi > made.txt"}},
-                  {"kind": "form", "text": "The agent has 2 questions.", "decline": True, "form": {"fields": [
-                      {"name": "q1", "title": "Which package manager?", "type": "enum",
-                       "options": [{"value": "1", "label": "Bun"}, {"value": "2", "label": "npm"}]},
-                      {"name": "q1_other", "title": "Other", "description": "Optional free-form answer to: Which package manager?", "type": "string"},
-                      {"name": "q2", "title": "Which tests?", "type": "enums",
-                       "options": [{"value": "1", "label": "unit"}, {"value": "2", "label": "e2e"}]},
-                      {"name": "q2_other", "title": "Other", "description": "Optional free-form answer to: Which tests?", "type": "string"}]}},
-                  {"q1": "2", "q2": ["1", "2"], "q2_other": "FORM-VALUE-MINE"}, "FORM-VALUE-MINE")
+                  "The agent has 2 questions.")
         seen += d.lines
 
         # ————— a session the folder does not hold —————
@@ -409,23 +386,9 @@ def main():
         d.send({"t": "start", "gen": 7, "session": str(uuid.uuid4()), "config": {}})
         d.expect("gone", "a resume of a session the folder does not hold is gone")
         d.send({"t": "start", "gen": 8, "config": {}, "tools": [FILES]})
-        third = d.expect("started", "a fresh start runs after gone")["session"]
+        d.expect("started", "a fresh start runs after gone")
         fresh_turn(d, "trn_brain_4", "stp_post_9", "say hello")
 
-        # ————— forget —————
-        kept = (database(second), logs(first), logs(second)) + SHARED + (SIGNIN,)
-        expect(all(home_has(c, f) for f in (database(first),) + kept),
-               "both sessions, their logs, the shared index and the sign-in are in the folder (a positive control)")
-        for obx in ("obx_1", "obx_again"):
-            d.send({"t": "forget", "id": obx, "session": first})
-            expect(d.expect("forgot", "forget is answered, and again of one already absent") == {"t": "forgot", "id": obx, "session": first},
-                   "by its id and the session")
-        expect(not home_has(c, database(first)), "the forgotten session is gone")
-        expect(all(home_has(c, f) for f in kept),
-               "another session, the index every session shares and the sign-in stay, and the logs agy keeps")
-        d.send({"t": "forget", "id": "obx_2", "session": third})
-        expect(d.expect("refused", "the running session is not forgotten")["id"] == "obx_2", "by its id")
-        expect(home_has(c, database(third)), "the running session stays")
         seen += d.lines
         d.close()
 

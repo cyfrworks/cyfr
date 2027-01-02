@@ -90,7 +90,7 @@ func answerEnd(t *testing.T, l net.Listener, answer string, then func()) {
 }
 
 // A VMM that exited before any end was asked is its own exit, never an
-// acknowledged end (the review's stand-in: an exit of 23).
+// acknowledged end (here an exit of 23).
 func TestAVMMsOwnExitIsNotAnAcknowledgedEnd(t *testing.T) {
 	stage, _ := standIn(t, "exit 23")
 	m, _ := fakeMachine(t, stage)

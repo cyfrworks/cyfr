@@ -81,8 +81,8 @@ import (
 //	          change is past a detail's bound (fakeBigText), and starts a
 //	          sub-agent: OpenCode passes on its child's words, reasoning and
 //	          tool, each marked `_meta["opencode/child-session"]`, as 2.4.1
-//	          does (S3 F5); Antigravity's child runs apart and shows nothing
-//	          but the call that started it (S3, sub-agents)
+//	          does; Antigravity's child runs apart and shows nothing but the
+//	          call that started it
 //	pendingcall  runs a call it leaves pending at the turn's end, then replies
 //	pendingdone  completes that call in this later prompt, then replies
 //	question  runs a tool of its own and asks the person for a permission,
@@ -90,7 +90,9 @@ import (
 //	          `$HOME/fake-question.json` as it is read, before any later
 //	          line is. `form` asks by a form instead (fakeForm), `urlform`
 //	          by a form of ACP's address mode, `deepform` by a form with a
-//	          field no schema type of ACP's has; `withdraw` withdraws the
+//	          field no schema type of ACP's has, `bareform` by one with no
+//	          schema, `longform` by one of a message past the wire's bound;
+//	          `withdraw` withdraws the
 //	          question by ACP's `$/cancel_request`, and `giveup` ends the
 //	          turn while it waits; `many` offers seventeen options; `by id`
 //	          names the call by its id alone; `twenty` asks twenty at once;
@@ -126,9 +128,9 @@ import (
 // FAKE_HOLD keeps running after its input ends, until a TERM, and
 // FAKE_DEAF_CANCEL answers no cancel. FAKE_LISTING changes its listing of
 // its sessions: `error` refuses it, `endless` never ends, `torn` answers no
-// list; FAKE_LISTS is a session it lists beside those it has. FAKE_CLEAN changes its removal: `skip` leaves the session and
-// ends well, `fail` leaves it and ends with 1, `hang` never ends. Each
-// session's request, cancel and TERM is logged in `$HOME/fake-acp.log`.
+// list; FAKE_LISTS is a session it lists beside those it has. FAKE_CLEAN
+// set to `skip` has its removal leave the session and end well. Each session's
+// request, cancel and TERM is logged in `$HOME/fake-acp.log`.
 //
 // FAKE_GROK makes it Grok Build instead (grok_test.go's fakeGrok).
 //
@@ -148,8 +150,7 @@ import (
 //	direct    calls CYFR's `files` as `<server>_files`, as it lists them to
 //	          a person who denies `execute`
 //
-// FAKE_DELETE refuses a delete (`refuse`), answers one {} and keeps the
-// session (`keeps`), or never answers one (`silent`).
+// FAKE_DELETE set to `keeps` answers a delete {} and keeps the session.
 // FAKE_SILENT_SELECT never answers a model's selection.
 const fakeEnv = "CYFR_FAKE_ACP"
 
@@ -499,6 +500,11 @@ func fakeACP() int {
 				// advertise forms: it asks in its words instead.
 				reply("Which database? Say it in your reply.")
 				return
+			case strings.Contains(words, "bareform"):
+				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?"}
+			case strings.Contains(words, "longform"):
+				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": strings.Repeat("words ", 2000),
+					"requestedSchema": json.RawMessage(fakeForm)}
 			case strings.Contains(words, "form"):
 				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?",
 					"toolCallId": "call_write", "requestedSchema": json.RawMessage(fakeForm)}
@@ -642,8 +648,8 @@ func fakeACP() int {
 			}
 			reply("reached it")
 		case strings.Contains(words, "pendingcall"), strings.Contains(words, "pendingdone"):
-			// As agy 1.5.16 left its ask_question on the account path (S1
-			// F1): the call runs, is left pending at the turn's end, and is
+			// As agy 1.5.16 left its ask_question, signed in with an account:
+			// the call runs, is left pending at the turn's end, and is
 			// completed in the next prompt.
 			call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_pending", "name": "ask_question", "kind": "other",
 				"title": "Run ask_question", "status": "in_progress", "rawInput": map[string]any{"questions": []any{"Which database?"}}}
@@ -1154,17 +1160,11 @@ func fakeACP() int {
 				answer(m.ID, map[string]any{"configOptions": options()})
 			case m.Method == "session/delete" && oc:
 				id := str("sessionId")
-				switch {
-				case os.Getenv("FAKE_DELETE") == "refuse":
-					failWith(m.ID, -32603, "HARNESS-WORDS Internal error: the store is locked")
-				case os.Getenv("FAKE_DELETE") == "silent":
-				case os.Getenv("FAKE_DELETE") == "keeps":
-					answer(m.ID, map[string]any{})
-				default:
+				if os.Getenv("FAKE_DELETE") != "keeps" {
 					fakeKeep(home, slices.DeleteFunc(fakeSessions(home), func(s [2]string) bool { return s[0] == id }))
 					logLine("delete " + id)
-					answer(m.ID, map[string]any{})
 				}
+				answer(m.ID, map[string]any{})
 			case m.Method == "session/prompt":
 				words := ""
 				prompt, _ := m.Params["prompt"].([]any)
@@ -1321,15 +1321,9 @@ func fakeClean(home string, args []string) int {
 			return 1
 		}
 	}
-	switch os.Getenv("FAKE_CLEAN") {
-	case "skip":
+	if os.Getenv("FAKE_CLEAN") == "skip" {
 		fmt.Println("Skipped 1 open in another process.")
 		return 0
-	case "fail":
-		return 1
-	case "hang":
-		_ = os.WriteFile(filepath.Join(home, "cleaning"), []byte(strconv.Itoa(os.Getpid())), 0o600)
-		time.Sleep(time.Hour) // sleep-ok: a removal that does not end, until its process is killed
 	}
 	if !yes {
 		fmt.Fprintln(os.Stderr, "Error: pass --yes")

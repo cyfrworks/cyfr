@@ -161,7 +161,7 @@ def nobody_elses_word(stack, one, other, mine, theirs):
                        ("a home that has no file here is none", imagesuite.Home())):
         stranger = stack.controller(home)
         stranger.boot = theirs.boot
-        for asked in (stranger.hello()[:2], stranger.homes()[:2], stranger.status([OWNER])[:2], stranger.reconcile([])[:2],
+        for asked in (stranger.hello()[:2], stranger.disks()[:2], stranger.status([OWNER])[:2], stranger.reconcile()[:2],
                       stranger.open(OWNER, "scratch"), stranger.recv(OWNER, session, 0, 0)):
             expect(asked == refusal("unauthorized"), what, asked)
     for asked in (mine.recv(OWNER, session, 0, 0), mine.send(OWNER, session, ["{}"])):
@@ -172,11 +172,9 @@ def told_of_its_own(stack, one, other, mine, theirs):
     """What each home is told of what there is, and of what is used."""
     whoami(theirs, OWNER, key="more", home_id=MORE)
     for c, rows, word in ((mine, [ROW], "one"), (theirs, [ROW, MORE], "other")):
-        status, answer, _ = c.homes()
-        expect(status == 200 and sorted(answer) == ["homes", "version"]
-               and sorted(h["home_id"] for h in answer["homes"]) == sorted(rows)
-               and all(h == {"athanor": OWNER["athanor"], "home_id": h["home_id"]} for h in answer["homes"]),
-               f"the {word} home is told of the kept homes of its own people alone", answer)
+        status, answer, _ = c.disks()
+        expect((status, answer) == (200, {"version": answer["version"], "disks": [{"athanor": OWNER["athanor"], "home_ids": sorted(rows)}]}),
+               f"the {word} home is told of the disks of its own people alone", answer)
 
     expect(theirs.tool(OWNER, "scratch__hog", {"bytes": HELD}) == {"held": HELD}, "the other home's program holds memory")
 
@@ -270,10 +268,10 @@ def takes_its_share_alone(mine, theirs):
 
 
 def reconciled_alone(stack, mine, theirs, a, b):
-    """The one home keeps nothing, and the other's session is the one it was."""
-    status, answer, _ = mine.reconcile([])
+    """The one home lets go of every owner, and the other's session is the one it was."""
+    status, answer, _ = mine.reconcile()
     expect(status == 200 and [(r["athanor"], r["server"]) for r in answer["released"]] == [(OWNER["athanor"], OWNER["server"])],
-           "a home that keeps nothing has its own released", answer)
+           "a home that lets go of every owner has its own released", answer)
     eventually(lambda: not stack.under_uid(a["uid"]), "every process of its person's to end")
     expect(whoami(theirs, OWNER, home_id=ROW)["pid"] == b["pid"], "and the other home's session goes on")
 

@@ -161,8 +161,8 @@ fn answered_by(folder: &str, why: &str, document: &Value, fetches: Fetches) -> (
     let mut service = Service::start();
     service.assign_fetching(&job, Box::new(cyfr), fetches);
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true}),
+        service.line(SOON),
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": true}),
         "{why}: {:?}; stderr: {}",
         service.ops(),
         service.errors()
