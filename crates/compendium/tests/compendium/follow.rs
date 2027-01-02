@@ -15,7 +15,8 @@ use arca::{
 };
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryDeactivate, EntryDeactivateArgs, EntryFork,
-    EntryForkArgs, EntryHandlers, EntryRemove, EntryRemoveArgs,
+    EntryForkArgs, EntryHandlers, EntryInspect, EntryRemove, EntryRemoveArgs, EntrySearch,
+    EntrySearchAnswer, EntrySearchArgs,
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::FakeBuilds;
@@ -564,6 +565,53 @@ async fn an_athanor_that_was_given_up_on_shuts_that_opening_and_catches_up_at_th
         }
         open.closes().await;
     }
+}
+
+/// A version that was stored under a rule which has become stricter since costs
+/// itself alone: a list has it as it was written, whoever asks what it is, or has it
+/// run, is told so, and it can be taken out or left for another.
+#[tokio::test]
+async fn a_stored_version_that_is_allowed_no_more_costs_itself_alone() {
+    let shipped = ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"]);
+    let place = Place::made(&shipped).await;
+    by_hand(
+        &place.0,
+        "UPDATE compendium_versions SET manifest = json_set(manifest, '$.no_such', 1, '$.description', 'As written') \
+         WHERE entry = 'r:local.a'",
+    );
+    let open = place.opens(&shipped);
+    let alice = open.alice().await;
+    let hers = open.athanor(&alice).await;
+    let args = EntrySearchArgs {
+        after: None,
+        kind: None,
+        text: None,
+    };
+    let call = open.admit::<EntrySearch>(&alice, args).await;
+    let found = EntryHandlers::search(&*open.compendium, call).await;
+    let EntrySearchAnswer::Entries { entries, .. } = found.unwrap();
+    let found = entries.iter();
+    let found = found.map(|it| (it.entry.to_string(), &*it.description));
+    let found: Vec<_> = found.collect();
+    let both = [("r:local.a", "As written"), ("r:local.b", "")];
+    assert_eq!(found, both.map(|(entry, says)| (entry.to_owned(), says)));
+
+    let inspects = async |named: &str| {
+        let args = serde_json::from_value(serde_json::json!({ "entry": named })).unwrap();
+        let call = open.admit::<EntryInspect>(&alice, args).await;
+        let answer = EntryHandlers::inspect(&*open.compendium, call).await;
+        answer
+            .map(|_| ())
+            .map_err(|why| why.reason.as_str().to_owned())
+    };
+    assert_eq!(inspects("r:local.a").await, Ok(()));
+    let unusable = Err("version_unusable".to_owned());
+    assert_eq!(inspects("r:local.a:1.0.0").await, unusable);
+    assert_eq!(inspects("r:local.b:1.0.0").await, Ok(()));
+    assert_eq!(open.runs(hers, "r:local.a").await, None);
+    assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
+    open.removes(&alice, "r:local.a:1.0.0").await;
+    open.closes().await;
 }
 
 /// What an athanor lacks is read before anything is staged for it, and why that

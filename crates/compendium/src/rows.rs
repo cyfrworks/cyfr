@@ -12,6 +12,7 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::entry::compare_versions;
+use prima::json;
 use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
 use sanctum::cards::{Code, ToolVersion};
 
@@ -43,6 +44,14 @@ pub(crate) const NOT_ACTIVE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("entry_not_active"),
     "This is switched off. Choose a version of it under Entries first.",
+);
+/// Of a version whose manifest this release reads otherwise than the one that
+/// stored it: a rule has become stricter since.
+pub(crate) const UNUSABLE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("version_unusable"),
+    "This CYFR can't use this version any more: its manifest isn't allowed now. Choose another \
+     version of it under Entries.",
 );
 pub(crate) const CHANGED: Refusal = Refusal::new(
     Class::Conflict,
@@ -180,10 +189,17 @@ fn chosen(row: &Row<'_>) -> Result<bool, StoreError> {
     Ok(row.integer("chosen")? != 0)
 }
 
-impl Record for Held {
+/// A version as it is stored, or none where its manifest does not read as one
+/// any more.
+struct Stored(Option<Held>);
+
+impl Record for Stored {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self {
-            manifest: Record::read(row)?,
+        let Says(Some(manifest)) = Record::read(row)? else {
+            return Ok(Self(None));
+        };
+        Ok(Self(Some(Held {
+            manifest,
             artifact: row.digest("artifact_digest")?,
             bytes: row.count("artifact_bytes")?,
             wit: row.maybe("wit")?,
@@ -196,35 +212,40 @@ impl Record for Held {
             provenance: provenance(row)?,
             drew_on: row.drew_on()?,
             chosen: chosen(row)?,
-        })
+        })))
     }
 }
 
-impl Record for Manifest {
+/// What a stored version says of itself, by the rules there are now.
+struct Says(Option<Manifest>);
+
+impl Record for Says {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let entry = versioned(row.text("entry")?, row.text("version")?)?;
-        // What was stored was read whole once, and reads so again.
-        Self::read(&entry, row.text("manifest")?.as_bytes()).map_err(|_| CORRUPT)
+        let manifest = Manifest::read(&entry, row.text("manifest")?.as_bytes());
+        Ok(Self(manifest.ok()))
     }
 }
 
-/// What every version of `entry` says of itself.
+/// What every version of `entry` says of itself, of those that can be used.
 pub(crate) fn manifests(
     rows: &impl ScopedRead,
     entry: &EntryRef,
 ) -> Result<Vec<Manifest>, Refusal> {
     let name = entry.unversioned().to_string();
-    Ok(rows.many(MANIFESTS, [("entry", Value::Text(&name))])?)
+    let all: Vec<Says> = rows.many(MANIFESTS, [("entry", Value::Text(&name))])?;
+    Ok(all.into_iter().filter_map(|it| it.0).collect())
 }
 
 /// The version `entry` names in `rows`: the one named, or the active one.
 pub(crate) fn find(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Option<Held>, Refusal> {
     let name = entry.unversioned().to_string();
     let at = ("entry", Value::Text(&name));
-    Ok(match entry.version() {
+    let stored: Option<Stored> = match entry.version() {
         Some(version) => rows.one(VERSION, [at, ("version", Value::Text(version))])?,
         None => rows.one(ACTIVE_VERSION, [at])?,
-    })
+    };
+    stored.map(|it| it.0.ok_or(UNUSABLE)).transpose()
 }
 
 /// The version `entry` names in `rows`, or the refusal of one that is not
@@ -301,7 +322,7 @@ pub(crate) struct Found {
 impl Record for Found {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let entry = row.entry("entry")?;
-        let Some(version) = row.maybe("version")? else {
+        if row.maybe("version")?.is_none() {
             return Ok(Self {
                 entry,
                 origin: None,
@@ -309,9 +330,10 @@ impl Record for Found {
                 active: None,
                 drew_on: row.drew_on()?,
             });
-        };
-        let at = versioned(row.text("entry")?, &version)?;
-        let manifest = Manifest::read(&at, row.text("manifest")?.as_bytes());
+        }
+        // As it was written, whether or not it can be used now.
+        let manifest = json::read(row.text("manifest")?.as_bytes()).map_err(|_| CORRUPT)?;
+        let description = manifest.get("description").and_then(json::Value::as_text);
         let active = match (row.maybe("active")?, row.maybe("follows")?) {
             (Some(version), Some(follows)) => {
                 Some((version, Follows::of(&follows).ok_or(CORRUPT)?))
@@ -321,7 +343,7 @@ impl Record for Found {
         Ok(Self {
             entry,
             origin: Some(provenance(row)?.origin()),
-            description: manifest.map_err(|_| CORRUPT)?.description,
+            description: description.unwrap_or_default().to_owned(),
             active,
             drew_on: row.drew_on()?,
         })
