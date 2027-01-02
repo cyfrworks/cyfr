@@ -209,6 +209,8 @@ async function run(keep, pictures) {
     for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   };
   const presses = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  /** Has the window be of `size`. */
+  const sized = (size) => page.devtools("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 2, mobile: false });
   const escape = async () => {
     await presses("keyDown");
     await presses("keyUp");
@@ -283,6 +285,14 @@ async function run(keep, pictures) {
     }
     if (page.confirms) {
       await saidAbove(name);
+      // What is signed for stands apart from the word before it, in the app's smallest window too.
+      for (const size of [WINDOW, { width: 400, height: WINDOW.height }]) {
+        await sized(size);
+        const gaps = await call(() => [...document.querySelectorAll("dialog[open] .asked dt")].map((word) => Math.round(word.nextElementSibling.getBoundingClientRect().left - word.getBoundingClientRect().right)));
+        assert.ok(gaps.length === 2 && gaps.every((gap) => gap >= 12), `${name} at ${size.width}: ${gaps}`);
+      }
+      await sized(WINDOW);
+      await says({ t: "arm", token, nth: 2 }).then(ready);
       // The end of an address is there however long it is.
       const said = await call(() => document.querySelector("dialog[open] .asked dd").textContent);
       assert.ok(page.confirms.by_link || page.confirms.origin.endsWith(said.replace("…", "")), said);
@@ -833,6 +843,15 @@ async function run(keep, pictures) {
       return { scrolls: terms.scrollHeight > terms.clientHeight, page: dialog.scrollHeight <= dialog.clientHeight, tick: seen(dialog.querySelector(".tick")), key: seen(dialog.querySelector("button.approve")), marks: /[#*[\]]|^- /m.test(terms.textContent) };
     });
     assert.deepEqual(stands, { scrolls: true, page: true, tick: true, key: true, marks: false }, look);
+    // Whoever has the keyboard alone reads all of them: Tab comes from the name to their box, whose keys scroll it, and goes on to the tick.
+    await call(() => document.querySelector("dialog[open] .named input").focus());
+    await tab();
+    assert.equal(await call(() => document.activeElement.className), "terms", look);
+    for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "PageDown", code: "PageDown", windowsVirtualKeyCode: 34 });
+    await sleep(200);
+    assert.ok((await call(() => document.querySelector("dialog[open] .terms").scrollTop)) > 0, `${look}: the box scrolls by its keys`);
+    await tab();
+    assert.equal(await call(() => document.activeElement.type), "checkbox", look);
   }
   await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
   step("each step of an account that is made in the app is a page in its window, the one under the system's window says what the passkey is for above it, and long terms scroll in their box while what accepts them stays in sight");

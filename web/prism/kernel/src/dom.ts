@@ -26,7 +26,8 @@ export const takesFocus = (control: HTMLElement & { disabled?: boolean }): boole
  * `within` has it since (asking.ts), Tab goes on from where that one stood.
  */
 export function trapFocus(within: HTMLElement): void {
-  const reached = () => [...within.querySelectorAll<HTMLElement>("input, select, textarea, button, summary")].filter(takesFocus);
+  // A box that scrolls is one of them, where it says so: whoever has the keyboard alone reads all of it by its keys.
+  const reached = () => [...within.querySelectorAll<HTMLElement>('input, select, textarea, button, summary, [tabindex="0"]')].filter(takesFocus);
   /** What Tab went round as one of them got the keyboard last, and which of them that was. */
   let [round, stood]: [HTMLElement[], number] = [[], 0];
   within.addEventListener("focusin", ({ target }) => {

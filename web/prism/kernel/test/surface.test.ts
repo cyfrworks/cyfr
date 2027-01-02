@@ -1107,7 +1107,7 @@ test("every step of an account that is made here is a page of the frame, by what
     working: /^Getting @ada…/,
     another: /^(@ada was just takenSomeone else got it a moment ago\.|Nobody gets @adminThat name is kept back\.) Your passkey and your recovery code still work\.@CancelUse this name$/,
     terms: /^The terms changedAccept them to get @ada\.Terms, version 2026-12-22-51d2361fOne account for each person\.CancelAccept$/,
-    finish: /^Finish getting @ada.*(Two touches of your passkey finish it: one for the terms, one for your name\.|One touch of your passkey finishes it\.)ContinueNot you\? Get a different @name$/,
+    finish: /^Finish getting @ada(.*(Two touches of your passkey finish it: one for the terms, one for your name\.|One touch of your passkey finishes it\.)ContinueNot you\? Get a different @name|Its passkey isn’t on this computer any more\. Start again with a new one; @ada is still free\.Start again)$/,
     failed: /^@ada isn’t yours yet.*CancelTry again(Make it in your browser)?$/,
   };
   for (const { why, page, taken } of steps) {
@@ -1130,12 +1130,12 @@ test("every step of an account that is made here is a page of the frame, by what
   };
   assert.match(held("the same where the account service does not answer"), /Couldn’t reach cyfr\.run\. Check that this computer is online\.Trying again…/);
   assert.match(held("the same where it takes nobody new"), /cyfr\.run takes nobody new right now\.Trying again…/);
-  assert.match(held("the same where it was asked too often, and until when"), /cyfr\.run was asked too often\. It goes on at \d\d:\d\d\.Trying again…/);
-  assert.match(held("the same where it does not say until when"), /cyfr\.run was asked too often\.Trying again…/);
+  assert.match(held("the same where it was asked too often, and until when"), /Too many tries\. It goes on at \d\d:\d\d\.Trying again…/);
+  assert.match(held("the same where it does not say until when"), /Too many tries\. It goes on in a while\.Trying again…/);
   assert.match(held("the same where it has no room"), /cyfr\.run has no room right now\.Trying again…/);
-  assert.match(held("the same where this computer's disk has none"), /This computer’s disk is full\. Nothing is sent before it is written down\.Trying again…/);
+  assert.match(held("the same where this computer's disk has none"), /This computer’s disk is full\. Free some space and it goes on by itself\.Trying again…/);
   assert.match(held("the same once another passkey signed"), /^Finish getting @adaThat was another passkey\. Two touches/);
-  assert.match(held("one that came to nothing since the system makes no passkey for this app"), /This computer makes no passkey for this app right now\.CancelTry againMake it in your browser$/);
+  assert.match(held("one that came to nothing since the system makes no passkey for this app"), /This Mac can’t make a passkey for CYFR right now\.CancelTry againMake it in your browser$/);
   // A step that this document does not know is drawn as nothing, and so is a reason it has no words for: the host goes on, and nobody reads of somebody "undefined".
   for (const page of [{ page: "making", accounts: "cyfr.run", step: "later" }, { page: "making", accounts: "cyfr.run", step: "failed", name: "ada", why: "other" }, { page: "making", accounts: "cyfr.run", step: "finish", name: "ada", touches: 3 }]) {
     const on = surfaced();

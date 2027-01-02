@@ -75,6 +75,8 @@ test("the way on has the focus on a page that gives nothing away by it, each of 
   const onward = sources.flatMap(([name, text]) => [...text.matchAll(/sends: ("[^"]+")[^}]*onward: ([^,}]+?)(?:,| \})/g)].map((made) => [name, made[1], made[2]]));
   assert.deepEqual(onward, [
     // Opens the account's page in the browser, where a passkey is asked for.
+    // Begins the making anew under the same name, where the passkey that began it is gone: nothing is made before the system has its person there.
+    ["making.ts", '"Start again"', "true"],
     // Has the system ask for a passkey: nothing is signed before its person is there for it.
     ["making.ts", '"Continue"', "true"],
     // Begins the making anew: nothing is made before the system has its person there for a passkey.

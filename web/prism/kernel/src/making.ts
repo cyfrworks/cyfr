@@ -28,19 +28,20 @@ const KEEP = "If you lose your passkeys, this code is the only way back. Anyone 
 /** What is left to whoever comes back, by how often the system asks for their passkey: each touch is said, so that the second is no sign that the first failed. */
 const TOUCHES = { 2: "Two touches of your passkey finish it: one for the terms, one for your name.", 1: "One touch of your passkey finishes it." } as const;
 /** Why the last try to finish it came to nothing. */
-const NOT_FINISHED: Record<NonNullable<Step<"finish">["why"]>, (accounts: string) => string> = {
+const NOT_FINISHED: Record<Exclude<NonNullable<Step<"finish">["why"]>, "no_passkey">, (accounts: string) => string> = {
   unknown_passkey: () => "That was another passkey.",
-  no_passkey: () => "This computer doesn’t have that passkey any more.",
   unreached: (accounts) => `Couldn’t reach ${accounts}.`,
-  too_often: (accounts) => `${accounts} was asked too often. Try again in a while.`,
+  too_often: () => "Too many tries. Try again in a while.",
 };
+/** Where the passkey that began it is on this computer no more, no touch finishes it: the way on is to begin anew, under the same name. */
+const GONE = (name: string) => `Its passkey isn’t on this computer any more. Start again with a new one; @${name} is still free.`;
 /** Why no account came of it, and what to do about it. */
 const FAILED: Record<Step<"failed">["why"], (accounts: string) => string> = {
-  no_key: () => "This computer has no keyring for this app to keep your key in.",
-  no_window: () => "This computer makes no passkey for this app right now.",
-  unfit: () => "That passkey is none that an account takes. Make one on this computer itself.",
+  no_key: () => "This computer has no keyring for CYFR’s key. Set one up or unlock it, then try again.",
+  no_window: () => "This Mac can’t make a passkey for CYFR right now.",
+  unfit: () => "CYFR can’t use that passkey. Make one on this computer.",
   clock: () => "This computer’s clock may be wrong. Set it, then try again.",
-  refused: (accounts) => `${accounts} didn’t take it.`,
+  refused: (accounts) => `${accounts} didn’t accept it.`,
 };
 /** What the system asks a passkey for, in its window over the page: to make one, or as they finish it later to accept the terms or to have the name. */
 const ASKS: Record<Step<"passkey">["what"], (name: string, accounts: string) => [title: string, says: string]> = {
@@ -61,10 +62,10 @@ let typed: { step: string; name: string; ticked: boolean } | undefined;
 /** What holds it up, in one sentence: the app goes on trying by itself. */
 function heldUp(held: Trouble, accounts: string): string {
   if ("unreached" in held) return `Couldn’t reach ${accounts}. Check that this computer is online.`;
-  if ("too_often" in held) return `${accounts} was asked too often.${held.too_often.until === undefined ? "" : ` It goes on at ${new Date(held.too_often.until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`}`;
+  if ("too_often" in held) return `Too many tries. It goes on ${held.too_often.until === undefined ? "in a while" : `at ${new Date(held.too_often.until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`}.`;
   if ("closed" in held) return `${accounts} takes nobody new right now.`;
   if ("full" in held) return `${accounts} has no room right now.`;
-  return "This computer’s disk is full. Nothing is sent before it is written down.";
+  return "This computer’s disk is full. Free some space and it goes on by itself.";
 }
 
 /** What a line of the terms holds, as its letters alone. */
@@ -204,9 +205,14 @@ export function making<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     }
     case "terms":
       mine.no = { t: "submit", submit: does({ cancel: {} }) };
-      void form.ask("The terms changed", `Accept them to get @${page.name}.`, [drawn(page.terms)], () => sends(mine, does({ accept: { terms: page.terms.version } })), { face: FACE, sends: "Accept", closes: "Cancel", above });
+      // Return accepts nothing and drops nothing there: the dialog has the keyboard, and each key is pressed by whoever means it.
+      void form.ask("The terms changed", `Accept them to get @${page.name}.`, [drawn(page.terms)], () => sends(mine, does({ accept: { terms: page.terms.version } })), { face: FACE, sends: "Accept", closes: "Cancel", callsOff: true, above });
       return true;
     case "finish": {
+      if (page.why === "no_passkey") {
+        void form.ask(`Finish getting @${page.name}`, GONE(page.name), [], () => sends(mine, does({ another: {} })), { face: FACE, sends: "Start again", closes: "Close", onward: true, above });
+        return true;
+      }
       if (!(page.touches in TOUCHES) || (page.why !== undefined && !(page.why in NOT_FINISHED))) return false;
       const why = page.why === undefined ? "" : `${NOT_FINISHED[page.why](page.accounts)} `;
       void form.ask(`Finish getting @${page.name}`, `${why}${TOUCHES[page.touches]}`, [], () => sends(mine, does({ go_on: {} })), { face: FACE, sends: "Continue", closes: "Close", onward: true, above, below: [quiet("Not you? ", key("Get a different @name", { another: {} }, "plain"))] });
