@@ -112,6 +112,14 @@ arca::statements! { AquaTables;
         WHERE m.thread_id = :thread AND m.seq > :after AND m.author != 'aqua'
             AND (m.seq > :answered OR m.waits = 1)
         ORDER BY m.seq LIMIT :limit";
+    // The last of that in each place it was said in: in CYFR, and in each chat.
+    LAST_ASKED = query "SELECT m.* FROM own_aqua_messages m
+        WHERE m.thread_id = :thread AND m.seq IN (
+            SELECT max(w.seq) FROM own_aqua_messages w
+            WHERE w.thread_id = :thread AND w.author != 'aqua'
+                AND (w.seq > :answered OR w.waits = 1)
+            GROUP BY w.standing_id
+        ) ORDER BY m.seq";
     // Whether what was said at `:seq` is still to be answered, though what was
     // said after it is.
     HOLD_MESSAGE = update aqua_messages set "waits = :waits"
@@ -148,7 +156,7 @@ arca::statements! { AquaTables;
         standing_id, standing_rev, beside, read_scopes, ended, brain_program, brain_session,
         brain_began, brain_posts, brain_heard, brain_unheard, crew_revisions,
         is_settled, began_with, brain_missed, stopped_by, at, record, began_after, thinks_with,
-        thinks_as, called
+        called, as_aqua
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, asked = :asked, began_with = :began_with, fence = :fence,
@@ -159,7 +167,7 @@ arca::statements! { AquaTables;
             stopped_by = :stopped_by, at = :at, record = :record, began_after = :began_after"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
-    TURNED_BY = query "SELECT t.member, t.thinks_as, t.called FROM own_aqua_turns t
+    TURNED_BY = query "SELECT t.member, t.called, t.as_aqua FROM own_aqua_turns t
         WHERE t.turn_id = :turn";
     // What was asked by `:standing` before its revision was kept beside it.
     LOST_MESSAGES = update aqua_messages set "standing_rev = :gone"
@@ -214,16 +222,16 @@ arca::statements! { AquaTables;
     // person said no to what it waited for, has answered nothing.
     LAST_ANSWERED = query "SELECT s.at FROM own_aqua_turns t
         CROSS JOIN own_aqua_steps s ON s.turn_id = t.turn_id AND s.decision = 'post_message'
-        WHERE t.thinks_with = :with AND t.thinks_as = :as AND t.ended = 'answered'
+        WHERE t.thinks_with = :with AND t.member = :member AND t.ended = 'answered'
         ORDER BY t.turn_id DESC, s.seq DESC LIMIT 1";
-    LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member, t.thinks_as, t.called
+    LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member, t.called, t.as_aqua
         FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
-    CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member, t.thinks_as, t.called
+    CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member, t.called, t.as_aqua
         FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after ORDER BY t.seq LIMIT :limit";
     // Those of the turns `:standing` began, and that it stopped another's.
-    CHANGES_OF = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member, t.thinks_as, t.called
+    CHANGES_OF = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member, t.called, t.as_aqua
         FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after
             AND (t.standing_id = :standing OR (t.stopped_by = :standing AND t.shown = 'stopped'))
@@ -633,11 +641,7 @@ impl Record for MessageRow {
             person: parsed(row, "person_id")?,
             via: via(row)?,
             author,
-            by: who(
-                text(row, "member")?,
-                text(row, "called")?,
-                flag(row, "as_aqua")?,
-            ),
+            by: who(row)?,
             unbegun: unless_null(row, "unbegun", || read_json(row, "unbegun"))?,
             body: row.text("body")?.to_owned(),
             turn: unless_null(row, "turn_id", || parsed(row, "turn_id"))?,
@@ -709,10 +713,8 @@ pub(crate) struct TurnRow {
     pub(crate) live: bool,
     pub(crate) shown: String,
     pub(crate) state: TurnState,
-    /// The one of the crew that answers. None is the person's Aqua.
-    pub(crate) member: Option<String>,
-    /// Whose brain it has, of the crew: that one's, or that of whoever the Aqua
-    /// was as it began. None where that was not kept.
+    /// Who of the crew answers it, with a brain of theirs. None where that was not
+    /// kept.
     pub(crate) by: Option<Who>,
     /// What asked for its person when they were not there.
     pub(crate) via: Option<Via>,
@@ -763,8 +765,7 @@ impl Record for TurnRow {
             live: flag(row, "live")?,
             shown: seen(row)?,
             state: read_json(row, "state")?,
-            member: text(row, "member")?,
-            by: turned_by(row)?,
+            by: who(row)?,
             via: via(row)?,
             brain_program: text(row, "brain_program")?,
             brain_session: text(row, "brain_session")?,
@@ -881,7 +882,7 @@ impl Record for ChangeRow {
             seq: Seq(number(row, "seq")?),
             turn: parsed(row, "turn_id")?,
             shown: seen(row)?,
-            by: turned_by(row)?,
+            by: who(row)?,
         })
     }
 }
@@ -953,20 +954,24 @@ pub struct Who {
     pub as_aqua: bool,
 }
 
-/// None where it was not kept whose it is, or is nobody's to read.
-fn who(name: Option<String>, title: Option<String>, as_aqua: bool) -> Option<Who> {
-    Some(Who {
-        name: name?,
-        title: title?,
-        as_aqua,
-    })
+impl Who {
+    /// Whether `other` speaks as the same: as their person's Aqua too, whoever of the
+    /// crew each is, or as the same one of them.
+    pub(crate) fn speaks_as(&self, other: &Self) -> bool {
+        self.as_aqua == other.as_aqua && (self.as_aqua || self.name == other.name)
+    }
 }
 
-/// Whose brain the turn of `row` has: one that answers as no other of the crew does
-/// as their person's Aqua.
-fn turned_by(row: &Row<'_>) -> Result<Option<Who>, StoreError> {
-    let as_aqua = text(row, "member")?.is_none();
-    Ok(who(text(row, "thinks_as")?, text(row, "called")?, as_aqua))
+/// Who of the crew `row` is by. None where that was not kept, or is nobody's to read.
+fn who(row: &Row<'_>) -> Result<Option<Who>, StoreError> {
+    let (name, title) = (text(row, "member")?, text(row, "called")?);
+    let as_aqua = flag(row, "as_aqua")?;
+    let who = name.zip(title);
+    Ok(who.map(|(name, title)| Who {
+        name,
+        title,
+        as_aqua,
+    }))
 }
 
 /// Who put a tile, by the turn it was put in.
@@ -974,7 +979,7 @@ pub(crate) struct ByRow(pub(crate) Option<Who>);
 
 impl Record for ByRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        turned_by(row).map(Self)
+        who(row).map(Self)
     }
 }
 

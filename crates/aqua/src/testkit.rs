@@ -62,8 +62,8 @@ pub const BEFORE_TILES: &str = "
     DROP INDEX aqua_crew_is_aqua;
     ALTER TABLE aqua_crew DROP COLUMN is_aqua;
     DROP INDEX aqua_turns_answered;
-    ALTER TABLE aqua_turns DROP COLUMN thinks_as;
     ALTER TABLE aqua_turns DROP COLUMN called;
+    ALTER TABLE aqua_turns DROP COLUMN as_aqua;
     ALTER TABLE aqua_messages DROP COLUMN called;
     ALTER TABLE aqua_messages DROP COLUMN as_aqua;
     ALTER TABLE aqua_messages DROP COLUMN unbegun;
@@ -289,7 +289,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 20] = [
+const ADDED_SINCE: [&str; 19] = [
     "stopped_at",
     "waits",
     "record",
@@ -304,7 +304,6 @@ const ADDED_SINCE: [&str; 20] = [
     "began_with",
     "brain_missed",
     "thinks_with",
-    "thinks_as",
     "is_aqua",
     "called",
     "as_aqua",

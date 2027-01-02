@@ -9,6 +9,7 @@
 use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use opus::Programs;
 use prima::digest::Digest;
+use prima::op::Bounded;
 use prima::words::quoted;
 use prima::{Class, EntryRef, Reason, Refusal};
 use sanctum::usual;
@@ -130,6 +131,11 @@ const KEPT_TITLE: Refusal = Refusal::new(
     "Nobody in your crew can be called that, since it means something else here. Choose another \
      name.",
 );
+const LONG_TITLE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("crew_title_too_long"),
+    "That name is too long. Choose a shorter one.",
+);
 const TAKEN_TITLE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("crew_title_taken"),
@@ -143,13 +149,13 @@ const NEEDS_BRAIN: Refusal = Refusal::new(
 const TITLE_OF_ONE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_title_of_nobody"),
-    "Your Aqua is called what whoever it is is called, and the rules have no name.",
+    "Your Aqua goes by the name of the crew member who has that role. The rules have no name.",
 );
 const NO_BRAIN_OF_ITS_OWN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("aqua_has_no_brain"),
-    "Your Aqua uses the model or program of whoever it is. Change that one, or choose another to \
-     be your Aqua.",
+    "Your Aqua uses the model or program of the crew member who has that role. Change it there, \
+     or make someone else your Aqua.",
 );
 const NOT_RETIRED: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -167,11 +173,11 @@ const IS_RETIRED: Refusal = Refusal::new(
     Reason::new("crew_member_retired"),
     "This one is retired, so it can't be your Aqua.",
 );
-/// Of a turn that does not say whose brain it had, while nobody is the Aqua.
-const IS_NOBODY: Refusal = Refusal::new(
-    Class::SetupRequired,
-    Reason::new("aqua_is_nobody"),
-    "Your Aqua isn't set up yet.",
+/// Of a turn that did not keep who of the crew answers it.
+const NOT_KEPT: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("turn_member_not_kept"),
+    "Something went wrong.",
 );
 const TOLD_ONLY: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -220,7 +226,7 @@ fn answered_at(rows: &impl ScopedRead, member: &Member) -> Result<Option<u64>, R
     };
     let of = [
         ("with", Value::Text(&with)),
-        ("as", Value::Text(&member.name)),
+        ("member", Value::Text(&member.name)),
     ];
     let last: Option<AnsweredRow> = rows.one(LAST_ANSWERED, of)?;
     Ok(last.map(|last| last.0))
@@ -229,19 +235,10 @@ fn answered_at(rows: &impl ScopedRead, member: &Member) -> Result<Option<u64>, R
 /// Who answers a turn: what it is told, what it may use and what it thinks
 /// with, as its revision has them.
 pub struct Crewed {
-    /// Whose brain it is: theirs who answers, or that of whoever the Aqua is.
     pub by: Who,
     pub text: String,
     pub tools: Vec<String>,
     pub brain: Brain,
-}
-
-impl Crewed {
-    /// The one of the crew who answers as itself. None is the person's Aqua,
-    /// whoever of them that is.
-    pub fn member(&self) -> Option<&str> {
-        (!self.by.as_aqua).then_some(self.by.name.as_str())
-    }
 }
 
 /// What a revision is, for writing one.
@@ -301,22 +298,31 @@ fn is_name(name: &str) -> bool {
     (1..=64).contains(&name.len()) && name.bytes().all(plain)
 }
 
-/// The letters and digits of `title` in small ones: how a name is told from the two
-/// that mean something else here.
+/// `title` whether it was written in capitals or not. A letter whose capital is two, or
+/// that is written otherwise at the end of a word, is the same only by both ways.
+fn folded(title: &str) -> String {
+    title.to_lowercase().to_uppercase()
+}
+
+/// The letters and digits of `title`, folded: how a name is told from those that mean
+/// something else here.
 fn letters(title: &str) -> String {
-    let letters = title.chars().filter(|c| c.is_alphanumeric());
-    letters.flat_map(char::to_lowercase).collect()
+    let mut letters = folded(title);
+    letters.retain(char::is_alphanumeric);
+    letters
 }
 
-/// Whether two are called the same, in capitals or not.
-fn alike(one: &str, other: &str) -> bool {
-    one.to_lowercase() == other.to_lowercase()
-}
-
-/// What `title` is kept as, where one of the crew can be called so.
-fn called(title: &str) -> Result<String, Refusal> {
-    let title = usual(title).ok_or(NEEDS_TITLE)?;
-    if [SOUL, RULES, "youraqua"].contains(&letters(&title).as_str()) {
+/// What the one of the crew that `args` are of is called, as that is kept: where they
+/// can be called so, and it is no longer than the contract has it.
+fn called(args: &CrewSetArgs) -> Result<String, Refusal> {
+    let title = args.title.as_deref().and_then(usual).ok_or(NEEDS_TITLE)?;
+    let kept = CrewSetArgs {
+        title: Some(title.clone()),
+        ..args.clone()
+    };
+    kept.check().map_err(|_| LONG_TITLE)?;
+    let is = letters(&title);
+    if [SOUL, RULES, "youraqua"].iter().any(|it| letters(it) == is) {
         return Err(KEPT_TITLE);
     }
     Ok(title)
@@ -795,17 +801,14 @@ impl Crew {
 
     /// Who answers a turn that began `by` one of the crew and with the revisions
     /// `at`, whatever was written of them since, whoever was retired, and whoever the
-    /// Aqua is by now. One that was an Aqua's before it was kept who that was goes on
-    /// with whoever it is now.
+    /// Aqua is by now.
     pub(crate) fn at(
         rows: &impl ScopedRead,
         by: Option<&Who>,
         at: Pinned,
     ) -> Result<Crewed, Refusal> {
         let Pinned(soul, rules, member) = at;
-        let Some(by) = by else {
-            return Self::who(rows, None)?.ok_or(IS_NOBODY);
-        };
+        let by = by.ok_or(NOT_KEPT)?;
         let member = revision(rows, &by.name, member)?.ok_or(NO_MEMBER)?;
         let (soul, rules) = (revision(rows, SOUL, soul)?, revision(rows, RULES, rules)?);
         crewed(soul, rules, &member, by.as_aqua)
@@ -897,11 +900,7 @@ impl Crew {
         if is_member && args.brain.is_none() {
             return Err(NEEDS_BRAIN);
         }
-        let title = match (&args.title, is_member) {
-            (Some(title), true) => Some(called(title)?),
-            (None, true) => return Err(NEEDS_TITLE),
-            (_, false) => None,
-        };
+        let title = is_member.then(|| called(args)).transpose()?;
         if args.avatar.is_some() && !is_member {
             return Err(OWN_FACE);
         }
@@ -930,7 +929,8 @@ impl Crew {
         }
         let members = after(rows, "member", "", MOST)?;
         if let Some(title) = title.as_ref().filter(|_| !retired) {
-            let is_same = |it: &CrewRow| it.title.as_deref().is_some_and(|it| alike(it, title));
+            let title = folded(title);
+            let is_same = |it: &CrewRow| it.title.as_deref().is_some_and(|it| folded(it) == title);
             let mut others = members.iter().filter(|it| it.name != name && !it.retired);
             if others.any(is_same) {
                 return Err(TAKEN_TITLE);
