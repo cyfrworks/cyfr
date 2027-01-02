@@ -27,7 +27,7 @@ use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
-use crate::rows::{self, Activated, CORRUPT, Changes, Held, Listed, NOT_FOUND, number};
+use crate::rows::{self, Activated, CORRUPT, Changes, Held, Listed, NOT_FOUND, UNUSABLE, number};
 use crate::scroll::{self, ActiveScroll, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_CHOSEN, DROP_ENTRY, DROP_VERSIONS, FORKS};
@@ -350,8 +350,12 @@ impl Entries {
                 Some(before) => {
                     let ran = format!("{}:{}", entry.unversioned(), before.active.version);
                     let ran = EntryRef::parse(&ran).map_err(|_| CORRUPT)?;
-                    let ran = core.held(&rows, &ran)?.manifest;
-                    ran.sends(text(&before.changes).as_deref())?
+                    match core.held(&rows, &ran) {
+                        Ok(ran) => ran.manifest.sends(text(&before.changes).as_deref())?,
+                        // It sends nothing now: all that the next one does is new.
+                        Err(why) if why == UNUSABLE => Sends::default(),
+                        Err(why) => return Err(why),
+                    }
                 }
                 None => Sends::default(),
             };
@@ -409,7 +413,7 @@ impl Entries {
         let (op, core) = (op.clone(), self.core.clone());
         let blob = self.core.store().read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            Ok::<_, Refusal>(core.held(&rows, &op.args().entry)?.blob(&rows))
+            Ok::<_, Refusal>(core.held_for(&op, &rows, &op.args().entry)?.blob(&rows))
         });
         let blob = blob.await?;
         let runs = self.core.opens(&blob, |archive| {

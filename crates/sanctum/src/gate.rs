@@ -34,7 +34,7 @@ use crate::Core;
 use crate::cards::{Arguments, Confirmed};
 use crate::deck;
 use crate::devices::Connection;
-use crate::live::{Holder, holder};
+use crate::live::{Holder, goes_on, holder};
 use crate::ports::{Dispatch, Handlers, Place, Subscribe};
 use crate::rates::{Counting, Tried};
 use crate::room;
@@ -1750,10 +1750,12 @@ impl Gate {
             Reduces::No => return false,
             Reduces::ByCard | Reduces::ByArguments => {}
         }
-        let (core, via, said) = (self.core.clone(), caller.standing(), call.args.clone());
+        let (core, caller, said) = (self.core.clone(), caller.clone(), call.args.clone());
         let read = self.core.store.read(move |tx| {
             let rows = core.rows(tx);
-            let found = core.judge.whose(&rows, person, via)?;
+            let mut found = core.judge.whose(&rows, person, caller.standing())?;
+            // A card that only takes away is for whoever began it, and there alone.
+            found.through = goes_on(&rows, person, caller.session(), caller.device())?;
             room::only_takes_away(&core, &rows, decl, &found, &said)
         });
         read.await.unwrap_or(false)

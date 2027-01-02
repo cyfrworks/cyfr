@@ -253,6 +253,12 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
     // The answer was for once.
     assert_eq!(clears(sanctum, at, &said).await, Ok(Some(wider.clone())));
 
+    // It draws on less than they were shown, which tells nobody more.
+    let card = asked_card(home.checks(asks(&said, 7, wider.clone())).await);
+    answer(home.says(&caller, card, "allow_once").await);
+    let less = says(me, &[own], WORDS);
+    assert_eq!(clears(sanctum, at, &less).await, Ok(None));
+
     // Someone leaves before it is said: fewer read it than were shown.
     let card = asked_card(home.checks(asks(&said, 3, wider.clone())).await);
     answer(home.says(&caller, card, "allow_once").await);

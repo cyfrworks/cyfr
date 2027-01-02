@@ -402,6 +402,13 @@ async fn a_file_that_is_brought_in_is_read_whatever_becomes_of_the_batch() {
     let parts = home.read(&later, of).await;
     assert_eq!(parts.is("parts")["parts"][0]["part_name"], "plate");
     assert_eq!(parts.1, all);
+    // Where it goes on is read before the file is looked for: it says nothing of
+    // whether that is there.
+    for blob in [blob.to_string(), format!("sha256:{}", "0".repeat(64))] {
+        let of = json!({ "thread": home.own, "of": { "parts": blob }, "after": "nowhere" });
+        let came = home.read(&later, of).await;
+        assert_eq!(came.refused(), "place_unreadable");
+    }
     // Of bytes the canvas has none of, there is nothing to tell.
     let of = json!({ "thread": home.own, "of": { "parts": format!("sha256:{}", "0".repeat(64)) } });
     let nothing = home.read(&later, of).await.is("parts");
@@ -652,6 +659,73 @@ async fn a_refusal_for_a_file_or_an_asset_is_told_with_what_that_was_made_from()
     let came = home.apply(&turn, taken).await;
     assert_eq!(came.refused(), "asset_name_taken");
     assert_eq!(came.1, from(&[home.pair, home.shared]));
+}
+
+/// A change that says nothing, and a row that is new to its table, are refused for
+/// what is there, and a bound for all there is: a turn that is told of either has
+/// read what that was written from, and one that is refused for its own words has
+/// read nothing more.
+#[tokio::test]
+async fn a_refusal_for_what_is_on_the_canvas_is_told_with_what_that_was_written_from() {
+    let home = Home::new().await;
+    let table = json!([{ "add": { "node": "t", "is": { "table": {
+        "columns": [{ "key": "a" }], "rows": [{ "key": "one", "cells": ["1"] }] } } } },
+        note("n", "Beside it")]);
+    let writer = home.turn(&home.alice, 1, home.own, None);
+    home.drew_on(&writer, &[ScopeId::Shared(shared_id(home.pair))]);
+    home.apply(&writer, batch(home.own, 0, table))
+        .await
+        .is("applied");
+
+    let from = |threads: &[ThreadRef]| scopes(&home, threads, false);
+    for (nth, set, why, read) in [
+        (
+            2,
+            json!({ "columns": [{ "key": "a" }] }),
+            "set_changes_nothing",
+            from(&[home.pair]),
+        ),
+        (
+            3,
+            json!({ "rows": [{ "key": "two", "about": { "node": "n" } }] }),
+            "row_without_cells",
+            from(&[home.pair]),
+        ),
+    ] {
+        let later = home.turn(&home.alice, nth, home.own, None);
+        home.drew_on(&later, &[]);
+        let set = json!([{ "set": { "node": "t", "to": { "table": set } } }]);
+        let came = home.apply(&later, batch(home.own, 1, set)).await;
+        assert_eq!(came.refused(), why);
+        assert_eq!(came.1, read, "{why}");
+    }
+    // How full it is and how far it has come are of all there is.
+    let deep: Vec<_> = (0..10)
+        .map(|nth| {
+            let mut op = json!({ "add": { "node": format!("g{nth}"), "is": { "group": {} } } });
+            if nth > 0 {
+                op["add"]["at"] = json!({ "inside": format!("g{}", nth - 1) });
+            }
+            op
+        })
+        .collect();
+    for (nth, base, ops, why) in [
+        (5, 1, json!(deep), "too_deep"),
+        (6, 9, json!([note("m", "A")]), "revision_unknown"),
+    ] {
+        let later = home.turn(&home.alice, nth, home.own, None);
+        home.drew_on(&later, &[]);
+        let came = home.apply(&later, batch(home.own, base, ops)).await;
+        assert_eq!(came.refused(), why);
+        assert_eq!(came.1, from(&[home.pair]), "{why}");
+    }
+    // It names nothing that is there.
+    let later = home.turn(&home.alice, 4, home.own, None);
+    home.drew_on(&later, &[]);
+    let ops = json!([note("m", "A"), note("m", "B")]);
+    let came = home.apply(&later, batch(home.own, 1, ops)).await;
+    came.refused();
+    assert_eq!(came.1, from(&[]));
 }
 
 /// A file that is brought in is looked at once more as the batch is written.
