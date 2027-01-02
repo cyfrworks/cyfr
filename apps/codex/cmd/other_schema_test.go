@@ -86,13 +86,11 @@ func upHere(t *testing.T) error {
 // command that puts its own cyfr back, and otherFiles the same where
 // docker-compose.yml names another release than runs; startsOver is what it says last.
 const (
-	otherSchemaBuilt = otherSchema080 + " It can still start, stop, back up and restore your CYFR." + ownCyfrAgain
-	otherFiles       = otherSchema080 + ownCyfrAgain + ", then 'cyfr up --force', which replaces docker-compose.yml and Caddyfile with that release's. Copy any edits of yours first"
-	otherSchema080   = "Release 0.9.0 cannot use the database of your CYFR, so nothing was stopped or changed.\nNothing in your CYFR has changed, and it can stay on release 0.8.0: you do not have to do anything. The cyfr command is of another release."
-	ownCyfrAgain     = " To have the cyfr command of your CYFR's own release again, run 'cyfr update --version 0.8.0'"
-	startsOver       = `Starting over on release 0.9.0 deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
+	otherSchemaBuilt = "Release 0.9.0 cannot use your CYFR's database, so nothing was stopped or changed.\nNothing in your CYFR has changed, and it can stay on release 0.8.0: you do not have to do anything. Your cyfr command is from another release. To switch back to your CYFR's release of the cyfr command, run 'cyfr update --version 0.8.0'"
+	otherFiles       = otherSchemaBuilt + ", then 'cyfr up --force', which replaces docker-compose.yml and Caddyfile with that release's. Copy any edits of yours first"
+	startsOver       = `Starting over on release 0.9.0 deletes everything in your CYFR, including invited members' private threads and files. Before you start over:
 - While CYFR runs, everyone can download their own files, on their Files page. Threads cannot be downloaded.
-- If you may want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup leads back to the release it was made on, not to release 0.9.0.
+- If you might want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup restores the release it was made on, not a newer one.
 Then run 'cyfr uninstall' and the commands it prints for CYFR's folder and its volumes, and install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh`
 )
 
@@ -189,11 +187,11 @@ func TestUpForceOfItsOwnSchemaGoesOn(t *testing.T) {
 			s.answer("schema.exit", "1")
 			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}.whole(), nil }
 		}},
-		{"Docker does not answer", "cyfr up --force could not tell whether release 0.9.0 can use the database of your CYFR (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
+		{"Docker does not answer", "cyfr up --force could not tell whether release 0.9.0 can use your CYFR's database (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
 			s.answer("cyfrps.exit", "1")
 			s.answer("cyfrps.err", noDaemon)
 		}},
-		{"a schema that does not read", "cyfr up --force could not tell whether release 0.9.0 can use the database of your CYFR (0 lines begin with CYFR_SCHEMA=, instead of one); nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
+		{"a schema that does not read", "cyfr up --force could not tell whether release 0.9.0 can use your CYFR's database (0 lines begin with CYFR_SCHEMA=, instead of one); nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
 			s.answer("schema.out", "booting\n")
 		}},
 		{"no manifest", "cyfr up --force could not download release 0.9.0's signed manifest: offline; nothing was changed", func(*updateScenario) {

@@ -109,7 +109,7 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "that it was copied", () => /Copied|Select it and copy it/.test(document.querySelector("dialog.form[open] .status")?.textContent ?? ""));
   await press("Cancel the link");
   await shown("Cancelled");
-  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["The link for adding a computer of yours was cancelled. If a computer already asked, it still waits to be let in."], [{ open: true }, { open: false }]]);
+  assert.deepEqual([(await looks()).says, asked("pairing.expect")], [["The link for adding your computer was cancelled. If a computer already asked, it’s still waiting to be let in."], [{ open: true }, { open: false }]]);
   await shoot("4-called-off");
   await press("Close");
   step("Security opens the door for another computer of one's own by the keys alone, shows the link and until when, copies it, and closes the door again");
@@ -153,7 +153,7 @@ await proof(async (keep) => {
   await page.resize(1280, 860);
   await press("Cancel the link");
   await shown("Cancelled");
-  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["The link for adding a computer of @bob (…bob) was cancelled. If a computer already asked, it still waits to be let in."], { account: "bob", open: false }]);
+  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["The link for adding a computer of @bob (…bob) was cancelled. If a computer already asked, it’s still waiting to be let in."], { account: "bob", open: false }]);
   await press("Close");
   step("an administrator opens the door for somebody else's new computer, is told what that does not do, and the link is whole in a narrow window and with large letters");
 
@@ -166,7 +166,7 @@ await proof(async (keep) => {
     part.scrollIntoView({ block: "center" });
     return { rows: [...part.querySelectorAll(".row")].map((row) => row.innerText.replace(/\s+/g, " ").trim()), says: [...part.querySelectorAll(":scope > p")].map((made) => made.textContent), keys: part.querySelectorAll("button, input, select").length };
   });
-  assert.deepEqual(reached, { rows: ["The CYFR app, by a private link On Only members and people who were invited get through.", "A browser, at home.example On Anyone can open the page. Only members can sign in."], says: ["To change this, run cyfr access on the computer CYFR runs on."], keys: 0 });
+  assert.deepEqual(reached, { rows: ["The CYFR app, by a private link Turned on Open to members and people who were invited.", "A browser, at home.example Turned on Open to anyone. Only members can sign in."], says: ["To change this, run cyfr access on the computer CYFR runs on."], keys: 0 });
   await shoot("9-this-cyfr-how-it-is-reached");
   await page.resize(360, 720);
   await sleep(200);

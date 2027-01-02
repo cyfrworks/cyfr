@@ -215,7 +215,7 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(words(own), ["Open this link on the new computer", "It opens in the CYFR app, or says where to get the app.", PLAIN, TO_YOURSELF, `One new computer of yours can ask to be let in with this link until ${at}.`]);
   assert.deepEqual(own.form().querySelectorAll("button").map((made) => made.textContent), ["Cancel the link", "Close", "Copy"]);
   await own.press("Cancel the link");
-  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Cancelled", "The link for adding a computer of yours was cancelled. If a computer already asked, it still waits to be let in."]]);
+  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Cancelled", "The link for adding your computer was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
 
   const theirs = await opened("security", { answers: DOORS });
   await theirs.press("Let someone add a computer");
@@ -227,7 +227,7 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args), [{ account: BOB, open: true }]);
   assert.deepEqual(words(theirs), ["Send them this link", "They open it on their new computer. It opens in the CYFR app, or says where to get the app.", PLAIN, `One new computer of @bob (…b0b0b0b0) can ask to be let in with this link until ${at}.`, "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it."]);
   await theirs.press("Cancel the link");
-  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Cancelled", "The link for adding a computer of @bob (…b0b0b0b0) was cancelled. If a computer already asked, it still waits to be let in."]]);
+  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Cancelled", "The link for adding a computer of @bob (…b0b0b0b0) was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
 });
 
 test("Security says each way a new computer comes by: the address where there is one, the private link's door where there may be one, and no door where the home says that it has no link", async () => {
@@ -267,7 +267,7 @@ test("a door that stands open is said on Security with the way to call it off, w
   assert.deepEqual([busy.status(), busy.form().querySelectorAll("h2")[0]?.textContent, busy.form().textContent.includes("made a link for a new computer of yours")], ["Try again in a moment.", "Security", true]);
   await page.press("Cancel the link");
   // Its person's own press closes whatever anybody opened for their account.
-  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Cancelled", "The link for adding a computer of yours was cancelled. If a computer already asked, it still waits to be let in."]]);
+  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Cancelled", "The link for adding your computer was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
 
   const over = await opened("security", { answers: { ...DOORS, "pairing.expect": () => ({ ok: { expected: { links: { app: PLAIN }, expires_at: Date.now() - 1 } } }) } });
   await over.press("Add another computer");
@@ -449,7 +449,7 @@ test("a call that nobody signed for says how it ended on the page that comes bac
   assert.match(refusedToo.form().textContent, /That wasn’t done.*It changed\./);
   // The page itself says who is signed in where, and is read for that.
   const ended = await back({ op: "session.end", args: {}, ok: { ended: {} } });
-  assert.match(ended.form().textContent, /Where you are signed in.*this app/);
+  assert.match(ended.form().textContent, /Where you’re signed in.*this app/);
   assert.equal(ended.answered.some(({ t }) => t === "closed"), false);
   assert.equal(ended.calls.filter(({ op }) => op === "session.list").length > 0, true);
   // What was signed for is over once it is done, words or none.

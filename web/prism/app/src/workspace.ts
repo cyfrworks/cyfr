@@ -66,11 +66,13 @@ const STANDING: Record<Home["state"], string> = {
 
 /** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
-  lost: "This CYFR is out of reach. You see what was here last. If it stays that way, its computer may be off, or its address may have changed.",
   locked: "This computer is locked. Unlock it to continue.",
   key_locked: KEYRING_LOCKED,
-  signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see why.",
+  signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see how it stands.",
 };
+
+/** The same of one that is out of reach: that what was here last is before them only where something is. */
+const away = (isShown: boolean) => `Can’t reach this CYFR${isShown ? " — showing what was last loaded" : ""}. If this continues, CYFR may be stopped, offline, or at a new address.`;
 
 export function workspace(transport: Transport): void {
   keepsFocus();
@@ -136,7 +138,7 @@ export function workspace(transport: Transport): void {
       status.textContent = STANDING[home.state];
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
-      heldUp.textContent = HELD_UP[home.state] ?? "";
+      holdsUp(home.state);
       // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
       if (home.state === "signed_out") putOut();
       if (restarted || home.state === "signed_out") {
@@ -555,12 +557,21 @@ export function workspace(transport: Transport): void {
     people.tidy();
   }
 
+  /** How the home stands. */
+  let stands: Home["state"] = "live";
+  /** Says over every page why nothing goes on, if it does not. */
+  function holdsUp(now = stands): void {
+    stands = now;
+    heldUp.textContent = (now === "lost" ? away(shown !== undefined) : HELD_UP[now]) ?? "";
+  }
+
   /** Its person is let in, and the strip is theirs to press: they are shown `place`. */
   function letIn(place: Place): void {
     isOut = false;
     document.body.removeAttribute("data-out");
     for (const part of pressable) part.inert = false;
     brings(place, isLed);
+    holdsUp();
     isLed = false;
     around.offers();
   }

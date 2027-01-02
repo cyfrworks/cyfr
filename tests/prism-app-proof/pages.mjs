@@ -57,7 +57,7 @@ export const SAYS = {
   keepsRunning: "CYFR keeps running",
   keeps: "Keep running when the window is closed",
   quits: "Quit CYFR?",
-  newer: "Start the newer CYFR?",
+  newer: "Start the new version of CYFR?",
   // What its application says while the host asks something, and the host of a way back that leads to nothing.
   asks: "A card from this CYFR is open.",
   notFinished: "Account not connected",

@@ -164,17 +164,18 @@ impl Homes {
                     if let Door::Waits(_) = door {
                         self.is_met(home, acts);
                     }
-                    let is_refused = matches!(door, Door::Refused { .. });
+                    // Their account may list this device no longer.
+                    let asks_account = matches!(door, Door::Refused { .. } | Door::NotConfirmed(_));
                     if is_in {
                         self.homes[at].held_back.clear();
-                    } else if is_refused && self.looks_first(home, now, acts)
+                    } else if asks_account && self.looks_first(home, now, acts)
                         || !self.homes[at].held_back.is_empty()
                     {
                         self.homes[at].held_back.push(HeldBack::Came(door));
                         continue;
                     }
                     self.came(home, door, now, acts);
-                    if is_refused {
+                    if asks_account {
                         self.check_account(now, acts);
                     }
                     continue;

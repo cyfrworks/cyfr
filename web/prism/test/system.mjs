@@ -435,12 +435,12 @@ async function run(keep, pictures) {
   await arms("three");
   // The whole row opens its CYFR: a press on its name does, as one on its key.
   const name = await call(() => {
-    const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Bob").getBoundingClientRect();
+    const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Alice").getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
   });
   await ready();
   await page.press(name.x, name.y);
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { show: { home: "https://bob.example" } } }, token: "three" }]);
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { show: { home: alice.origin } } }, token: "three" }]);
   await says({ t: "close", token: "three", why: "replaced" });
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
@@ -497,7 +497,7 @@ async function run(keep, pictures) {
     const dialog = document.querySelector("dialog[open]");
     dialog.scrollTop = dialog.scrollHeight;
   });
-  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
   assert.deepEqual(await foot(), [4, ""]);
   assert.deepEqual(await stood(), before, "no answer moved as the word that there is more went, and none waits anew");
   await picture("card-long-read");
@@ -532,7 +532,7 @@ async function run(keep, pictures) {
     const dialog = document.querySelector("dialog[open]");
     dialog.scrollTop = dialog.scrollHeight;
   });
-  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
   await picture("card-file-read");
   await press(closed);
   assert.equal(await call(() => document.querySelector("dialog[open] .more").textContent), "More below. Read to the end first.");

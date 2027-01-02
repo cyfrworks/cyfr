@@ -147,6 +147,18 @@ impl Note {
             )
     }
 
+    /// What there is to say once it came to this, where `stood` was said before. A
+    /// home that does not answer takes nothing back of what it said for good, as
+    /// that it did not take what its person signed, and that it does not is said
+    /// where it `is_due`.
+    pub(crate) fn after(self, stood: Option<Self>, is_due: bool) -> Option<Self> {
+        if !self.is_no_answer() {
+            return Some(self);
+        }
+        let stands = stood.filter(|it| !it.is_for_now());
+        stands.or_else(|| is_due.then_some(self))
+    }
+
     /// Whether it says that the home did not answer: a home that is known is
     /// given a while before that is said of it.
     pub(crate) fn is_no_answer(&self) -> bool {

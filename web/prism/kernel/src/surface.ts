@@ -50,21 +50,21 @@ const all = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -
 
 /** That what its person wrote in threads of `homes` is not sent, and is gone `once` that is so. */
 function notSent(homes: string[], once: string): string {
-  return `You wrote something in ${all(homes.map((name) => quoted(name)))} that isn’t sent yet. It is lost once ${once}.`;
+  return `You wrote something in ${all(homes.map((name) => quoted(name)))} that isn’t sent yet. It’ll be lost when ${once}.`;
 }
 
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
-const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"], newer: ["Start the newer CYFR?", "the newer CYFR starts", "Start"] } as const;
+const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"], newer: ["Start the new version of CYFR?", "the new version starts", "Start"] } as const;
 
 /** Of the app that goes on without its window: where it is seen then, what that is for, and how it is ended there. */
 const STAYS = {
   dock: "Closing the window keeps CYFR in the Dock, so notifications still reach you. Choose Quit in the Dock, or Quit CYFR in the menu bar, to stop it.",
   clock: "Closing the window keeps CYFR beside the clock (look under the ^ arrow if hidden), so notifications still reach you. Right-click its icon and choose Quit CYFR to stop it.",
   panel: "Closing the window keeps CYFR’s icon in the panel, so notifications still reach you. Open its menu and choose Quit CYFR to stop it.",
-  nowhere: "Closing the window keeps CYFR running in the background, so notifications still reach you. Nothing on this desktop shows that it runs. To stop it, open CYFR from your apps and choose Quit CYFR in its menu.",
+  nowhere: "Closing the window keeps CYFR running in the background, so notifications still reach you. Nothing on this desktop shows that it’s running. To stop it, open CYFR from your apps and choose Quit CYFR in the CYFR menu.",
 } as const;
 /** And what has the window's close quit it always, by the name that the menu has for that. */
-const TURNS_OFF = "To have closing the window quit CYFR, turn off “Keep running when the window is closed” in the CYFR menu.";
+const TURNS_OFF = "To quit CYFR when you close the window, turn off “Keep running when the window is closed” in the CYFR menu.";
 
 /** What each question is called, what comes of its yes where that is not seen yet, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "", "Open"], download: ["Save this file?", "You choose where it goes next.", "Save"] } as const;

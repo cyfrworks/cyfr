@@ -300,7 +300,7 @@ func (p *uninstallPlan) folderRemoval() string {
 // the link to it where there is one.
 func (p *uninstallPlan) folderWords() string {
 	if p.real != "" {
-		return "every file in " + p.real + ", with CYFR's data, and " + p.dir + ", the link to that folder"
+		return "every file in " + p.real + " (including CYFR's data) and the link " + p.dir
 	}
 	return "every file in " + p.dir + ", with CYFR's data"
 }
