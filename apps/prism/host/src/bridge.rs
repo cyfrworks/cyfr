@@ -40,8 +40,9 @@ pub const MAX_MESSAGE_DEPTH: usize = 64;
 pub const MAX_ARGS_BYTES: usize = 1024 * 1024;
 pub const MAX_BESIDE_BYTES: usize = 4 * 1024;
 
-/// The most bytes of what the person has not sent yet.
-pub const MAX_DRAFT_BYTES: usize = 64 * 1024;
+/// The most bytes of what the person has not sent yet: more than the longest
+/// message is, whatever it is written in.
+pub const MAX_DRAFT_BYTES: usize = 192 * 1024;
 
 pub const MAX_COPY_CHARS: usize = 65_536;
 pub const MAX_PATH_CHARS: usize = 1_024;

@@ -103,7 +103,7 @@ test("a home that restarted is told as such, its draft and whether its host has 
   assert.deepEqual(states, [[true, 2]]);
 });
 
-test("a draft is handed to the host as it is, the newest replacing the one before, and one over 64 KiB is not handed over", () => {
+test("a draft is handed to the host as it is, the newest replacing the one before, and one over 192 KiB is not handed over", () => {
   const posted: unknown[] = [];
   const bridge = new HostBridge({ post: (message) => void posted.push(message), listen: (hear) => hear({ t: "home", home: home() }) }, { home() {}, heard() {}, closed: () => assert.fail("bridge closed") });
   assert.equal(bridge.draft("half a sentence"), true);
@@ -111,6 +111,9 @@ test("a draft is handed to the host as it is, the newest replacing the one befor
   assert.equal(bridge.draft("é".repeat(DRAFT_BYTES / 2)), true);
   assert.equal(bridge.draft(`${"é".repeat(DRAFT_BYTES / 2)}x`), false);
   assert.equal(posted.length, 2);
+  // The longest message there is (`message.yaml`) is held whole as a draft, whatever it is written in, with one of another thread beside it.
+  const longest = JSON.stringify([["thr_01a09fee-045b-770b-b745-a62792bb8798", "水".repeat(32_768), false], ["thr_01a09fee-045b-770b-b745-a62792bb8799", "Eleven more", false]]);
+  assert.equal(bridge.draft(longest), true);
 });
 
 test("an asset is asked for by thread and hash, and its bytes come inside the answer that carries its number", async () => {

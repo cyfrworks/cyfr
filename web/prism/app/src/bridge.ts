@@ -53,8 +53,8 @@ export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; 
 export const PAGES = ["thread", "entries", "automation", "files", ...SECTIONS.map((section) => `settings.${section}` as const)] as const;
 export type Page = (typeof PAGES)[number];
 
-/** The most a draft is, as UTF-8. */
-export const DRAFT_BYTES = 64 * 1024;
+/** The most a draft is, as UTF-8: more than the longest message is, whatever it is written in. */
+export const DRAFT_BYTES = 192 * 1024;
 
 /** One way to a host. A rejected post may carry the host's refusal. */
 export interface Transport {

@@ -18,7 +18,7 @@ export const LIMITS = {
   // The one message that may be larger: a call, of its arguments and of what is beside them.
   args_bytes: 1024 * 1024,
   beside_bytes: 4096,
-  draft_bytes: 64 * 1024,
+  draft_bytes: 192 * 1024,
   address_chars: 2048,
   copy_chars: 65_536,
   path_chars: 1024,
