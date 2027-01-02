@@ -414,6 +414,10 @@ mod tests {
                     Err(Undone::Refused(Refused::Taken)),
                 ),
                 (
+                    refuses(403, "", "NAMESPACE_RESERVED"),
+                    Err(Undone::Refused(Refused::Reserved)),
+                ),
+                (
                     refuses(412, "", "POLICY_ACCEPTANCE_REQUIRED"),
                     Err(Undone::Refused(Refused::PolicyRequired)),
                 ),
@@ -488,6 +492,10 @@ mod tests {
             (of("accepted"), Ok(())),
             // It was lost before, and the same is sent again.
             (of("exists"), Ok(())),
+            (
+                of("created").map(|it| it.map(|(_, more, body)| (502, more, body))),
+                Err(Undone::Nothing),
+            ),
             (of("gone"), Err(Undone::Nothing)),
             // Each is answered with what was done of the other.
             (

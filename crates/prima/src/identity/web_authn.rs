@@ -435,7 +435,7 @@ mod tests {
             assert_eq!(made.aaguid.as_deref(), result["aaguid"].as_str());
         }
         let refused = vectors.cases("refused");
-        assert_eq!(refused.len(), 33);
+        assert_eq!(refused.len(), 34);
         for case in refused {
             let why = registration(case).verify(&challenge, &origin, is_point);
             let why = why.map_err(Unregistered::name);

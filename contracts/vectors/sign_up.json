@@ -151,6 +151,13 @@
       "error": "no_credential"
     },
     {
+      "name": "a credential and not the flag of one",
+      "credential_id": "RuiqBaF6rJJl1q9hwF3lPidn6uo",
+      "attestation": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YViYcr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcdAAAAAPv8MAcVTk7MjAtuAgVX170AFEboqgWheqySZdavYcBd5T4nZ-rqpQECAyYgASFYIL127YGmOArDW0JgxiLFB86dM8-i90tcUQ-Bdl-9enI3Ilgg_IWVHW7qu5zeVTZ5wAfqbKrcAMmKMevM1RaE225sbnI",
+      "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiV01iUDltYmJYb2RCczRId1NlcWloY3FxODlrcnVtUENrVm1nNmhxejYwSSIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+      "error": "no_credential"
+    },
+    {
       "name": "the flag of a credential and none",
       "credential_id": "RuiqBaF6rJJl1q9hwF3lPidn6uo",
       "attestation": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVglcr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kddAAAAAA",

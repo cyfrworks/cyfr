@@ -6,12 +6,14 @@
 //!
 //! `CYFR-` and 112 symbols in 14 groups of 8 spell 70 bytes in Crockford's
 //! base32: the hash the account's identifier is, the recovery secret, and a
-//! check of both. The secret is the seed of the account's recovery key.
+//! check of both. The secret is the seed of the account's recovery key, and
+//! nothing of it is left behind once a code is read or written
+//! (`secret::leaving_nothing`).
 
 use crate::b64;
 use crate::digest::{Digest, encode_hex};
 use crate::identity::Identifier;
-use crate::secret::{Secret, eq_ct, from_wire};
+use crate::secret::{Secret, eq_ct, from_wire, leaving_nothing};
 
 /// What the check is computed under.
 pub const PROTOCOL: &str = "cyfr-recovery-code/v1";
@@ -110,7 +112,11 @@ fn spelled(text: &str) -> Option<[u8; BYTES]> {
 impl Recovery {
     /// The account and the secret `text` spells.
     pub fn read(text: &str) -> Result<Self, Unread> {
-        let mut bytes = spelled(text).ok_or(Unread::NotACode)?;
+        leaving_nothing(|| Self::spelled_by(text))
+    }
+
+    fn spelled_by(text: &str) -> Result<Self, Unread> {
+        let bytes = spelled(text).ok_or(Unread::NotACode)?;
         let (named, given) = bytes.split_at(HASH_BYTES + SECRET_BYTES);
         let is_whole = eq_ct(&check(named), given);
         let mut secret = [0; SECRET_BYTES];
@@ -121,8 +127,6 @@ impl Recovery {
                 .ok_or(Unread::NotACode)?,
             secret: Secret::new(secret),
         };
-        drop(from_wire(&mut secret));
-        drop(from_wire(&mut bytes));
         if is_whole {
             Ok(read)
         } else {
@@ -133,6 +137,10 @@ impl Recovery {
 
 /// The code of `identifier` and `secret`, in the one form it is shown in.
 pub fn compose(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<String> {
+    leaving_nothing(|| spells(identifier, secret))
+}
+
+fn spells(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<String> {
     let mut bytes = [0_u8; BYTES];
     let hash = b64::decode_url(&identifier.user_id()).unwrap_or_default();
     for (byte, given) in bytes.iter_mut().zip(hash.iter().chain(secret)) {
@@ -152,7 +160,6 @@ pub fn compose(identifier: &Identifier, secret: &[u8; SECRET_BYTES]) -> Secret<S
         let value = u16::from_be_bytes([bytes[byte], next]) >> (11 - first) & 31;
         code.push(char::from(ALPHABET[usize::from(value)]));
     }
-    drop(from_wire(&mut bytes));
     Secret::new(code)
 }
 

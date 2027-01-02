@@ -307,7 +307,8 @@ pub enum Refused {
     HasOther,
     /// The name is none.
     NoName,
-    /// The name is given to nobody.
+    /// The name is given to nobody: no account ever gets it, or it is held back
+    /// for now, which a look-up of it says nothing of.
     Reserved,
     /// There are newer terms than were accepted, or none were.
     PolicyRequired,
@@ -317,8 +318,9 @@ pub enum Refused {
 }
 
 impl Refused {
-    /// Each with the registry's code for it and its name.
-    pub const ALL: [(Self, &str, &str); 18] = [
+    /// Each with the registry's code for it and its name: two codes where whoever
+    /// is refused does the same about both, by the first name of them.
+    pub const ALL: [(Self, &str, &str); 19] = [
         (Self::Malformed, "REQUEST_MALFORMED", "request_malformed"),
         (Self::WrongProtocol, "WRONG_PROTOCOL", "wrong_protocol"),
         (Self::WrongRegistry, "WRONG_REGISTRY", "wrong_registry"),
@@ -342,6 +344,7 @@ impl Refused {
         (Self::HasOther, "ALREADY_CLAIMED", "has_other_handle"),
         (Self::NoName, "INVALID_USERNAME", "handle_invalid"),
         (Self::Reserved, "RESERVED", "handle_reserved"),
+        (Self::Reserved, "NAMESPACE_RESERVED", "namespace_reserved"),
         (
             Self::PolicyRequired,
             "POLICY_ACCEPTANCE_REQUIRED",
@@ -625,11 +628,19 @@ mod tests {
             let came = Refused::read(text(&case["bytes"]).as_bytes());
             assert_eq!(came, expected, "{}", case["name"]);
             if let Some(came) = came {
-                assert_eq!(text(&case["refusal"]), came.name());
+                let first = Refused::ALL.iter().find(|it| it.0 == came);
+                assert_eq!(first.unwrap().2, came.name());
                 read += 1;
             }
         }
         assert_eq!(read, Refused::ALL.len() + 2);
+        // A name that is held back is as much nobody's as one that never was to
+        // be had.
+        for code in ["RESERVED", "NAMESPACE_RESERVED"] {
+            let answer = format!(r#"{{"errors":[{{"code":"{code}","message":"no"}}]}}"#);
+            let came = Refused::read(answer.as_bytes());
+            assert_eq!(came.map(Refused::name), Some("handle_reserved"), "{code}");
+        }
     }
 
     #[test]
