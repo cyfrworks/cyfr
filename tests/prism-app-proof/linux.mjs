@@ -21,7 +21,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
-import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
+import { GITHUB, image as partImage, keeping, run, stack } from "../slice-proof/stack.mjs";
 import { hears, shown } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import * as screens from "./screens.mjs";
@@ -109,7 +109,7 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
     const github = `${home.name}-github`;
     releases.asked = () => text(run("docker", ["logs", github]));
     await run("docker", ["run", "--detach", "--name", github, ...home.beside, ...GITHUB.flatMap((name) => ["--network-alias", name]), ...laid(join(HERE, "releases.mjs"), "/releases.mjs"), ...laid(releases.folder, "/releases"),
-      IMAGE, "node", "/releases.mjs", "/tls", "/releases"]);
+      partImage(), "node", "/releases.mjs", "/tls", "/releases"]);
     desk = await desktop({ home, work, system, image, packages, pictures, screen, releases });
     return { home, work, desk, ends };
   } catch (why) {
