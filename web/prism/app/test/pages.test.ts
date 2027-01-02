@@ -5192,8 +5192,8 @@ test("a tile its Aqua changed is drawn as it is now once the home says the threa
   assert.equal(kernel.asked("tile.list").length, 3);
 });
 
-test("a thread is said in, its tiles read and answered where they were put, its text copied by the kernel, and what was not said is not lost", async () => {
-  const move = { tile: fixtureId("til", 1), by: ME, holds: "0".repeat(16), key: "T1", revision: 1, tile_kind: "question", title: "Move it?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Yes", "No"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+test("a thread is said in, its tiles read and dismissed where they were put, its text copied by the kernel, and what was not said is not lost", async () => {
+  const move = { tile: fixtureId("til", 1), by: ME, holds: "0".repeat(16), key: "T1", revision: 1, tile_kind: "note", title: "Moved", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } }, "tile.list": { tiles: { tiles: [move] } }, "tile.act": { acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];
@@ -5201,19 +5201,22 @@ test("a thread is said in, its tiles read and answered where they were put, its 
   const made = await shown(view);
   kernel.says(SHARED, { message: { id: "m1", body: "**hello** from bob", at: 1, author: { person: OTHER_PERSON } } }, 1);
   kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
-  kernel.says(SHARED, { tile: { id: fixtureId("til", 1), tile_kind: "question", title: "Move it?", at: 1, author: { aqua: ME } } }, 3);
+  kernel.says(SHARED, { tile: { id: fixtureId("til", 1), tile_kind: "note", title: "Moved", at: 1, author: { aqua: ME } } }, 3);
   await settle();
   const items = () => (made.classed("said")[0] as Page).children as Page[];
-  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["tile", "Your AquaQuestion · T1Waiting for an answerMove it?YesNoDismissAnswer"]]);
+  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["tile", "Your AquaNote · T1MovedDismiss"]]);
   assert.equal(items()[2]?.classed("by")[0]?.textContent, "Your Aqua");
   const first = items()[0];
-  // The tile is the home's: read where it was put, and answered there as the question that was read.
+  // The tile is the home's: read where it was put, and dismissed there as the one that was read, for everyone who sits here.
   const placed = items()[2] as Page;
-  (placed.tagged("input")[0] as Page).checked = true;
-  placed.button("Answer").click();
+  placed.button("Dismiss").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([kernel.asked("tile.list")[0], kernel.asked("tile.act")], [{ thread: SHARED, tile: fixtureId("til", 1) }, [{ thread: SHARED, acts: [{ answer: { tile: fixtureId("til", 1), question: "3f9a0c1d2e4b5a69", picked: [0] } }] }]]);
-  assert.equal(placed.classed("tile-said")[0]?.textContent, "Answered for everyone. No Aqua was told.");
+  // This home answers every reading of tiles with the one it has, so it is listed as being inside itself.
+  assert.equal(placed.classed("asks")[0]?.textContent, "Dismiss: press againFor everyone in this thread.Dismissed with it:T1 · Moved");
+  placed.button("Dismiss: press again").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([kernel.asked("tile.list")[0], kernel.asked("tile.act")], [{ thread: SHARED, tile: fixtureId("til", 1) }, [{ thread: SHARED, acts: [{ dismiss: { tile: fixtureId("til", 1), seen: 1, holds: "0".repeat(16) } }] }]]);
+  assert.equal(placed.classed("tile-said")[0]?.textContent, "Dismissed here for everyone.");
   (items()[1] as Page).button("Copy").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["copy", "**hi**"]]);

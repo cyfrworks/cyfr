@@ -291,7 +291,8 @@ let drawings = 0;
  * One tile of a thread, drawn: who put it there, what it says, how it
  * stands, what was answered, and what its person may answer or dismiss. It
  * is drawn anew whenever it is read as another, and what a person has picked
- * or written stays while the question is the one they are answering.
+ * or written stays while the question is the one they are answering. Once it
+ * is another, or none, what they wrote and did not send is said under the tile.
  */
 export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, placed, brief }: Shown): TileView {
   const shared = isShared(tiles.thread);
@@ -321,7 +322,9 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       if (of === undefined) return undefined;
       const within = await tiles.within(of);
       if ("trouble" in within) return within;
-      return { label: "Dismiss", seen: of, comes: within.tiles.length > 0 && el("div", { class: "tile-goes" }, "Dismissed with it:", el("ul", {}, ...within.tiles.map(({ key, title }) => el("li", {}, `${key} · ${title}`)))) };
+      const goes = within.tiles.length > 0 && el("div", { class: "tile-goes" }, "Dismissed with it:", el("ul", {}, ...within.tiles.map(({ key, title }) => el("li", {}, `${key} · ${title}`))));
+      // Whom it goes for is said before it does, where that is more than its person.
+      return { label: "Dismiss", seen: of, comes: shared ? el("div", {}, "For everyone in this thread.", goes) : goes };
     },
   });
   dismiss.setAttribute("title", "Dismisses this tile and the tiles inside it");
@@ -373,7 +376,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
       const written = words.value.trim();
       if (picked.length === 0 && written === "") return tell(trouble, picks ? "Pick an answer, or write one." : "Write an answer first.", tile.question);
-      return does(() => tiles.answer(tile, picked, written), shared ? "Answered for everyone. No Aqua was told." : "Told your Aqua.", send, tile.question);
+      return does(() => tiles.answer(tile, picked, written), "Told your Aqua.", send, tile.question);
     }, { class: "send" });
     shows(
       form,
@@ -393,6 +396,8 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     const asking = !brief && waits ? tile : undefined;
     asks?.(asking !== undefined);
     if (asking?.question !== asked) {
+      // What was written for a question that is another now, or none, was sent to nobody: it is said so, with the words, which are in no field any more.
+      const unsent = asked === undefined ? "" : (field?.value.trim() ?? "");
       asked = asking?.question;
       form.hidden = asking === undefined;
       if (asking) question(asking);
@@ -400,6 +405,11 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
         field = undefined;
         form.replaceChildren();
         if (!brief) acts.append(dismiss);
+      }
+      if (unsent !== "") {
+        hush();
+        word = { at: trouble, of: undefined };
+        trouble.textContent = `This question has changed. Your answer wasn’t sent: ${unsent}`;
       }
     }
     // The tile is another than the one a first press was of, and may ask another question than what is said under it is of.
@@ -417,7 +427,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This tile is no longer in the thread." : "Reading it…"));
     }
     const { answer } = tile;
-    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill("Dismissed") : waits ? pill(shared ? "Waiting for an answer" : "Waiting for you", "wait") : undefined;
+    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill("Dismissed") : waits ? pill("Waiting for you", "wait") : undefined;
     shows(
       head,
       by,
