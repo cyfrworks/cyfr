@@ -191,6 +191,12 @@ async function slice() {
   const comes = async (what, most) => { for (const end = performance.now() + most; performance.now() < end; await sleep(100)) if (await what()) return true; return false; };
   const clock = () => new Date().toISOString().slice(11, 23);
   let [counted, lost] = [0, 0];
+  if (process.env.KIND === "watch") {
+    await desk.starts();
+    await sleep(9 * 60_000);
+    console.log(`-- who had the front in between\n${await desk.others()}`);
+    throw new Error("as far as this goes");
+  }
   if (process.env.KIND === "first") {
     for (const end = performance.now() + 6 * 60_000; performance.now() < end;) {
       await desk.starts();
