@@ -49,7 +49,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeId};
+use prima::{AthanorId, Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId};
+use sanctum::fair::{Fair, Place};
 use sanctum::{Admitted, OutwardHttp, Sanctum};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
@@ -100,8 +101,10 @@ pub(crate) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 const COMPUTED_AT_ONCE: usize = 2;
 /// How many pulls have what a registry sends of a version at once, up to
 /// 32 MiB each: as it comes, as it waits to be gone through, and until it was.
-/// A registry that is slow holds up other pulls alone.
+/// A registry that is slow holds up other pulls alone, and those of no more than one
+/// person before anybody else's.
 const TAKEN_AT_ONCE: usize = 4;
+const TAKEN_FOR_ONE: usize = 2;
 
 /// The home closes, and takes up nothing more of the kind.
 const NOT_COMPUTED: Refusal = Refusal::new(
@@ -127,7 +130,7 @@ pub(crate) struct Core {
     /// The places of those who go through what an entry is.
     computing: Arc<Semaphore>,
     /// The places of those who take a version from a registry.
-    taking: Arc<Semaphore>,
+    taking: Fair,
     /// Told of a build that the home's own trouble left unended.
     left: tokio::sync::Notify,
     /// The entries a test lists, in place of the athanor's own rows.
@@ -154,7 +157,7 @@ impl Core {
             pulls: registry::Pulls::default(),
             building: Mutex::default(),
             computing: Arc::new(Semaphore::new(COMPUTED_AT_ONCE)),
-            taking: Arc::new(Semaphore::new(TAKEN_AT_ONCE)),
+            taking: Fair::new(TAKEN_AT_ONCE, TAKEN_FOR_ONE),
             left: tokio::sync::Notify::new(),
             #[cfg(feature = "testkit")]
             listed: None,
@@ -254,10 +257,11 @@ impl Core {
         self.computes_in(place, move || looks(archive, other)).await
     }
 
-    /// A place to take what a registry sends of a version, which is kept until
-    /// that was gone through.
-    async fn takes(&self) -> Result<OwnedSemaphorePermit, Refusal> {
-        place(&self.taking).await
+    /// A place for `person` to take what a registry sends of a version, which is kept
+    /// until that was gone through.
+    async fn takes(&self, person: PersonId) -> Result<Place, Refusal> {
+        let place = self.taking.enter(person).await;
+        place.map_err(|_| NOT_COMPUTED)
     }
 
     async fn computes_in<T: Send + 'static>(
