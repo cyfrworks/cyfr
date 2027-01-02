@@ -345,7 +345,7 @@ test("of two devices of one name the page says which is this computer, and when 
 test("in a browser the page that says a device was removed says where its passkey is removed, and opens nothing", async () => {
   const { forms, page } = await shown();
   forms.done({ op: "pairing.remove", args: { device: "k3" }, idem: "k" }, { ok: { removed: { device: "k3" } } });
-  assert.match(page.textContent, /That device can’t open this CYFR anymore.*If it had a passkey of its own, remove that passkey at accounts\.example, under Your passkeys\..*Sign it out of your Google or Apple account or password manager\..*Sign out its browsers here: open Security and press “Sign out everywhere else”\.In each of your other CYFRs, open Security: remove the device, which has the code k3 there too, and press “Sign out everywhere else”\./);
+  assert.match(page.textContent, /That device can no longer open this CYFR.*If it had a passkey of its own, remove that passkey at accounts\.example, under Your passkeys\..*Sign it out of your Google or Apple account or password manager\..*Sign out its browsers here: open Security and press “Sign out everywhere else”\.In each of your other CYFRs, open Security: remove the device, which has the code k3 there too, and press “Sign out everywhere else”\./);
   assert.deepEqual(page.querySelectorAll("button").map((key) => key.textContent), ["Close"]);
 });
 
@@ -523,7 +523,7 @@ test("a list that could not be read is said where it would stand, beside what wa
   assert.deepEqual(await said(nothing), ["None."]);
   assert.deepEqual(await said({ ...nothing, "webhook.list": refusal }), ["Your webhooks couldn’t be read."]);
   assert.deepEqual(await said({ "webhook.list": refusal, "feed.list": refusal }), ["Your feeds couldn’t be read.", "Your webhooks couldn’t be read."]);
-  for (const [op, words] of [["pairing.expected", "Whether a link for a new computer works"], ["system.answers", "What is always allowed"], ["channel.list", "Your chats"], ["vault.list", "Your credentials"]] as const) assert.deepEqual(await said({ [op]: refusal }), [`${words} couldn’t be read.`]);
+  for (const [op, words] of [["pairing.expected", "Links for a new computer"], ["system.answers", "What is always allowed"], ["channel.list", "Your chats"], ["vault.list", "Your credentials"]] as const) assert.deepEqual(await said({ [op]: refusal }), [`${words} couldn’t be read.`]);
   // One answer tells of both.
   assert.deepEqual(await said({ ...nothing, "schedule.list": { ok: { schedules: { schedules: [] } } }, "session.list": refusal }), ["Your devices couldn’t be read.", "Your sign-ins couldn’t be read.", "None."]);
 });

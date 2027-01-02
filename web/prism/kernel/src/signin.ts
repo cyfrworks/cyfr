@@ -37,8 +37,8 @@ const FAILED: Record<Exclude<Failure, "unread">, string> = {
   not_answered: "You didn’t sign in in your browser. Try again when you’re ready.",
   expired: `That took longer than ${SIGN_IN_LASTS}. Try again.`,
   unknown_passkey: "Your account doesn’t list that passkey. You may have removed it. Try another, or use your browser.",
-  held_up: "Your account’s record couldn’t be read in time. You did your part. Try again in a while.",
-  not_trusted: "Your account’s record couldn’t be verified, so nobody was signed in.",
+  held_up: "Your account couldn’t be read in time. Try again in a while.",
+  not_trusted: "Your account couldn’t be verified, so you weren’t signed in.",
   account_newer: "Update this app to use this account here.",
   no_such_account: NO_ACCOUNT.alone,
   // The key under it says to try again.
@@ -50,7 +50,7 @@ const FAILED: Record<Exclude<Failure, "unread">, string> = {
   no_browser: "No browser opened. Set a default browser, then try again.",
 };
 /** What is kept here can't be read, as that of an older release is after an update: the way on is to remove it and sign in, which the page says and has as its key. Nothing of a CYFR goes by that, and each asks for the passkey once more. */
-const UNREAD: [title: string, says: string] = ["What this app kept here can’t be read", "Remove everything from this computer, then sign in and add your CYFRs again. Nothing in them changes."];
+const UNREAD: [title: string, says: string] = ["What this app kept here can’t be read", "Remove it, then sign in and add your CYFRs again. Nothing in them changes."];
 /** What the waiting page says beside where to go on: how long there is, and what to do where the browser's page never came or was closed, of which nothing tells the app. */
 const NO_PAGE = `Finish there within ${SIGN_IN_LASTS}. No page there? Press Cancel and try again.`;
 /** What its person does in the browser, and that they are back here after it: they sign in there, or make their account, where that is what they pressed for. The app stays theirs to use. */
@@ -61,7 +61,7 @@ const THERE = {
 /** Whether the browser was opened by the key that gets a name, which the page that waits for it says: the host says of both ways only that it waits. It is so from that press until a page that begins anew. */
 let isNaming = false;
 /** What holds up the sign-in of whoever has done their part: their account's record, which is kept at `accounts`, cannot be had yet. */
-const HELD = (accounts: string) => ({ says: "Your account’s record can’t be read yet.", more: `It is kept at ${accounts}. You are signed in here once it can be read.` });
+const HELD = (accounts: string) => ({ says: "Your account can’t be read yet.", more: `It is kept at ${accounts}. You are signed in here once it can be read.` });
 /** Which of the desktop app's own pages these are, for how they are laid out: the column in the middle of the window, as every such page. */
 const FACE = "signin";
 /** Where the key that signs in opens the browser, that is said before it does, with where it opens: what to look for there. */

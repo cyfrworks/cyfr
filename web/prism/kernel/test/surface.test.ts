@@ -513,7 +513,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const back = { step: "signing_in", accounts: "cyfr.run" };
   for (const [page, says] of [
     [back, /^Signing you in…Your part is done\.Cancel$/],
-    [{ ...back, held_up: true }, /^Signing you in…Your part is done\.Your account’s record can’t be read yet\.Trying again…DetailsIt is kept at cyfr\.run\. You are signed in here once it can be read\.Cancel$/],
+    [{ ...back, held_up: true }, /^Signing you in…Your part is done\.Your account can’t be read yet\.Trying again…DetailsIt is kept at cyfr\.run\. You are signed in here once it can be read\.Cancel$/],
   ] as [Json, RegExp][]) {
     shows({ t: "page", page: { page: "sign_in", ...page } }, null);
     assert.equal(moves(), page.held_up ? 0 : 1);
@@ -523,9 +523,9 @@ test("each step of a sign-in says what to do and sends what the host takes of it
     assert.deepEqual([keys, calls], [["Cancel"], of("signing_in").get("cancel")]);
   }
   assert.match((await step({ step: "failed", why: "account_newer" }, "Try again"))[0], /Update this app to use this account here\./);
-  assert.match((await step({ step: "failed", why: "held_up" }, "Try again"))[0], /Your account’s record couldn’t be read in time\. You did your part\. Try again in a while\./);
+  assert.match((await step({ step: "failed", why: "held_up" }, "Try again"))[0], /Your account couldn’t be read in time\. Try again in a while\./);
   const [why, all, anew] = await step({ step: "failed", why: "not_trusted" }, "Try again");
-  assert.match(why, /Your account’s record couldn’t be verified, so nobody was signed in\./);
+  assert.match(why, /Your account couldn’t be verified, so you weren’t signed in\./);
   assert.deepEqual(all, ["Try again"]);
   assert.deepEqual(anew, of("failed").get("start"));
   assert.deepEqual((await step({ step: "failed", why: "expired" }, "Escape"))[2], "closed");
@@ -557,7 +557,7 @@ test("where the system asks for the passkey itself, each page says what it is fo
     // A passkey of no account: the sentence names the ways that the page has, and no other.
     "failed no_such_account": [new RegExp(`^You aren’t signed inThat account doesn’t exist\\. Try another passkey, or get your @name\\.Try againGet your @name${offers}$`), ["Try again", "Get your @name", other]],
     // The system's window went wrong, which says nothing of whether their passkey is there: nobody is told that it is gone, and the key says to try again.
-    "failed window_failed": [new RegExp(`^You aren’t signed inYour Mac’s window didn’t open\\. Your passkey may well be there\\.Try againGet your @name${offers}$`), ["Try again", "Get your @name", other]],
+    "failed window_failed": [new RegExp(`^You aren’t signed inYour Mac’s passkey window didn’t open\\. Your passkey may still be there\\.Try againGet your @name${offers}$`), ["Try again", "Get your @name", other]],
     // Whoever made their account here is offered no other name.
     "failed no_key yours": [new RegExp(`^You aren’t signed inThis computer has no keyring.*Try again@ada is yours\\. Sign in with your passkey\\.${offers}$`), ["Try again", other]],
   };
@@ -638,7 +638,7 @@ test("where this computer's key does not open, or what is kept can't be read, ev
     const keys = why === "unread" ? [all, "Try again"] : ["Try again", all];
     assert.deepEqual(labels(), keys);
     const reads = form().textContent;
-    if (why === "unread") assert.equal(reads, `What this app kept here can’t be readRemove everything from this computer, then sign in and add your CYFRs again. Nothing in them changes.${all}Try again`);
+    if (why === "unread") assert.equal(reads, `What this app kept here can’t be readRemove it, then sign in and add your CYFRs again. Nothing in them changes.${all}Try again`);
     button(all).click();
     assert.match(form().textContent, /^Remove everything from this computer\?This app removes its key and its CYFRs, those of other accounts too\. Nothing in the CYFRs changes\./);
     // What was kept is there still, and goes once its person says so again: the page stands where they keep it.
@@ -666,7 +666,7 @@ test("a CYFR that is silent by its link says what that can be and who can help, 
   const { shows, form } = surfaced();
   const { page } = vectors.pages.find(({ page }: Json) => page.homes?.some(({ note }: Json) => note?.unplaced)) as { page: Extract<HostPage, { page: "homes" }> };
   const asks = "Asks for your passkey.";
-  const place = "Check that this computer is online and that CYFR is running. If both are, it may not know this computer. On a computer that already opens that CYFR, open Security and press “Add another computer”. Or ask an administrator there for a link.";
+  const place = "Check that this computer is online and that CYFR is running. If so, it may not know this computer. On a computer that already opens that CYFR, open Security and press “Add another computer”. Or ask an administrator there for a link.";
   const sees = [
     [`${asks}Code 7f3a 09c4 e1b2 55d8`, "CYFR asks for your passkey"],
     ["Couldn’t be reached by its link.Trying again…", `Couldn’t reach that CYFR by its link.Trying again…Details${place}`],
@@ -763,7 +763,7 @@ test("the list says what there is to know of a home in one sentence, keeps the r
     [/Newer than this app\. Update the app\./, false, undefined, "Open in browser"],
     [/Older than this app\. Update this CYFR\./, false, /^DetailsRun “cyfr update” on the computer where it runs\.$/, "Open in browser"],
     [/Doesn’t match this app\. Update both\./, false, undefined, "Open in browser"],
-    [/Can’t let you in right now\./, true, /^DetailsIt says: “Your account's keys/],
+    [/Can’t let you in right now\./, true, /^DetailsIt says: “Your account couldn't be read/],
     [/Certificate not trusted\. Nothing is sent there\./, true, undefined],
     [/Something else answers there\. Nothing is sent\./, true, /^DetailsIt didn’t show this CYFR’s key\. .*remove it here and add it again\.$/],
     [/Says it is at another address\./, true, /^DetailsIt says that it is at http:\/\/h12\.example, so this computer doesn’t sign in there\. An administrator there can fix that\.$/],
@@ -836,7 +836,7 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   }
   // An invitation that was used looks like a CYFR that is not there, and like one that waits for no new computer of somebody who is in: the page says each, and what to do.
   shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "one that an invitation by its private link leads to, where nobody answers: it may have been used").page }, null);
-  assert.match(form().textContent, /Couldn’t connect\. Check the link, or copy it again\. If it’s right, the invitation may have been used\.Trying again…DetailsCheck that this computer is online\. If you are in that CYFR already, this new computer needs a link of its own\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\. If you are new there, ask the person who invited you for a new link, or whether that CYFR is running\./);
+  assert.match(form().textContent, /Couldn’t connect\. Check the link, or copy it again\. If it’s right, the invitation may have been used\.Trying again…DetailsCheck that this computer is online\. If you’re a member there already, this computer needs its own link\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\. If you’re new there, ask the person who invited you for a new link, or whether that CYFR is running\./);
 
   // One that is at an address too is named by the way that is signed for, as the account's page names it.
   const both = vectors.pages.find(({ why }: Json) => String(why).startsWith("one of a home that is at an address, and has the device wait by its private link")).page;
@@ -1013,7 +1013,7 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     // Nothing is open before its person opens it.
     assert.ok(details.every((made) => !made.attributes.has("open")));
     // It is still the page that adds: the link is there to be mended and sent again, and the field says that something is wrong with it.
-    assert.match(form().textContent, /^Add a CYFRPaste the link you were given\./);
+    assert.match(form().textContent, /^Add a CYFRPaste its address or the link you were given\./);
     assert.equal(form().querySelectorAll("input")[0]?.getAttribute("aria-invalid"), "true");
     assert.deepEqual(labels(), ["Add", "Set up your own"]);
   }
@@ -1021,7 +1021,7 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
   shows({ t: "page", page: { page: "homes", homes: [], adding: { home: `http://h-${"a".repeat(26)}.localhost:4000`, name: "CYFR", by_link: true, note: { unreached: {} } } } }, null);
   const [told] = form().all.filter((made) => made.getAttribute("class") === "trouble") as [FakeElement];
   assert.equal(told.all.find((made) => made.getAttribute("class") === "msg")?.textContent, "Couldn’t connect. Check the link, or copy it again. If it’s old, ask for a new one.");
-  assert.match(told.textContent, /Check that this computer is online and that CYFR is running\. If both are, the link may have expired or been replaced\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\.$/);
+  assert.match(told.textContent, /Check that this computer is online and that CYFR is running\. If so, the link may have expired or been replaced\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\.$/);
 });
 
 test("a computer that knows nobody is asked for its person's CYFR, and one touch there says who they are", async () => {
@@ -1118,13 +1118,13 @@ test("every step of an account that is made here is a page of the frame, by what
   const titles: Record<string, RegExp> = {
     name: /^What should we call you\?One name for every CYFR, and nobody else gets it\./,
     passkey: /^(Making your passkeyThis computer asks to save a passkey for cyfr\.run\. You sign in with it from now on\.|Accepting the termsOne touch of your passkey accepts them\.|Getting @adaOne touch of your passkey makes it yours\.)Cancel$/,
-    code: /^Your recovery codeIf you lose your passkeys, this code is the only way back\. Anyone who has it can open your account, so keep it safe, and not only on this computer\./,
+    code: /^Your recovery codeIf you lose your passkeys, this code is the only way back\. Anyone who has it can open your account, so keep it apart from this computer, at home for example\./,
     saved: /^Did you save it\?Once you press Yes, CYFR can’t show it again\.Show itYesCancel$/,
     working: /^Getting @ada…/,
-    another: /^(@ada was just takenSomeone else got it a moment ago\.|Nobody gets @adminThat name is kept back\.) Your passkey and your recovery code still work\.@CancelUse this name$/,
+    another: /^(@ada was just taken|@admin is reserved)Choose another\. Your passkey and your recovery code still work\.@CancelUse this name$/,
     terms: /^The terms changedAccept them to get @ada\.Terms, version 2026-12-22-51d2361fOne account for each person\.CancelAccept$/,
-    finish: /^Finish getting @ada(.*(Two touches of your passkey finish it: one for the terms, one for your name\.|One touch of your passkey finishes it\.)ContinueNot you\? Get a different @name|Your Mac’s window didn’t open\. Your passkey may well be there; try again\.ContinueNot you\? Get a different @name|Its passkey isn’t on this computer any more\. Start again with a new one; @ada is still free\.Start again)Back$/,
-    failed: /^@ada isn’t yours yet.*CancelTry again(Make it in your browser)?$/,
+    finish: /^Finish getting @ada(.*(Two touches of your passkey finish it: one for the terms, one for your name\.|One touch of your passkey finishes it\.)ContinueNot you\? Get a different @name|Your Mac’s passkey window didn’t open\. Your passkey may still be there; try again\.ContinueNot you\? Get a different @name|Its passkey is no longer on this computer\. Start again with a new one; @ada is still free\.Start again)Back$/,
+    failed: /^@ada isn’t yours yet.*CancelTry again(Get it in your browser)?$/,
   };
   for (const { why, page, taken } of steps) {
     const on = surfaced();
@@ -1145,13 +1145,13 @@ test("every step of an account that is made here is a page of the frame, by what
     return on.form().textContent;
   };
   assert.match(held("the same where the account service does not answer"), /Couldn’t reach cyfr\.run\. Check that this computer is online\.Trying again…/);
-  assert.match(held("the same where it takes nobody new"), /cyfr\.run takes nobody new right now\.Trying again…/);
+  assert.match(held("the same where it takes nobody new"), /cyfr\.run isn’t taking new accounts right now\.Trying again…/);
   assert.match(held("the same where it was asked too often, and until when"), /Too many tries\. Try again at \d\d:\d\d\.Trying again…/);
   assert.match(held("the same where it does not say until when"), /Too many tries\. Try again in a while\.Trying again…/);
-  assert.match(held("the same where it has no room"), /cyfr\.run has no room right now\.Trying again…/);
-  assert.match(held("the same where this computer's disk has none"), /This computer’s disk is full\. Free some space and it goes on by itself\.Trying again…/);
+  assert.match(held("the same where it has no room"), /cyfr\.run has no room for new accounts right now\.Trying again…/);
+  assert.match(held("the same where this computer's disk has none"), /This computer’s disk is full\. Free some space, and it continues automatically\.Trying again…/);
   assert.match(held("the same once another passkey signed"), /^Finish getting @adaThat was another passkey\. Two touches/);
-  assert.match(held("one that came to nothing since the system makes no passkey for this app"), /This Mac can’t make a passkey for CYFR right now\.CancelTry againMake it in your browser$/);
+  assert.match(held("one that came to nothing since the system makes no passkey for this app"), /This Mac can’t make a passkey for CYFR right now\.CancelTry againGet it in your browser$/);
   // A step that this document does not know is drawn as nothing, and so is a reason it has no words for: the host goes on, and nobody reads of somebody "undefined".
   for (const page of [{ page: "making", accounts: "cyfr.run", step: "later" }, { page: "making", accounts: "cyfr.run", step: "failed", name: "ada", why: "other" }, { page: "making", accounts: "cyfr.run", step: "finish", name: "ada", touches: 3 }]) {
     const on = surfaced();
@@ -1226,7 +1226,7 @@ test("a recovery code stands whole, its first word over its groups, is covered a
   const of = (why: string) => vectors.pages.find((it: Json) => it.why === why);
   const shown = of("one that has the recovery code");
   const { code } = shown.page;
-  const keep = "If you lose your passkeys, this code is the only way back. Anyone who has it can open your account, so keep it safe, and not only on this computer.";
+  const keep = "If you lose your passkeys, this code is the only way back. Anyone who has it can open your account, so keep it apart from this computer, at home for example.";
   const sent = async (from: Json, label: string) => {
     const on = surfaced();
     const token = on.shows({ t: "page", page: from.page }, null);
@@ -1267,7 +1267,7 @@ test("whoever stopped halfway is told how often their passkey is asked, and may 
     [begun("one that was begun here and not finished"), "Two touches of your passkey finish it: one for the terms, one for your name."],
     [begun("the same where the terms are accepted already"), "One touch of your passkey finishes it."],
     // Where the system's window went wrong they read that, and not that their passkey is gone: the ways on are the same, and nothing of theirs is let go of.
-    [begun("the same where its window went wrong, which says nothing of that one"), "Your Mac’s window didn’t open. Your passkey may well be there; try again."],
+    [begun("the same where its window went wrong, which says nothing of that one"), "Your Mac’s passkey window didn’t open. Your passkey may still be there; try again."],
   ] as const) {
     // Whoever leaves it keeps what was begun, and comes back to it: by a quiet key, and by leaving the page.
     for (const [label, act] of [["Continue", { go_on: {} }], ["Get a different @name", { another: {} }], ["Back", { cancel: {} }], ["Escape", { cancel: {} }]] as const) {
@@ -1286,7 +1286,7 @@ test("whoever stopped halfway is told how often their passkey is asked, and may 
   for (const [label, act] of [["Start again", { another: {} }], ["Back", { cancel: {} }], ["Escape", { cancel: {} }]] as const) {
     const { shows, button, form, answered, labels, wait } = surfaced();
     const token = shows({ t: "page", page: begun("the same where the system has that one no more") }, null);
-    assert.equal(form().textContent, "Finish getting @adaIts passkey isn’t on this computer any more. Start again with a new one; @ada is still free.Start againBack");
+    assert.equal(form().textContent, "Finish getting @adaIts passkey is no longer on this computer. Start again with a new one; @ada is still free.Start againBack");
     assert.deepEqual(labels(), ["Start again", "Back"]);
     wait(GUARD_MS);
     if (label === "Escape") form().dispatch("cancel");
@@ -1306,7 +1306,7 @@ test("whoever has their name since just now hears so once, over the page that ad
   assert.equal(passes.textContent, "Your @name is ready.");
   t.mock.timers.tick(6000);
   assert.equal(passes.textContent, "");
-  assert.match(form().textContent, /^Add a CYFRPaste the link you were given\..*Signed in as @adaSign out$/);
+  assert.match(form().textContent, /^Add a CYFRPaste its address or the link you were given\..*Signed in as @adaSign out$/);
   t.mock.timers.reset();
 });
 
@@ -1315,7 +1315,7 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   const trying = vectors.pages.find(({ why }: Json) => why === "the page while a home is gone to from it, of which there is nothing to say yet");
   let token = shows({ t: "page", page: trying.page }, null);
   // It says as whom before anything else: the CYFR is added to that account.
-  assert.match(form().textContent, /^Add a CYFRPaste the link you were given\..*Signed in as @aliceSign out$/);
+  assert.match(form().textContent, /^Add a CYFRPaste its address or the link you were given\..*Signed in as @aliceSign out$/);
   const [link] = form().querySelectorAll("input") as [FakeElement];
   assert.deepEqual([link.value, link.disabled, link.getAttribute("aria-label")], ["https://carol.example", true, "Link"]);
   // What sent it turns and takes no press: nothing is sent twice.
@@ -1338,7 +1338,7 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   // Where the CYFR says that it had let this computer in before, the page says so under its title, whether it was removed there or everything of the account was replaced.
   const { note } = waits.page.adding;
   shows({ t: "page", page: { ...waits.page, adding: { ...waits.page.adding, note: { waits: { ...note.waits, removed: true } } } } }, null);
-  assert.match(form().textContent, /^carol\.example asks for your passkeyThis computer no longer has access there\.CEcarol\.exampleThis computer’s code7f3a 09c4 e1b2 55d8Details/);
+  assert.match(form().textContent, /^carol\.example asks for your passkeyThis computer is no longer let in there\.CEcarol\.exampleThis computer’s code7f3a 09c4 e1b2 55d8Details/);
   token = shows({ t: "page", page: waits.page }, null);
   // A CYFR that has no name yet is said once, by where it is.
   // It is a page of its own: nothing is typed on it, and no other CYFR is listed.
@@ -1359,15 +1359,15 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
     // Whoever pressed, and whoever signed, is asked for nothing more: leaving the page is the way out.
     ["one that is to say what its person signs, as they pressed for it", /passkeyWaiting for its answer\.CE.*55d8CancelSigned in/],
     ["one whose person signed it, and which has not answered yet, or their account's record is being read before it is told", /passkeyConfirmed with your passkey\. Waiting for its answer\.CE.*55d8CancelSigned in/],
-    ["the same where that record cannot be had yet: it is asked for again", /passkeyConfirmed with your passkey\. Your account’s record can’t be read yet\.CE.*55d8Trying again…CancelSigned in/],
+    ["the same where that record cannot be had yet: it is asked for again", /passkeyConfirmed with your passkey\. Your account can’t be read yet\.CE.*55d8Trying again…CancelSigned in/],
     // What they signed does not hold by their account's record: the CYFR heard nothing of it, and the key asks again.
     ["one that was told nothing of what they signed, since no passkey that their account lists did that", /passkeyYour account doesn’t list that passkey\. Try another\.CE.*55d8Let this computer inBackSigned in/],
-    ["the same where their account's record could not be trusted", /passkeyYour account’s record couldn’t be verified, so nothing was sent\.CE.*55d8Let this computer inBackSigned in/],
+    ["the same where their account's record could not be trusted", /passkeyYour account couldn’t be verified, so nothing was sent\.CE.*55d8Let this computer inBackSigned in/],
     ["the same where that record is of a later release than this app", /passkeyUpdate this app to use this account here\.CE.*55d8Let this computer inBackSigned in/],
     // Whoever is signed in has an account, and is offered no other.
     ["the same where there is no such account", /passkeyThat account doesn’t exist\. Try another passkey\.CE.*55d8Let this computer inBackSigned in/],
     // The system's window went wrong, which says nothing of whether their passkey is there: they read that, and the key asks again.
-    ["the same where the system's window went wrong", /passkeyYour Mac’s window didn’t open\. Your passkey may well be there; try again\.CE.*55d8Let this computer inBackSigned in/],
+    ["the same where the system's window went wrong", /passkeyYour Mac’s passkey window didn’t open\. Your passkey may still be there; try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one that no browser was opened for", /passkeyNo browser opened\. Set a default browser, then try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one whose clock is too far from this device's", /passkeyThis computer’s clock may be wrong\. Set it, then try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one whose person took too long", /passkeyThat took too long\. Try again\.CE.*55d8Let this computer inBackSigned in/],
@@ -1400,7 +1400,7 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
   assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { stop: {} } }, token });
   // So does the one its person asked for, which goes to none yet.
   token = shows({ t: "page", page: { ...list, adds: true } }, null);
-  assert.match(form().textContent, /^Add a CYFRPaste the link you were given\..*Signed in as @aliceSign out$/);
+  assert.match(form().textContent, /^Add a CYFRPaste its address or the link you were given\..*Signed in as @aliceSign out$/);
   assert.deepEqual(labels(), ["Add", "Your CYFRs", "Set up your own", "Sign out"]);
   wait(GUARD_MS);
   button("Your CYFRs").click();
@@ -1470,7 +1470,7 @@ test("whoever has no CYFR yet has the page that adds one: a title, one sentence,
   const token = shows({ t: "page", page: none.page }, null);
   const said = form().textContent;
   // The measure: a heading, at most one sentence, the field and its key. After the link comes nothing but what closes the page and what sends the link, whatever stands below. There whoever is in a CYFR already hears where this computer gets its link.
-  assert.equal(said, "Add a CYFRPaste the link you were given.AddAlready in a CYFR? On a computer that opens it, open Security and press “Add another computer”. Or ask an administrator there for a link.Don’t have one? Set up your ownSigned in as @aliceSign out");
+  assert.equal(said, "Add a CYFRPaste its address or the link you were given.AddAlready in a CYFR? On a computer that opens it, open Security and press “Add another computer”. Or ask an administrator there for a link.Don’t have one? Set up your ownSigned in as @aliceSign out");
   // Aqua stands over it, whole, and says nothing to a screen reader.
   assert.deepEqual(form().all.filter((made) => (made.getAttribute("class") ?? "").includes("aqua-face")).map((made) => [made.getAttribute("class"), made.parentNode?.parentNode?.getAttribute("aria-hidden")]), [["whole aqua-face", "true"]]);
   assert.equal(form().getAttribute("data-face"), "add");
@@ -2011,7 +2011,7 @@ test("an account that holds no name is said by the end of its id alone, on the l
 test("a sign-in that came back and that nobody here began is said, with where its person sees their devices", () => {
   const { shows, form, labels } = surfaced();
   shows({ t: "page", page: vectors.pages.find(({ page }: Json) => page.notice === "unasked").page }, null);
-  assert.match(form().textContent, /^This app didn’t ask for that sign-inNothing was changed here\. If someone sent you to that page, look through your passkeys at cyfr\.run\/account\/passkeys\.DetailsThey may have wanted to get into your account\. Remove any passkey there that isn’t yours\. A computer that isn’t yours is removed under Security, in each CYFR\.Close$/);
+  assert.match(form().textContent, /^This app didn’t ask for that sign-inNothing was changed here\. If someone sent you to that page, look through your passkeys at cyfr\.run\/account\/passkeys\.DetailsThey may have wanted to get into your account\. Remove any passkey there that isn’t yours, and under Security in each of your CYFRs any computer that isn’t yours\.Close$/);
   assert.deepEqual(labels(), ["Close"]);
 });
 
@@ -2190,11 +2190,11 @@ test("of a link that no CYFR here is known by it is said to look at it again bef
   const at = { home: "https://p1.example.net", name: "p1.example.net" };
   const linked = { home: row.home, name: row.name, by_link: true };
   const said: [adding: Json, isHere: boolean, sees: string, more: string][] = [
-    [{ ...linked, note: { unreached: {} } }, false, `Couldn’t connect. ${LOOK_AGAIN} If it’s old, ask for a new one.`, `Check that this computer is online and that CYFR is running. If both are, the link may have expired or been replaced. ${ASKS}`],
+    [{ ...linked, note: { unreached: {} } }, false, `Couldn’t connect. ${LOOK_AGAIN} If it’s old, ask for a new one.`, `Check that this computer is online and that CYFR is running. If so, the link may have expired or been replaced. ${ASKS}`],
     [{ ...linked, note: { another: {} } }, false, `This app couldn’t verify the CYFR. ${LOOK_AGAIN}`, "If the link is right, check this computer’s date. If that CYFR was set up again, ask for its new link."],
-    [{ ...linked, note: { unrelayed: {} } }, false, "Couldn’t connect. Check the link, and that this computer is online.", "This computer can’t reach the service that link goes through. Check that it is online."],
+    [{ ...linked, note: { unrelayed: {} } }, false, "Couldn’t connect. Check the link, and that this computer is online.", "The service that link goes through can’t be reached. Check that this computer is online."],
     [{ ...linked, note: { another: {} } }, true, "Something else answers by that link. Nothing is sent.", KEY],
-    [{ ...linked, note: { unrelayed: {} } }, true, "Couldn’t connect to that CYFR.", "This computer can’t reach the service that link goes through. Check that it is online."],
+    [{ ...linked, note: { unrelayed: {} } }, true, "Couldn’t connect to that CYFR.", "The service that link goes through can’t be reached. Check that this computer is online."],
     [{ ...at, note: { another: {} } }, true, "Something else answers at p1.example.net. Nothing is sent.", KEY],
   ];
   for (const [adding, isHere, sees, more] of said) {

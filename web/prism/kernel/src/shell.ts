@@ -87,7 +87,7 @@ const OPENS: Record<keyof typeof DOORS, readonly [title: string, ...says: string
 /** What each door's key is called. */
 const ENTERS: Record<keyof typeof DOORS, string> = { setup: "Set up this CYFR", invite: "Join this CYFR", sign_in: "Sign in" };
 /** What only some who come without a link need: why a sign-in ends by itself, who lets people in, and what whoever installed it does, since nobody who is not signed in is told whether it is set up. It stands behind the question, under the key. */
-const NEW_HERE: readonly [asks: string, ...says: string[]] = ["Signed out, not a member, or just installed it?", "A sign-in ends after 14 days, after four hours on a computer that isn’t yours or a few minutes after CYFR is closed there, when its passkey is removed from your account, or when you sign this browser out on another device.", "Its administrators invite people. Ask one of them to invite you.", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."];
+const NEW_HERE: readonly [asks: string, ...says: string[]] = ["Signed out, not a member, or just installed it?", "A sign-in ends after 14 days, or once you remove its passkey or sign this browser out on another device. On a computer that isn’t yours it ends after four hours, or about ten minutes after you close CYFR.", "Not a member? Ask an administrator of this CYFR to invite you.", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."];
 /** What passes over the page for somebody who was signed in on it: by their own press, or not. The page is the first page for both, and says no reasons: why a sign-in ends by itself stands behind the question under its key, the same in every tab. */
 const OUT = { pressed: "You’re signed out.", ended: "You were signed out." } as const;
 /** Where the tab keeps which of these it was. */
@@ -738,7 +738,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (answer?.ok) return;
     leaves = false;
     // One that answered and did not do it was reached.
-    status.textContent = `You are still signed in. ${answer ? "Try again in a moment." : "This CYFR couldn’t be reached."}`;
+    status.textContent = `You’re still signed in. ${answer ? "Try again in a moment." : "This CYFR couldn’t be reached."}`;
   });
 
   // What waited for a form to close is loaded once it has.

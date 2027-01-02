@@ -187,7 +187,7 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
   const secures = button("Open Security", async () => void ((await page.does(() => kernel.form("security"))) && (await again())));
   return {
     parts: [
-      part("Members", el("p", { class: "quiet" }, "In Security you invite someone, or allow someone again who was removed or blocked. If this CYFR is reached by its private link, you let a member add a new computer there too."), secures, list.element, beneath),
+      part("Members", el("p", { class: "quiet" }, "Under Security you invite someone, or allow someone again who was removed or blocked. With the private link on, you can also let someone add a computer there."), secures, list.element, beneath),
       part("Invitations", invitations.element),
       outside,
     ],

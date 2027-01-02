@@ -1370,7 +1370,7 @@ fn unread() -> Refusal {
     Refusal::new(
         Class::Unavailable,
         prima::Reason::new("directory_unread"),
-        "Your account's keys couldn't be read right now. Try again in a moment.",
+        "Your account couldn't be read right now. Try again in a moment.",
     )
     .at(Stage::Whose)
 }

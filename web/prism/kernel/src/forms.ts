@@ -509,7 +509,7 @@ export class Forms extends FormDialog {
     const filled = this.ask(
       isAlone ? `Add your ${known?.title} key` : !held ? ADD : held.kind === "oauth" ? `Connect ${quoted(held.name)} again` : `Replace ${quoted(held.name)}`,
       held
-        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : `Once this is done, CYFR no longer uses the old one.${held.disclosable ? " Reagents and programs that read it may still have it. Revoke it where you got it, too." : ""}`} Tool servers and programs that use it continue with the new one if it still fits; the card names each. People you share it with can use the new one too if it still fits. What you always allowed for it asks again.`
+        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : `Once this is done, CYFR no longer uses the old one.${held.disclosable ? " Reagents and programs that read it may still have it. Revoke it where you got it, too." : ""}`} Tool servers and programs that use it continue with the new one if it still fits; the card names each. People you share it with can use the new one too if it still fits. You’re asked again about what you always allowed for it.`
         : isAlone ? "" : SEALED,
       isAlone ? [alone, fold] : [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
       async (live) => {
@@ -784,7 +784,7 @@ export class Forms extends FormDialog {
       "Sign out its browsers here: open Security and press “Sign out everywhere else”.",
       `In each of your other CYFRs, open Security: remove the device, which has the code ${codeOf(kid)} there too, and press “Sign out everywhere else”.`,
     ];
-    void this.ask("That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))]);
+    void this.ask("That device can no longer open this CYFR", "Is it lost or stolen? Then remove it everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))]);
   }
 
   /** Has `over` happen once `ends` has come, where the page that stands there now does still, and gives what looks whether it has. It is looked at again and again, and as the window comes back: no clock of a page's goes on while the computer sleeps. */

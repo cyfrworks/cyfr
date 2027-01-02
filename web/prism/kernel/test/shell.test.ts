@@ -289,7 +289,7 @@ test("a link's page says in the middle of it what the link does and where its pe
     ["label", "This isn’t my computer"],
     ["button", "Sign in"],
     // What only some need stands behind one quiet question under the key: why a sign-in ends by itself, who lets people in, and what whoever installed it does. It is read by whoever was never let in and by whoever was taken out, whom an invitation does not bring back: what it says is true for both. Nor does it say whether anybody is in this CYFR yet, which is nobody's to know who is not signed in.
-    ["details", "Signed out, not a member, or just installed it?A sign-in ends after 14 days, after four hours on a computer that isn’t yours or a few minutes after CYFR is closed there, when its passkey is removed from your account, or when you sign this browser out on another device.Its administrators invite people. Ask one of them to invite you.Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."],
+    ["details", "Signed out, not a member, or just installed it?A sign-in ends after 14 days, or once you remove its passkey or sign this browser out on another device. On a computer that isn’t yours it ends after four hours, or about ten minutes after you close CYFR.Not a member? Ask an administrator of this CYFR to invite you.Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."],
   ]);
   // No key stands in the bar: the way on is there once.
   assert.deepEqual(plain.header.all.filter((made) => made.tagName === "button" && !made.hidden && made.checkVisibility()).map((made) => made.textContent).filter((label) => /sign in/i.test(label)), []);
@@ -646,9 +646,9 @@ async function comesBack(kept: Json, session = SESSION) {
 
 test("the application is told once that what its person signed for is done, and of no other ending: another card, one that is not known, and one that is still at work", async () => {
   const cases: [from: string | undefined, outcome: Json, isDone: boolean, isHanded: boolean, says: string[]][] = [
-    ["app1", { ok: { removed: {} } }, true, false, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]],
+    ["app1", { ok: { removed: {} } }, true, false, ["That device can no longer open this CYFR", "Is it lost or stolen? Then remove it everywhere:"]],
     // What the kernel asked for itself, as a credential that is stored, is on the application's pages too.
-    [undefined, { ok: { removed: {} } }, true, false, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]],
+    [undefined, { ok: { removed: {} } }, true, false, ["That device can no longer open this CYFR", "Is it lost or stolen? Then remove it everywhere:"]],
     ["app1", { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: OTHER_CARD } }, false, false, []],
     ["app1", { refusal: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" } }, false, false, ["That may have been done", "What was asked may or may not have happened."]],
     ["app1", { refusal: { class: "conflict", reason: "confirmation_used", message: "Used.", stage: "handler" } }, false, false, ["This was done in another window."]],
@@ -732,7 +732,7 @@ test("while what was signed for is at work its word stands over the page and in 
   }
   assert.deepEqual(done.stands(), [true, WORKS, "true", "Working…"]);
   await done.ends({ ok: { removed: {} } });
-  const ENDED = [true, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"], null, ""];
+  const ENDED = [true, ["That device can no longer open this CYFR", "Is it lost or stolen? Then remove it everywhere:"], null, ""];
   assert.deepEqual(done.stands(), ENDED);
   // Escape that was on its way to the word of something at work, which nothing closes, does not close how it ended: not the first, and not a second, which closes a dialog whatever its page says.
   assert.deepEqual([done.form.dispatch("cancel").defaultPrevented, ...done.stands()], [true, ...ENDED]);
@@ -755,7 +755,7 @@ test("while what was signed for is at work its word stands over the page and in 
   // That is so once. Now that it has stood, Escape closes it as ever, held back or not.
   assert.equal(done.form.dispatch("cancel").defaultPrevented, false);
   await settle();
-  assert.deepEqual([done.form.open, done.form.textContent.includes("That device can’t open this CYFR anymore")], [false, false]);
+  assert.deepEqual([done.form.open, done.form.textContent.includes("That device can no longer open this CYFR")], [false, false]);
   done.end();
   // A word that Escape came to and that went with its session is not what a late closing brings back.
   const next = await begins();
@@ -767,7 +767,7 @@ test("while what was signed for is at work its word stands over the page and in 
   await settle();
   next.form.dispatch("close");
   await settle();
-  assert.deepEqual([next.form.open, next.form.textContent.includes("That device can’t open this CYFR anymore")], [false, false]);
+  assert.deepEqual([next.form.open, next.form.textContent.includes("That device can no longer open this CYFR")], [false, false]);
   next.end();
   // A lost connection has its own word in the bar. The call goes on once it is back, and so does its word.
   const lost = await begins();
@@ -832,13 +832,13 @@ test("a card that somebody else raises while what was signed for is at work stan
   assert.deepEqual([back.system.open, back.form.open], [true, true]);
   back.home.say({ t: "ret", id: back.calls()[1]?.id, ok: { removed: {} } });
   await settle();
-  assert.deepEqual([back.system.open, back.said()], [true, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]]);
+  assert.deepEqual([back.system.open, back.said()], [true, ["That device can no longer open this CYFR", "Is it lost or stolen? Then remove it everywhere:"]]);
   back.clock.advance(GUARD_MS);
   back.system.querySelectorAll("button").find((made) => made.textContent === "Deny")?.click();
   await settle();
   back.home.say({ t: "ret", id: back.home.sent.at(-1)?.id, ok: {} });
   await settle();
-  assert.deepEqual([back.system.open, back.form.open, back.said()], [false, true, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]]);
+  assert.deepEqual([back.system.open, back.form.open, back.said()], [false, true, ["That device can no longer open this CYFR", "Is it lost or stolen? Then remove it everywhere:"]]);
   back.end();
 });
 
@@ -1155,7 +1155,7 @@ test("back with a signature, the kernel says that what was signed for is done, w
   assert.deepEqual([again.op, again.idem, again.confirmation], ["pairing.remove", "k1", CARD]);
   kernel.home.say({ t: "ret", id: again.id, ok: { removed: { device: "key-1" } } });
   await settle();
-  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:"]]);
+  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["That device can no longer open this CYFR", "Is it lost or stolen? Then remove it everywhere:"]]);
   kernel.end();
 });
 
@@ -1467,7 +1467,7 @@ test("signing out is asked once for a press, however busy the home is", async ()
   kernel.home.greet();
   kernel.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await waits(kernel.clock, 3);
-  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in. Try again in a moment."]);
+  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You’re still signed in. Try again in a moment."]);
 });
 
 test("a sign-in at a busy home is said to wait, and goes on once the home reads it", async () => {
@@ -2373,13 +2373,13 @@ test("signing out is asked at the home's own door, and only a session is offered
   refusing.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await settle();
   // It answered, and did not do it: it was reached.
-  assert.equal(refusing.status.textContent, "You are still signed in. Try again in a moment.");
+  assert.equal(refusing.status.textContent, "You’re still signed in. Try again in a moment.");
   refusing.end();
   const away = await document_({ unreached: true });
   away.home.greet();
   away.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await settle();
-  assert.equal(away.status.textContent, "You are still signed in. This CYFR couldn’t be reached.");
+  assert.equal(away.status.textContent, "You’re still signed in. This CYFR couldn’t be reached.");
   away.end();
 });
 

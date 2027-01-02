@@ -43,7 +43,7 @@ const NOT_FINISHED = ["Account not connected", "Connect it again under Settings 
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it isn’t saved before you close CYFR, that change will be gone next time.", browser: "Your browser can still sign you in here. Close its page if you don’t want that." } as const;
 /** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. */
-const unasked = (accounts: string) => ({ title: "This app didn’t ask for that sign-in", says: `Nothing was changed here. If someone sent you to that page, look through your passkeys at ${accounts}/account/passkeys.`, more: "They may have wanted to get into your account. Remove any passkey there that isn’t yours. A computer that isn’t yours is removed under Security, in each CYFR." });
+const unasked = (accounts: string) => ({ title: "This app didn’t ask for that sign-in", says: `Nothing was changed here. If someone sent you to that page, look through your passkeys at ${accounts}/account/passkeys.`, more: "They may have wanted to get into your account. Remove any passkey there that isn’t yours, and under Security in each of your CYFRs any computer that isn’t yours." });
 
 
 /** Every one of `names`, as they are said one after another. */

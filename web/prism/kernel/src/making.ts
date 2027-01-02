@@ -24,7 +24,7 @@ const FACE = "signin";
 /** What a name is: one for every CYFR, which nobody else has. */
 const ONE_NAME = "One name for every CYFR, and nobody else gets it.";
 /** What the code is for, and how it is kept: whoever has it has the account, and a copy that is on this computer alone goes with the computer. */
-const KEEP = "If you lose your passkeys, this code is the only way back. Anyone who has it can open your account, so keep it safe, and not only on this computer.";
+const KEEP = "If you lose your passkeys, this code is the only way back. Anyone who has it can open your account, so keep it apart from this computer, at home for example.";
 /** What is left to whoever comes back, by how often the system asks for their passkey: each touch is said, so that the second is no sign that the first failed. */
 const TOUCHES = { 2: "Two touches of your passkey finish it: one for the terms, one for your name.", 1: "One touch of your passkey finishes it." } as const;
 /** Why the last try to finish it came to nothing. */
@@ -35,7 +35,7 @@ const NOT_FINISHED: Record<Exclude<NonNullable<Step<"finish">["why"]>, "no_passk
   too_often: () => "Too many tries. Try again in a while.",
 };
 /** Where the passkey that began it is on this computer no more, no touch finishes it: the way on is to begin anew, under the same name. */
-const GONE = (name: string) => `Its passkey isn’t on this computer any more. Start again with a new one; @${name} is still free.`;
+const GONE = (name: string) => `Its passkey is no longer on this computer. Start again with a new one; @${name} is still free.`;
 /** Why no account came of it, and what to do about it. */
 const FAILED: Record<Step<"failed">["why"], (accounts: string) => string> = {
   no_key: () => "This computer has no keyring for CYFR’s key. Set one up or unlock it, then try again.",
@@ -52,8 +52,8 @@ const ASKS: Record<Step<"passkey">["what"], (name: string, accounts: string) => 
 };
 /** What a name that was taken meanwhile, or that nobody gets, is said with. Whatever was made for it stays good. */
 const ANOTHER: Record<Step<"another">["why"], (name: string) => [title: string, says: string]> = {
-  taken: (name) => [`@${name} was just taken`, "Someone else got it a moment ago. Your passkey and your recovery code still work."],
-  reserved: (name) => [`Nobody gets @${name}`, "That name is kept back. Your passkey and your recovery code still work."],
+  taken: (name) => [`@${name} was just taken`, "Choose another. Your passkey and your recovery code still work."],
+  reserved: (name) => [`@${name} is reserved`, "Choose another. Your passkey and your recovery code still work."],
 };
 /** How long somebody has stopped typing before it is asked whether their name is free. */
 const STOPS_MS = 400;
@@ -64,9 +64,9 @@ let typed: { step: string; name: string; ticked: boolean } | undefined;
 function heldUp(held: Trouble, accounts: string): string {
   if ("unreached" in held) return `Couldn’t reach ${accounts}. Check that this computer is online.`;
   if ("too_often" in held) return `Too many tries. Try again ${held.too_often.until === undefined ? "in a while" : `at ${new Date(held.too_often.until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`}.`;
-  if ("closed" in held) return `${accounts} takes nobody new right now.`;
-  if ("full" in held) return `${accounts} has no room right now.`;
-  return "This computer’s disk is full. Free some space and it goes on by itself.";
+  if ("closed" in held) return `${accounts} isn’t taking new accounts right now.`;
+  if ("full" in held) return `${accounts} has no room for new accounts right now.`;
+  return "This computer’s disk is full. Free some space, and it continues automatically.";
 }
 
 /** What a line of the terms holds, as its letters alone. */
@@ -227,9 +227,9 @@ export function making<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       if (!(page.why in FAILED)) return false;
       mine.no = { t: "submit", submit: does({ cancel: {} }) };
       // Where the system makes no passkey for this app, the browser does: its key says that it leaves for it, to whoever does not see the mark too.
-      const browser = key("Make it in your browser", { browse: {} }, "quiet wide goes-out");
+      const browser = key("Get it in your browser", { browse: {} }, "quiet wide goes-out");
       browser.append(leaves());
-      browser.setAttribute("aria-label", "Make it in your browser, opens your browser");
+      browser.setAttribute("aria-label", "Get it in your browser, opens your browser");
       void form.ask(`@${page.name} isn’t yours yet`, FAILED[page.why](page.accounts), [], () => sends(mine, does({ again: {} })), { face: FACE, sends: "Try again", closes: "Cancel", onward: true, above, below: page.why === "no_window" ? [browser] : [] });
       return true;
     }
