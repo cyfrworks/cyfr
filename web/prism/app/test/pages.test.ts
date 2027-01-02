@@ -348,7 +348,8 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   // Only what was changed is asked for: a narrower destination alone takes authority away.
   await fill(made, "Change “OpenAI”", { "Hosts it may be sent to": "https://api.openai.com" });
   assert.deepEqual([kernel.asked("vault.update"), form(made, "Change “OpenAI”").classed("trouble")[0]?.textContent], [[], "“Hosts it may be sent to”: write api.openai.com, without https://."]);
-  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to": "api.openai.com" });
+  // A host in capitals is that host, as in the form that adds a credential, and is sent as the home holds it.
+  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to": "API.OpenAI.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
   made.button("Delete this credential").click();
   assert.deepEqual(kernel.asked("vault.revoke"), []);
@@ -4819,6 +4820,19 @@ test("what would be replaced is shown whole, or says that it is not and is there
     await shown({ element: made as never });
     assert.deepEqual([kernel.asked("file.write").length - reads, kernel.asked("file.write").at(-1)?.seen], [1, at + 4]);
   }
+});
+
+test("a file whose answer was lost is not said to be missing: it may be there, all of it", async () => {
+  const held: Json = {};
+  const writes = holding(held as never);
+  // The home wrote it, and its answer never came: the host says that nobody knows.
+  const { ground: on, kernel } = await ground({ ...writes, "file.write": (args: Json) => (writes["file.write"](args), refusal("uncertain", "This CYFR’s answer was lost, so this may or may not have been done.", "uncertain")) });
+  const made = await shown(files(on));
+  kernel.picked = [picked("notes.md", "new")];
+  made.button("Put files here").click();
+  for (let turn = 0; turn < 20; turn++) await settle();
+  const waits = made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => [row.tagged("strong")[0]?.textContent, row.classed("quiet")[0]?.textContent]);
+  assert.deepEqual([waits, held["data/notes.md"]?.text], [[["notes.md", "CYFR didn’t confirm that it was put here. Check the file here before you try again."]], "new"]);
 });
 
 test("a file put here never takes the place of one that is there unless its person says so, and none is lost in silence", async () => {

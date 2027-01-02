@@ -13,6 +13,9 @@ export interface Typed {
   paths: readonly string[];
 }
 
+/** A path as the home holds one: without the slash it ends in, unless it is `/`. Whoever reads a destination that was typed writes hosts in lower case and paths so, in the form that adds a credential and the one that changes it alike. */
+export const bare = (path: string): string => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
+
 /** The most that one of the fields names, and the most letters of a path. */
 const [MOST, LONGEST_PATH] = [16, 255];
 const METHODS: readonly string[] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];

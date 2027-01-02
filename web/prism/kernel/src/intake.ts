@@ -10,6 +10,7 @@ import { fromBase64Url, toBase64Url, utf8 } from "./bytes.ts";
 import { seal } from "./hpke.ts";
 import { canonical } from "./jcs.ts";
 import { isObject } from "./wire/port.ts";
+import { bare } from "../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../shared/src/lists.ts";
 
 /** The answer of `vault.intake`. */
@@ -43,8 +44,6 @@ export type Credential = {
   /** Of an `oauth_client` alone. */
   client?: Client;
 };
-
-const bare = (path: string) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
 
 /**
  * Where a secret may be sent, from what was typed, in the one form the home

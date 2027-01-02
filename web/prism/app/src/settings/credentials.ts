@@ -10,7 +10,7 @@ import type { Entry, EntryKind, EntryState, Listed } from "../gen/vault.ts";
 import { Choices, type Ground, type Listing, Missing, type Page, asks, fills, part, row } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
 import { type Choice, lendable, quoted } from "../../../shared/src/names.ts";
-import { misdirected } from "../../../shared/src/destinations.ts";
+import { bare, misdirected } from "../../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
 
 const HOSTS = "You can only remove hosts here. *.example.com covers every name under example.com, so api.example.com stays allowed for as long as that is here.";
@@ -244,7 +244,8 @@ export function credentials(ground: Ground, page: Page): void {
       "vault.update",
       [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: `Default. It takes the place of any other default ${provider ? `for ${provider}` : "for the same hosts"}`, ...(kind === "oauth_client" ? {} : { about: "What you always allowed with another credential may ask again with this one." }), value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Reagents and programs can read it", value: true } as const] : [])],
       (filled) => {
-        const narrowed = destination && { ...destination, hosts: byWords.read(filled.hosts, destination.hosts), paths: byLines.read(filled.paths ?? "", destination.paths) };
+        // Read as the form that adds one reads them: what is typed in capitals or with a last slash is the same host and the same path.
+        const narrowed = destination && { ...destination, hosts: byWords.read(String(filled.hosts).toLowerCase(), destination.hosts), paths: byLines.read(filled.paths ?? "", destination.paths).map(bare) };
         if (narrowed?.paths.length === 0 && destination && destination.paths.length > 0) throw new Missing("One path has to stay. With none, it could be sent anywhere on those hosts.");
         const wrong = narrowed && misdirected(narrowed);
         if (wrong) throw new Missing(wrong);
