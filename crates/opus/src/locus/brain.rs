@@ -27,7 +27,7 @@ pub(crate) mod value;
 
 /// The wire's version. A driver names its own in its first line, and one of
 /// another version is never written to.
-pub(crate) const VERSION: u64 = 22;
+pub(crate) const VERSION: u64 = 23;
 /// The most bytes of one line, either way.
 pub(crate) const MAX_LINE_BYTES: usize = 1_048_576;
 /// The most values of one line, either way.
@@ -46,6 +46,8 @@ pub(crate) const VERSION_WAIT_MS: u64 = 60_000;
 pub(crate) const UPDATE_WAIT_MS: u64 = 600_000;
 /// How long a driver takes for a whole status.
 pub(crate) const STATUS_WAIT_MS: u64 = 50_000;
+/// How long one takes to list its program's models.
+pub(crate) const MODELS_WAIT_MS: u64 = 15_000;
 /// The one word after a program's command, on a terminal, that runs its own
 /// sign-in in its place. No message of the wire is a sign-in.
 pub(crate) const SIGN_IN_WORD: &str = "cyfr-sign-in";

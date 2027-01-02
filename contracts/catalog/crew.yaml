@@ -79,7 +79,7 @@ operations:
 
   # It replaces the whole of one. What is left out is chosen by nobody: it is as
   # this release has it, and follows the next. Whoever is added while nobody is
-  # your Aqua is your Aqua from then on.
+  # your Aqua, and not as one who is retired, is your Aqua from then on.
   crew.set:
     summary: Add someone to your crew, or change the instructions of one of them and what they may use.
     effect: write

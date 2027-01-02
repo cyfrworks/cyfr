@@ -36,6 +36,14 @@ use crate::tables::{
     TURN, TurnRow, integer,
 };
 
+/// All that an Aqua nobody changed is offered of `catalog`, whoever it is, as a program
+/// is told it, asked alone or `beside` a shared thread.
+pub fn offered_to_programs(catalog: &prima::Catalog, beside: bool) -> Vec<opus::BrainTool> {
+    let tools = crate::brain::offered(catalog, &crate::crew::unwritten().tools, beside);
+    let told = crate::brain::told(catalog, &tools, beside);
+    crate::brain::for_program(&told).unwrap()
+}
+
 /// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
 pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
     Arc::new(Canvas::new(
@@ -62,8 +70,8 @@ pub const BEFORE_TILES: &str = "
     DROP INDEX aqua_crew_is_aqua;
     ALTER TABLE aqua_crew DROP COLUMN is_aqua;
     DROP INDEX aqua_turns_answered;
-    ALTER TABLE aqua_turns DROP COLUMN thinks_as;
     ALTER TABLE aqua_turns DROP COLUMN called;
+    ALTER TABLE aqua_turns DROP COLUMN as_aqua;
     ALTER TABLE aqua_messages DROP COLUMN called;
     ALTER TABLE aqua_messages DROP COLUMN as_aqua;
     ALTER TABLE aqua_messages DROP COLUMN unbegun;
@@ -289,7 +297,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 20] = [
+const ADDED_SINCE: [&str; 19] = [
     "stopped_at",
     "waits",
     "record",
@@ -304,7 +312,6 @@ const ADDED_SINCE: [&str; 20] = [
     "began_with",
     "brain_missed",
     "thinks_with",
-    "thinks_as",
     "is_aqua",
     "called",
     "as_aqua",

@@ -26,7 +26,7 @@ const known = (driver: string, name: string, title: string, program: string, ask
 export const KNOWN: readonly Known[] = [
   known("cyfr-claude-code", "claude-code", "Claude Code", "claude", ["anthropic"]),
   known("cyfr-codex", "openai-codex", "OpenAI Codex", "codex", ["openai"]),
-  known("cyfr-antigravity", "antigravity", "Antigravity", "agy", [], false, "Sign in, then answer its first questions: its colours, its terms, and whether it trusts its folder. You are finished once it waits for a message."),
+  known("cyfr-antigravity", "antigravity", "Antigravity", "agy", [], false, "Sign in, then answer its first questions: its colours, its terms, and whether it trusts its folder. You’re finished once it waits for a message."),
   known("cyfr-opencode", "opencode", "OpenCode", "~/.opencode/bin/opencode", ["anthropic", "openai", "xai"], true),
   known("cyfr-grok", "grok", "Grok Build", "grok", ["xai"], false, "Choose “Sign in with Grok” for a plan at Grok. “Sign in with Grok Build” signs in through cursor.com."),
 ];

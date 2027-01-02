@@ -5,7 +5,7 @@
 //! next is decided in the transaction that says what happened to it, so the
 //! first end that is committed is its end.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, OnceLock};
 
@@ -44,13 +44,13 @@ use crate::ops::thread::Unanswered;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow, ByRow,
     CARDS_OF_CALL, DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, ENDED_AT_CARDS, EVENTS,
-    FIRST_WAITING, GOING_TURNS, GONE, HAND_OUT, HOLD_MESSAGE, LAST_STEP, LAST_TURN, LATEST_TURN,
-    LISTED, LIVE_TURN, LIVE_TURNS, LOST_MESSAGES, LOST_TURNS, MESSAGES_AFTER, MessageRow,
-    NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, NamedRow, PAUSED, PENDING_STEPS, Pinned,
-    READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAID_SINCE, SAVE_TURN, SESSION_NAMED, SESSION_OVER,
-    SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow,
-    TOLD_IN_SESSION, TURN, TURNED_BY, TURNS_AT_CARDS, ThreadKind, ThreadRow, ToldRow, TurnRow,
-    UNANSWERED, Via, Who, integer, json as written, maybe, settled_as, stored,
+    FIRST_WAITING, GOING_TURNS, GONE, HAND_OUT, HOLD_MESSAGE, LAST_ASKED, LAST_STEP, LAST_TURN,
+    LATEST_TURN, LISTED, LIVE_TURN, LIVE_TURNS, LOST_MESSAGES, LOST_TURNS, MESSAGES_AFTER,
+    MessageRow, NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, NamedRow, PAUSED, PENDING_STEPS,
+    Pinned, READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAID_SINCE, SAVE_TURN, SESSION_NAMED,
+    SESSION_OVER, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD, STEP_OF_RUN,
+    SettledRow, StepRow, TOLD_IN_SESSION, TURN, TURNED_BY, TURNS_AT_CARDS, ThreadKind, ThreadRow,
+    ToldRow, TurnRow, UNANSWERED, Via, Who, integer, json as written, maybe, settled_as, stored,
 };
 use crate::threads::{self, Threads};
 use crate::unanswered::{self, Unexplained};
@@ -153,7 +153,8 @@ const MORE_UNFINISHED: &str = "More than is named here waits for them like this.
 
 /// What a turn is told of the shared thread it was asked beside.
 const BESIDE_THREAD: &str = "This is asked beside a shared thread. Only your person reads your \
-    answer, and everyone in that thread reads what you say there.";
+    answer, and everyone in that thread reads what you say there. The others know you as your \
+    person's Aqua and not by your name.";
 const SAID_BESIDE: &str = "Here are the latest messages of it, each a line of JSON that names who \
     wrote it, and what they pointed at on that thread's canvas if they did:";
 const LEFT_OUT_BESIDE: &str = "Not all of its latest messages are here, as they are more than you can \
@@ -638,7 +639,8 @@ impl<'x> Turns<'_, '_, 'x> {
         // It is in the session, and has heard, what the turn left it that went
         // on last: that need not be the one that answers what was said last.
         let last = self.latest(thread)?;
-        let last = last.filter(|turn| is_its(turn) && turn.member.as_deref() == who.member());
+        let speaks_so = |turn: &TurnRow| turn.by.as_ref().is_some_and(|by| by.speaks_as(&who.by));
+        let last = last.filter(|turn| is_its(turn) && speaks_so(turn));
         let began = match &last {
             Some(turn) => self.session_of(turn)?,
             None => None,
@@ -681,7 +683,6 @@ impl<'x> Turns<'_, '_, 'x> {
                 saying: Delta::default(),
                 answering: false,
             },
-            member: who.member().map(str::to_owned),
             by: Some(who.by.clone()),
             via: last_ask.via,
             brain_program: program,
@@ -705,6 +706,14 @@ impl<'x> Turns<'_, '_, 'x> {
         let takes = brain::Takes::of(&who, &tools);
         // What is taken along has what the first of them leaves.
         let mut room = takes.room(&pending[0])?;
+        let left = [
+            ("thread", Value::Text(&of)),
+            ("answered", integer(answered.0)),
+            ("limit", integer(HISTORY)),
+        ];
+        let mut before: Vec<MessageRow> = self.rows.many(ANSWERED, left)?;
+        before.reverse();
+        let others = by_others(&before, &who.by, &mut room);
         let unfinished = self.unfinished(&mut turn, &mut room)?;
         let (mut context, over) = match (goes, beside) {
             (GoOn::Never, _) => (Vec::new(), Some(StopReason::StandingEnded)),
@@ -714,20 +723,14 @@ impl<'x> Turns<'_, '_, 'x> {
             },
             (_, None) => (Vec::new(), None),
         };
+        context.extend(others);
         context.extend(unfinished);
         if over.is_none() {
             // The rest is the next turn's: what this one answers, it is told.
             asks.truncate(takes.count(&pending, &context)?);
         }
-        let left = [
-            ("thread", Value::Text(&of)),
-            ("answered", integer(answered.0)),
-            ("limit", integer(HISTORY - asks.len() as u64)),
-        ];
-        let mut before: Vec<MessageRow> = self.rows.many(ANSWERED, left)?;
-        before.reverse();
+        before.drain(..(before.len() + asks.len()).saturating_sub(HISTORY as usize));
         turn.state.history = before.len();
-        // Read completed history before taking the selected pending messages.
         for message in &asks {
             self.waits(message, false)?;
         }
@@ -814,35 +817,47 @@ impl<'x> Turns<'_, '_, 'x> {
         }
     }
 
-    /// Tells whoever asked what `thread` would answer next `why` nothing can
-    /// begin for it, once however often that is tried: in the chat they asked
-    /// it in, or in CYFR. It is said by the turn that would have answered,
-    /// which there is none of, and asks for nothing. It says of what was asked
-    /// that it is there, and is from what that was written from.
+    /// Tells whoever waits for an answer in `thread` `why` none can begin there, in
+    /// every place where something may be answered that was asked there: in each
+    /// chat, and in CYFR. It is said of what was asked there last, once of each
+    /// reason however often that is tried, by the turn that would have answered, which there is
+    /// none of, and asks for nothing. It says of what was asked that it is there,
+    /// and is from what that was written from.
     fn not_begun(&self, thread: ThreadId, why: Unanswered) -> Result<(), Refusal> {
-        let Some((_, asks, _)) = self.next_asked(thread)? else {
-            return Ok(());
+        let of = thread.to_string();
+        let answered = self.answered(&Threads::get(self.rows, thread)?)?;
+        let asked = [
+            ("thread", Value::Text(&of)),
+            ("answered", integer(answered.0)),
+        ];
+        let asked: Vec<MessageRow> = self.rows.many(LAST_ASKED, asked)?;
+        let (says, reason) = match why {
+            Unanswered::Nobody => (NOBODY_YET, "nobody"),
+            _ => (NOT_BEGUN, "not_begun"),
         };
-        let Some(question) = asks.last() else {
-            return Ok(());
-        };
-        let mut read = ScopeSet::new();
-        asks.iter().for_each(|it| read.absorb(&it.source_scopes));
-        let says = match why {
-            Unanswered::Nobody => NOBODY_YET,
-            _ => NOT_BEGUN,
-        };
-        let by = By::Aqua {
-            person: question.person,
-            turn: TurnId::mint(self.rows.now().0, threads::random()?),
-            via: question.via,
-            by: None,
-            unbegun: Some(why),
-            read: &read,
-            key: Some(&format!("{}:unbegun", question.id)),
-        };
-        messages::note(self.rows, ThreadRef::Own(thread), &by, says)?;
+        for question in asked {
+            if self.may_be_answered(&question)? != GoOn::Now {
+                continue;
+            }
+            let by = By::Aqua {
+                person: question.person,
+                turn: TurnId::mint(self.rows.now().0, threads::random()?),
+                via: question.via,
+                by: None,
+                unbegun: Some(why),
+                read: &question.source_scopes,
+                key: Some(&format!("{}:{reason}", question.id)),
+            };
+            messages::note(self.rows, ThreadRef::Own(thread), &by, says)?;
+        }
         Ok(())
+    }
+
+    /// Whether `asked` may be answered: what may not for now is once it may.
+    fn may_be_answered(&self, asked: &MessageRow) -> Result<GoOn, Refusal> {
+        let via = self.right(asked.via)?;
+        self.sanctum
+            .may_go_on(self.tx, asked.person, via, asked.record)
     }
 
     /// What the next turn of `thread` answers, of all that was said there and
@@ -854,10 +869,6 @@ impl<'x> Turns<'_, '_, 'x> {
     fn next_asked(&self, thread: ThreadId) -> Result<Option<Asked>, Refusal> {
         let of = thread.to_string();
         let answered = self.answered(&Threads::get(self.rows, thread)?)?;
-        let goes = |it: &MessageRow| {
-            let via = self.right(it.via)?;
-            self.sanctum.may_go_on(self.tx, it.person, via, it.record)
-        };
         let (mut after, mut left) = (Seq(0), Vec::new());
         loop {
             let next = [
@@ -870,10 +881,10 @@ impl<'x> Turns<'_, '_, 'x> {
             let Some(first) = asks.first() else {
                 return Ok(None);
             };
-            let (from, may) = ((first.via, first.beside), goes(first)?);
+            let (from, may) = ((first.via, first.beside), self.may_be_answered(first)?);
             let mut together = 1;
             for next in asks.iter().skip(1) {
-                if (next.via, next.beside) != from || goes(next)? != may {
+                if (next.via, next.beside) != from || self.may_be_answered(next)? != may {
                     break;
                 }
                 together += 1;
@@ -2281,7 +2292,9 @@ impl<'x> Turns<'_, '_, 'x> {
             ("live", integer(turn.live.into())),
             ("shown", Value::Text(stored(&turn.shown))),
             ("state", Value::Text(&state)),
-            ("member", maybe(turn.member.as_deref())),
+            ("member", maybe(by.map(|by| by.name.as_str()))),
+            ("called", maybe(by.map(|by| by.title.as_str()))),
+            ("as_aqua", integer(by.is_some_and(|by| by.as_aqua).into())),
             ("standing_id", maybe(standing.as_deref())),
             ("standing_rev", standing_rev),
             ("beside", maybe(beside.as_deref())),
@@ -2302,8 +2315,6 @@ impl<'x> Turns<'_, '_, 'x> {
             ("record", integer(turn.record.0)),
             ("began_after", integer(turn.began_after.0)),
             ("thinks_with", maybe(with.as_deref())),
-            ("thinks_as", maybe(by.map(|by| by.name.as_str()))),
-            ("called", maybe(by.map(|by| by.title.as_str()))),
         ];
         self.rows.run(ADD_TURN, row)?;
         self.lives(turn)
@@ -2378,6 +2389,28 @@ fn looked(event: &TurnEvent) -> Option<&Picture> {
         } => Some(picture),
         _ => None,
     }
+}
+
+/// Whose the answers in `before` are that `who` did not give, each by what they were
+/// called then: a brain is told all of them as its own. It is taken from `room`.
+fn by_others(before: &[MessageRow], who: &Who, room: &mut usize) -> Option<Message> {
+    let others = before.iter().filter_map(|it| it.by.as_ref());
+    let others: BTreeMap<_, _> = others
+        .filter(|by| by.name != who.name)
+        .map(|by| (&by.name, by))
+        .collect();
+    let says = others.into_values().map(|by| {
+        let was = if by.as_aqua {
+            "who was this person's Aqua then"
+        } else {
+            "another of this person's crew"
+        };
+        let title = quoted(&by.title);
+        format!("Some earlier answers here are by {title}, {was}, and not by you.")
+    });
+    let body = says.collect::<Vec<_>>().join("\n");
+    *room = room.saturating_sub(body.len());
+    (!body.is_empty()).then_some(Message::Context { body })
 }
 
 /// A stored message as the brain of a turn asked beside `beside` is told it.

@@ -9,11 +9,12 @@ use aqua::ops::{
     CrewHandlers, CrewList, CrewListAnswer, CrewMakeAqua, CrewMakeAquaAnswer, CrewSet,
     CrewSetAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
 };
-use aqua::testkit::{FIRST, aqua_is_nobody};
+use aqua::testkit::{FIRST, aqua_is_nobody, crew_is_garbled};
 use arca::Lane;
 use opus::testkit::Scripted;
 use prima::{Generation, Refusal, ScopeSet, ThreadId};
-use sanctum::testing::{athanor_of, person};
+use sanctum::authority::StandingKind;
+use sanctum::testing::{self, athanor_of, person};
 use sanctum::{Caller, TurnClaim};
 use serde_json::{Value, json};
 
@@ -142,6 +143,87 @@ async fn what_is_said_while_the_aqua_is_nobody_waits_for_whoever_is_added_first(
     assert_eq!(crew(&home).await.0.as_deref(), Some("tom"));
 }
 
+/// Her page and a chat of hers ask by turns while nobody is their Aqua. Each question is
+/// told so where it was asked, whatever waits before it and however much, and no more
+/// often as it is tried again. Each is answered where it was asked.
+#[tokio::test]
+async fn whoever_waits_is_told_so_in_the_place_they_asked_in() {
+    let home = home(
+        Scripted::default()
+            .then(ended(&says("One.")))
+            .then(ended(&says("Two.")))
+            .then(ended(&says("Three."))),
+    );
+    testing::resident(&home.sanctum, me()).await;
+    let made = testing::Made {
+        number: 1,
+        kind: StandingKind::Channel,
+        by_token: true,
+        suspended: None,
+        revoked: false,
+    };
+    let bot = prima::EntryId::mint(1, [1; 10]);
+    let chat = testing::stands(&home.sanctum, me(), bot, made).await;
+    let (page, chat) = (person(me()), testing::channel(chat, me()));
+    nobody_is_aqua(&home).await;
+    let thread = home.say("k1", "Morning!").await;
+    let asks = async |caller: &Caller, key: &str, body: &str| {
+        let sent = home.send(caller, key, json!({ "body": body })).await;
+        sent.unwrap();
+    };
+    asks(&chat, "k2", "Afternoon!").await;
+    asks(&page, "k3", "Evening!").await;
+    let waits = async |caller: &Caller| {
+        let read = by_whom(&home, caller, thread).await.into_iter();
+        read.filter(|it| it.2 == "nobody").count()
+    };
+    assert_eq!((waits(&page).await, waits(&chat).await), (3, 1));
+    // It is tried once more as something of their crew changes: still nobody has it.
+    sets(&home, (FIRST, "Still not", 1), json!({}))
+        .await
+        .unwrap();
+    assert!(home.begun().is_none());
+    assert_eq!((waits(&page).await, waits(&chat).await), (3, 1));
+
+    makes_aqua(&home, FIRST, None).await.unwrap();
+    for _ in 0..3 {
+        home.carry().await;
+    }
+    let hears = by_whom(&home, &chat, thread).await;
+    let hears: Vec<_> = hears.iter().map(|it| it.0.as_str()).collect();
+    assert!(hears.contains(&"Two."), "{hears:?}");
+    assert!(
+        !hears.contains(&"One.") && !hears.contains(&"Three."),
+        "{hears:?}"
+    );
+
+    // Somebody has it, and what every Aqua is told does not read: that is another
+    // reason, and is said once.
+    nobody_is_aqua(&home).await;
+    asks(&chat, "k4", "Good night!").await;
+    let words = json!({ "name": "aqua", "seen": 0, "text": "You are brief." });
+    let call = admitted::<CrewSet>(&home, me(), "w", &words).await;
+    CrewHandlers::set(&*home.aqua, call).await.unwrap();
+    let written = home.sanctum.store().write(Lane::Normal, |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        crew_is_garbled(&rows, "aqua")
+    });
+    written.await.unwrap();
+    makes_aqua(&home, FIRST, None).await.unwrap();
+    sets(&home, (FIRST, "First", 2), json!({})).await.unwrap();
+    assert!(home.begun().is_none());
+    let read = by_whom(&home, &chat, thread).await;
+    let last: Vec<_> = read.iter().rev().take(3).map(|it| it.2.as_str()).collect();
+    assert_eq!(last, [Some("not_begun"), Some("nobody"), None], "{read:?}");
+
+    // More than one turn takes: the last of them is told as the first is.
+    nobody_is_aqua(&home).await;
+    for nth in 0..41 {
+        asks(&page, &format!("m{nth}"), "And now?").await;
+    }
+    assert_eq!(waits(&page).await, 4 + 41);
+}
+
 /// The role goes to another by one act, and nothing else of anybody is changed by it.
 /// Whoever saw another in it is told so, and nothing is done.
 #[tokio::test]
@@ -244,6 +326,10 @@ async fn a_thread_says_of_each_answer_who_was_aqua_then() {
             !told.contains("You count."),
             "that is for her own threads: {told}"
         );
+        // What another said as Aqua is not taken for her own.
+        let others = "Some earlier answers here are by “First”, who was this person's Aqua \
+            then, and not by you.";
+        assert_eq!(told.contains(others), title == "Ada", "{nth}: {told}");
     }
 
     // She is called another name since, and who was Aqua before her is retired.
@@ -347,6 +433,8 @@ async fn one_of_the_crew_is_called_what_its_person_writes() {
         ("小明", "小明"),
         ("Zoe\u{308}", "Zo\u{eb}"),
         ("O'Neil & Söhne (2)", "O'Neil & Söhne (2)"),
+        ("Straße", "Straße"),
+        ("ΟΣ", "ΟΣ"),
     ]
     .into_iter()
     .enumerate()
@@ -362,7 +450,16 @@ async fn one_of_the_crew_is_called_what_its_person_writes() {
         let refused = sets(&home, (name, title, 0), more).await.unwrap_err();
         refused.reason.as_str().to_owned()
     };
-    for same in ["claude code", "CLAUDE  CODE", "zoë", "First"] {
+    for same in [
+        "claude code",
+        "CLAUDE  CODE",
+        "zoë",
+        "First",
+        "STRASSE",
+        "straẞe",
+        "οσ",
+        "ος",
+    ] {
         assert_eq!(
             why("other", same, json!({})).await,
             "crew_title_taken",
@@ -388,6 +485,19 @@ async fn one_of_the_crew_is_called_what_its_person_writes() {
         why("other", " \u{200b}\n", json!({})).await,
         "crew_member_needs_title"
     );
+    // A letter may be two in its usual spelling. What is kept can be sent back as it is.
+    let (two, kept) = ("\u{958}", "\u{915}\u{93c}");
+    assert_eq!(
+        why("other", &two.repeat(33), json!({})).await,
+        "crew_title_too_long"
+    );
+    let longest = kept.repeat(32);
+    sets(&home, ("long", &two.repeat(32), 0), json!({}))
+        .await
+        .unwrap();
+    assert!(crew(&home).await.1.contains(&longest));
+    let same = sets(&home, ("long", &longest, 1), json!({})).await;
+    assert_eq!(same, Ok(CrewSetAnswer::Set { revision: 1 }));
     // Whoever is retired answers nothing, and holds no name back until they do again.
     let retired = json!({ "retired": true });
     sets(&home, ("c0", "Claude Code", 1), retired.clone())

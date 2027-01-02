@@ -44,7 +44,7 @@ export type Has = Fits | { elsewhere: string };
 /**
  * The first service that a key goes to which the person has, or which is shared with them, and then who shares it: what
  * somebody with no crew yet uses in one press. Where none goes to a service and one is shared with them all the same,
- * who shares that (`elsewhere`): it is used by one more step, which the set-up says.
+ * who shares that (`elsewhere`): nobody knows whether it is for a model, and the set-up says how one that is gets used.
  */
 export async function keyFor(ground: Pick<Ground, "kernel">): Promise<Has | undefined> {
   const { own, offered } = await keysOf(ground);

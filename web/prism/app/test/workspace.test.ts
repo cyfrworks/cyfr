@@ -633,7 +633,7 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
   const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
   const openai = { "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } } };
   // One that was lent and goes elsewhere is said, to whoever reads it: they have one, and are not told to get one shared.
-  const LENT = "It has no key for api.openai.com, the address of its model. “GitHub”, which @bob shares with you, is for api.github.com. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
+  const LENT = "There is no key for api.openai.com, the address of the model. “GitHub”, which @bob shares with you, is for api.github.com. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   for (const runs of [true, false]) {
     // Nobody of their crew is their Aqua yet, or one is who uses a model.
     for (const isMade of [false, true]) {
@@ -651,9 +651,9 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
             ? `${LENT} Then write below.`
             : isMade
               ? "Your Aqua can’t reply yet. It has no key for api.openai.com."
-              // While nobody is their Aqua, one that is lent takes a step more, which the set-up says: nobody is told to get one.
+              // While nobody is their Aqua, one that is lent is set up under Your Aqua if it is for a model: nobody is told to get one.
               : isLent
-                ? "@bob shares a key with you that needs one more step."
+                ? "@bob shares a key with you. If it’s for a model, set it up under Your Aqua."
               // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
               : runs
                 ? "Connect a program you have a plan for, or an API key, so your Aqua can reply."
@@ -781,9 +781,9 @@ test("whoever was given a key that goes to a service has their Aqua use it in on
   assert.deepEqual(at.asked("crew.set"), [{ name: "openai", title: "OpenAI", seen: 0, text: "", brain: OPENAI }]);
   // They are the first of the crew, and so its Aqua: nothing more is asked for that.
   assert.deepEqual([at.asked("crew.make_aqua"), says(), acts()], [[], "Your Aqua is ready. Write below.", ["Open Your Aqua"]]);
-  // A key that goes to no service is none that one press uses: it takes a step more, and whoever shares one is asked for none.
+  // A key that goes to no service is none that one press uses: they are told where one for a model is set up, and whoever shares one is asked for none.
   const elsewhere = await first(["models.studio.test"]);
-  assert.deepEqual([elsewhere.says(), elsewhere.acts()], ["@bob shares a key with you that needs one more step.", ["Set up your Aqua"]]);
+  assert.deepEqual([elsewhere.says(), elsewhere.acts()], ["@bob shares a key with you. If it’s for a model, set it up under Your Aqua.", ["Set up your Aqua"]]);
 });
 
 test("a key that the home does not take for their Aqua says why, to whoever runs the CYFR as to a guest, and is there to press again", async () => {

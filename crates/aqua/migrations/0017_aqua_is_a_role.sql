@@ -8,8 +8,11 @@
 -- What goes: the model or program that was chosen for an Aqua, and the one it had
 -- where nobody chose any. An Aqua is nobody after this until its person adds one
 -- to their crew or makes one of them their Aqua, and what is said to it waits
--- for that. A turn of an Aqua's that waits over this goes on with whoever it is by
--- then, and ends without an answer where that is still nobody.
+-- for that. A release's words that were chosen to stay as they are follow the next
+-- release again, where a model or a program was chosen beside them.
+-- A turn of an Aqua's that waits at a card over this ends once that is answered,
+-- whoever the Aqua is by then: what was allowed there is done, and the thread is
+-- told that something went wrong.
 
 ALTER TABLE aqua_crew ADD COLUMN is_aqua INTEGER NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX aqua_crew_is_aqua ON aqua_crew (athanor_id) WHERE is_aqua = 1;
@@ -42,18 +45,13 @@ WHERE brain IS NOT NULL AND (athanor_id, name) IN (
     SELECT athanor_id, name FROM aqua_crew WHERE kind = 'soul'
 );
 
--- Whose model or program thought for a turn, of the crew, and what they were
--- called: whoever answered it, or whoever its person's Aqua was as it began. None
--- of an Aqua's from before.
-DROP INDEX aqua_turns_answered;
-ALTER TABLE aqua_turns ADD COLUMN thinks_as TEXT;
+-- Who of the crew answers a turn (`member`), what they were called as it began, and
+-- whether they do so as their person's Aqua. None of an Aqua's from before.
 ALTER TABLE aqua_turns ADD COLUMN called TEXT;
-UPDATE aqua_turns SET (thinks_as, called) = (member, member) WHERE member IS NOT NULL;
-CREATE INDEX aqua_turns_answered ON aqua_turns (athanor_id, thinks_with, thinks_as, turn_id)
-    WHERE ended = 'answered';
+ALTER TABLE aqua_turns ADD COLUMN as_aqua INTEGER NOT NULL DEFAULT 0;
+UPDATE aqua_turns SET called = member WHERE member IS NOT NULL;
 
--- The same of what a turn said in its person's own thread. `as_aqua` is whether
--- they said it as Aqua.
+-- The same of what a turn said in its person's own thread.
 ALTER TABLE aqua_messages ADD COLUMN called TEXT;
 ALTER TABLE aqua_messages ADD COLUMN as_aqua INTEGER NOT NULL DEFAULT 0;
 UPDATE aqua_messages SET called = member WHERE member IS NOT NULL;

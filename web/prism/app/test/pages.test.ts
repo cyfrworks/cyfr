@@ -2879,7 +2879,7 @@ test("the programs that CYFR knows are those of the drivers Locus ships, and the
   // What a driver says of its program. What CYFR says of its sign-in is its own, and of the one whose sign-in begins with a choice.
   assert.deepEqual(KNOWN.map(({ signIn: _, ...known }) => known), DRIVERS.map(({ driver, name, title, program, sign_in, keys }) => ({ driver, name, title, command: `${driver} ${program}`, isFree: sign_in === "optional", asks: keys.providers })));
   assert.deepEqual(KNOWN.filter(({ signIn }) => signIn !== undefined).map(({ title, signIn }) => [title, signIn]), [
-    ["Antigravity", "Sign in, then answer its first questions: its colours, its terms, and whether it trusts its folder. You are finished once it waits for a message."],
+    ["Antigravity", "Sign in, then answer its first questions: its colours, its terms, and whether it trusts its folder. You’re finished once it waits for a message."],
     ["Grok Build", "Choose “Sign in with Grok” for a plan at Grok. “Sign in with Grok Build” signs in through cursor.com."],
   ]);
   for (const { reagent, host, model } of SERVICES) {
@@ -4387,11 +4387,11 @@ test("what runs of a program is ended from its row, at a terminal too without an
   await settle();
   assert.equal(made.classed("terminal")[0]?.tagged("pre")[0]?.textContent, "boom: no such file");
   // What cannot be closed says so beside its button.
-  kernel.answers["program.session"] = refusal("session_ended", "The session has ended.");
+  kernel.answers["program.session"] = refusal("session_ended", "The program ended.");
   made.button(`${WATCH} (2 of 2)`).click();
   made.button("Close this terminal").click();
   await settle();
-  assert.equal(made.classed("terminal")[0]?.classed("trouble")[0]?.textContent, "The session has ended.");
+  assert.equal(made.classed("terminal")[0]?.classed("trouble")[0]?.textContent, "The program ended.");
   view.end?.();
 });
 
@@ -5984,9 +5984,9 @@ test("whoever was lent a key that is for another address is told which, and wher
   const NONE = "Your message is in the thread. Your Aqua doesn’t have a key for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
-    [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
+    [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua couldn’t answer. There is no key for api.openai.com, the address of the model. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
     // Several are named together.
-    [[lent("Studio", "models.studio.test"), lent("GitHub", "api.github.com", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. What is shared with you (“Studio”, “GitHub”) is for models.studio.test, api.github.com.${ELSE}`, "Open Your Aqua"],
+    [[lent("Studio", "models.studio.test"), lent("GitHub", "api.github.com", "models.studio.test")], undefined, `Your Aqua couldn’t answer. There is no key for api.openai.com, the address of the model. What is shared with you (“Studio”, “GitHub”) is for models.studio.test, api.github.com.${ELSE}`, "Open Your Aqua"],
     // One that goes where the model is asked was not what was missing there: nothing is said of it.
     [[lent("Studio", "models.studio.test")], { base_url: "https://models.studio.test" }, NONE, "Set up your Aqua"],
     [[], undefined, NONE, "Set up your Aqua"],
@@ -6062,6 +6062,9 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.equal(told(), "Your Aqua couldn’t answer.");
   ends("provider_silent", 3);
   assert.equal(told(), "Your Aqua couldn’t answer. The model’s provider didn’t answer. Ask again in a few minutes.");
+  // What kept a program from it is said as the home has it.
+  kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "program_failed", says: "The program didn't respond in time." } }, 3);
+  assert.equal(told(), "Your Aqua couldn’t answer. The program didn't respond in time. If asking again doesn’t help, check the program under Programs.Open Programs");
   ends("key_elsewhere", 4);
   assert.match(told(), /No key fits the address you set for this model\. If someone shared a key with you, they may have stopped\./);
   made.button("Add a credential").click();
@@ -6079,7 +6082,9 @@ const crewOfTwo = () => crewed([{ name: "scout", title: "Scout" }, { name: "tom"
 
 test("what the home says in an Aqua's place, since no turn can begin, is said in the page's words, with the way to who is nobody yet", async () => {
   const { ground: on, kernel, gone } = await ground();
-  const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
+  // Nobody is the Aqua as far as any page has read.
+  crewed([], undefined);
+  const view = threadView(on, { listed: { id: THREAD, kind: "workspace" as const, title: "Today", archived: false, at: 1 }, known() {}, changed() {}, update }, THREAD);
   const made = await shown(view);
   const lines = () => (made.classed("said")[0] as Page).children.map((line) => [(line as Page).getAttribute("class"), (line as Page).textContent]);
   kernel.says(THREAD, { message: { id: "m1", at: 1, author: { person: ME }, body: "What is due?" } }, 1);
@@ -6088,8 +6093,10 @@ test("what the home says in an Aqua's place, since no turn can begin, is said in
   assert.deepEqual(lines()[1], ["home waits", "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.Set up your Aqua"]);
   made.button("Set up your Aqua").click();
   assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua" });
-  // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right.
-  kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun", by: BY_TOM } }, 3);
+  // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right. The home says of nobody that they wait: it is who answers here, by what they are called once that is read.
+  kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun" } }, 3);
+  assert.deepEqual(lines()[2], ["home waits", "Your Aqua can’t start right now. Your message is kept and will be answered as soon as possible."]);
+  crewOfTwo();
   assert.deepEqual(lines()[2], ["home waits", "Tom Hagen can’t start right now. Your message is kept and will be answered as soon as possible."]);
   view.end?.();
 });

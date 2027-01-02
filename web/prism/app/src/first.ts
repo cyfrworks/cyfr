@@ -34,9 +34,9 @@ async function read({ kernel }: Ground): Promise<Read> {
   return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [], key };
 }
 const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ program }) => program === is.program) : undefined);
-/** What whoever has a key is told, while nobody is their Aqua: whose it is and that one press uses it, where it goes to a service, and else that the one they are given takes a step more, which the set-up says. */
+/** What whoever has a key is told, while nobody is their Aqua: whose it is and that one press uses it, where it goes to a service, and else where the one they are given is set up if it is for a model: of a key nobody knows what it is for. */
 export const keySays = (has: Has, called: (person: string) => string | undefined): string => {
-  if ("elsewhere" in has) return `${called(has.elsewhere) ?? "Somebody"} shares a key with you that needs one more step.`;
+  if ("elsewhere" in has) return `${called(has.elsewhere) ?? "Somebody"} shares a key with you. If it’s for a model, set it up under Your Aqua.`;
   const { service, by } = has;
   return `${by === undefined ? "You have a key" : `${called(by) ?? "Somebody"} shares a key`} for ${service.title}${by === undefined ? "" : " with you"}. Use it, and your Aqua can reply.`;
 };
