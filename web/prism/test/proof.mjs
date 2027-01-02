@@ -571,8 +571,11 @@ async function slice() {
   await page.waitFor(KERNEL, "a card over the form", says, CARD, "Send your OpenAI key?");
   home.signOut();
   await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
-  // A line passes over the page that says what became of them: under the kernel's line and over Aqua, in sight.
-  await page.waitFor(KERNEL, "the line that says they were signed out", () => document.querySelector("main .outside > .passing")?.textContent === "You were signed out.");
+  // A line passes over the page that says what became of them: under the kernel's line and over Aqua, in sight. It comes in over a moment, and is measured once it is there whole.
+  await page.waitFor(KERNEL, "the line that says they were signed out", () => {
+    const line = document.querySelector("main .outside > .passing");
+    return line?.textContent === "You were signed out." && getComputedStyle(line).opacity === "1";
+  });
   assert.deepEqual(await page.call(KERNEL, () => {
     const [line, bar, mark] = ["main .outside > .passing", "header", "main .outside .mark"].map((one) => document.querySelector(one).getBoundingClientRect());
     return [line.top >= bar.bottom, line.bottom <= mark.top, line.left >= 0 && line.right <= innerWidth, Number(getComputedStyle(document.querySelector("main .outside > .passing")).opacity) > 0];
