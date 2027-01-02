@@ -290,13 +290,29 @@ static class Hand
     }
 
     static readonly List<string> Came = [];
+    static readonly List<string> Fronts = [];
 
     /// Notes every window that comes to be there, however short.
     static void Watches()
     {
         var known = new HashSet<nint>();
+        nint front = -1;
+        var all = new HashSet<nint>();
+        static string Says(nint window)
+        {
+            GetWindowThreadProcessId(window, out var id);
+            var (title, kind) = (new StringBuilder(200), new StringBuilder(200));
+            GetWindowTextW(window, title, 200);
+            GetClassNameW(window, kind, 200);
+            string whose;
+            try { whose = Process.GetProcessById(id).ProcessName; } catch (Exception) { whose = "gone"; }
+            return $"{whose}: {title} ({kind})";
+        }
         while (true)
         {
+            var is_now = GetForegroundWindow();
+            if (is_now != front) { front = is_now; lock (Fronts) Fronts.Add($"{DateTime.UtcNow:HH:mm:ss.fff} front {Says(front)}"); }
+            EnumWindows((window, _) => { if (IsWindowVisible(window) && all.Add(window)) lock (Fronts) Fronts.Add($"{DateTime.UtcNow:HH:mm:ss.fff}   came {Says(window)}"); return true; }, 0);
             var now = OnScreen();
             lock (Came) foreach (var (window, whose) in now) if (known.Add(window)) Came.Add(whose);
             known.IntersectWith(now.Select(it => it.Window));
@@ -437,6 +453,7 @@ static class Hand
             case "unheld": return Unheld();
             case "before": return Before();
             case "focused": return Focused();
+            case "fronts": lock (Fronts) return Fronts.ToArray();
             case "is read": return SystemParametersInfoW(0x46, 0, out var isRead, 0) && isRead;
             case "picture": Pictured(rest[0]); break;
             case "locked": return IsLocked();
