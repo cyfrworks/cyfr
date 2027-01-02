@@ -72,8 +72,9 @@ pub enum Passkey {
     /// They used a passkey of another account than this app's, which the home was
     /// told nothing of.
     OtherAccount {},
-    /// What they signed does not hold by their account's log, and the home was told
-    /// nothing of it: `why` as a sign-in that failed says it.
+    /// What they signed does not hold by their account's log, or the system's window
+    /// went wrong, and the home was told nothing of it: `why` as a sign-in that failed
+    /// says it.
     Failed { why: &'static str },
     /// The home did not take what they signed, and says why.
     Refused { says: String },
@@ -428,6 +429,8 @@ pub enum Unfinished {
     UnknownPasskey,
     /// The system has that one no more.
     NoPasskey,
+    /// Its window went wrong, so that one may be there all the same.
+    WindowFailed,
     /// Nothing came of what they signed.
     Unreached,
     TooOften,
@@ -439,7 +442,8 @@ pub enum Unfinished {
 pub enum Unmade {
     /// The device can't keep a key of its own, without which nobody is signed in.
     NoKey,
-    /// The system has no window for a new passkey that it gives this app.
+    /// The system made no passkey for this app: it has no window for one, or that went
+    /// wrong.
     NoWindow,
     /// What was made is no passkey that an account takes.
     Unfit,

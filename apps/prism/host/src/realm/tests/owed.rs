@@ -130,7 +130,7 @@ const EVENTS: [Event; 24] = [
 impl Event {
     /// Whether it changes only how things are around them. An order that ends with one
     /// comes to what it does without: nothing was written since, and all is well again as
-    /// they go on.
+    /// they go on. What can be read again is none of them, as it signs them in by itself.
     fn is_around_them(self) -> bool {
         matches!(self, Self::Locks | Self::Silent | Self::Fails(_))
     }
@@ -1327,7 +1327,8 @@ fn in_every_order(start: Start) {
             let events = [&before[..], &[*event]].concat();
             let goes_on = events.len() < MANY;
             if event.is_around_them() {
-                orders.extend(goes_on.then(|| (events, next.clone())));
+                // Time goes by too, and brings what could not be before.
+                orders.extend(goes_on.then(|| (events, EVENTS.to_vec())));
                 continue;
             }
             let they_write = events.contains(&Event::Writes);

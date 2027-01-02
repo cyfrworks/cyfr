@@ -112,7 +112,7 @@ fn parts<const MANY: usize>(mut bytes: &[u8]) -> Option<[Vec<u8>; MANY]> {
     bytes.is_empty().then_some(parts)
 }
 
-/// What came of the window, as Swift says it. An answer that is not whole is none, and
+/// What came of the window, as Swift says it. An answer that is not whole went wrong, and
 /// one that lacks a part is not, but for what `may_lack` names by its place.
 fn came<const MANY: usize>(
     word: i32,
@@ -121,13 +121,14 @@ fn came<const MANY: usize>(
 ) -> Result<[Vec<u8>; MANY], Ungiven> {
     match word {
         0 => {
-            let parts = parts(with).ok_or(Ungiven::Nothing)?;
+            let parts = parts(with).ok_or(Ungiven::Failed)?;
             let mut each = parts.iter().enumerate();
             let is_whole = each.all(|(at, part)| !part.is_empty() || may_lack == Some(at));
-            is_whole.then_some(parts).ok_or(Ungiven::Nothing)
+            is_whole.then_some(parts).ok_or(Ungiven::Failed)
         }
         1 => Err(Ungiven::Closed),
-        _ => Err(Ungiven::Nothing),
+        2 => Err(Ungiven::Nothing),
+        _ => Err(Ungiven::Failed),
     }
 }
 
@@ -214,7 +215,7 @@ mod tests {
 
     /// The Mac may have none of it to give, which is no passkey to go by.
     #[test]
-    fn an_answer_that_lacks_a_part_is_none() {
+    fn an_answer_that_lacks_a_part_went_wrong() {
         for missing in 0..5 {
             let mut signed: [&[u8]; 5] = [b"id", b"whose", b"data", b"client", b"sig"];
             signed[missing] = b"";
@@ -222,30 +223,37 @@ mod tests {
             let mut new: [&[u8]; 3] = [b"id", b"made", b"client"];
             if let Some(part) = new.get_mut(missing) {
                 *part = b"";
-                assert_eq!(made(0, &of(&new)), Err(Ungiven::Nothing), "{missing}");
+                assert_eq!(made(0, &of(&new)), Err(Ungiven::Failed), "{missing}");
             }
         }
     }
 
     /// Cut anywhere, with more than there is to it, or of the other question.
     #[test]
-    fn an_answer_that_is_not_whole_is_none() {
+    fn an_answer_that_is_not_whole_went_wrong() {
         let signed = of(&[b"id", b"whose", b"data", b"client", b"sig"]);
         let new = of(&[b"id", b"made", b"client"]);
         for cut in 0..signed.len() {
-            assert_eq!(given(0, &signed[..cut]), Err(Ungiven::Nothing), "{cut}");
+            assert_eq!(given(0, &signed[..cut]), Err(Ungiven::Failed), "{cut}");
         }
         for cut in 0..new.len() {
-            assert_eq!(made(0, &new[..cut]), Err(Ungiven::Nothing), "{cut}");
+            assert_eq!(made(0, &new[..cut]), Err(Ungiven::Failed), "{cut}");
         }
         assert!(given(0, &[signed.as_slice(), &[0]].concat()).is_err());
         assert!(made(0, &[new.as_slice(), &[0]].concat()).is_err());
         assert!(given(0, &new).is_err() && made(0, &signed).is_err());
     }
 
+    /// That there is none is said by its own word alone.
     #[test]
-    fn a_window_that_was_closed_is_told_from_none() {
-        for (word, why) in [(1, Ungiven::Closed), (2, Ungiven::Nothing)] {
+    fn a_window_that_was_closed_is_told_from_none_and_from_what_went_wrong() {
+        for (word, why) in [
+            (1, Ungiven::Closed),
+            (2, Ungiven::Nothing),
+            (3, Ungiven::Failed),
+            (4, Ungiven::Failed),
+            (-1, Ungiven::Failed),
+        ] {
             assert_eq!(given(word, &[]), Err(why));
             assert_eq!(made(word, &[]), Err(why));
         }
