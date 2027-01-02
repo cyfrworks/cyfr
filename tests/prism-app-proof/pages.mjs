@@ -30,8 +30,8 @@ export const SAYS = {
   /** The way on of the page that asks whoever signs out how, which leaves nothing of theirs there: the page is known by it, whatever its title says of what is not sent. */
   removes: "Sign out and remove everything from this computer",
   browser: "Continue in your browser",
-  /** Whose account it is: by its name, and by the end of what it is known by. */
-  signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
+  /** Whose account it is: by its name, which is all that a foot says of one that has a name. */
+  signedIn: (name) => new RegExp(`Signed in as @${name}`),
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",

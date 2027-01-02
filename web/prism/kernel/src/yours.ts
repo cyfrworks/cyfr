@@ -272,7 +272,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   };
   const going = page.adding;
   const [waits] = going?.note ? noted(going.note) : [];
-  const signedIn = page.account && `Signed in as ${account(page.account.id, page.account.name)}`;
+  // Who is signed in is said by their name, which a registry gives to one account alone, and by the end of the account's id only where it holds none. A card says both, and the line over one: there nothing is left to tell apart.
+  const signedIn = page.account && `Signed in as ${page.account.name === undefined ? account(page.account.id, undefined) : `@${page.account.name}`}`;
   /** What was typed stays while the page becomes another one, but for a CYFR that came of it, or where another link is put there. */
   const isNew = page.offered !== undefined && page.offered !== pasted.offered;
   if (isNew || waits === "waits" || (!going && page.homes.length > pasted.homes)) Object.assign(pasted, { typed: page.offered !== undefined && isNew ? page.offered : "", isTheirs: false, at: undefined });
