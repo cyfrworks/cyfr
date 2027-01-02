@@ -14,6 +14,8 @@
 
 pub mod directory;
 pub mod grammar;
+pub mod recovery;
+pub mod registry;
 pub mod sign_in;
 #[cfg(test)]
 pub(crate) mod tests;
