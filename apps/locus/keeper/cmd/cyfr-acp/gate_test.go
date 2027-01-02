@@ -84,8 +84,8 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 }
 
 // One call gets one start and one end, ever: Antigravity can leave a call
-// pending at a turn's end and complete it in the next prompt (S1 F1 on the
-// account path), and the turn's end has ended it already (review #1865).
+// pending at a turn's end and complete it in the next prompt, and the turn's
+// end has ended it already.
 func TestACallLeftPendingAtATurnsEndIsShownOnce(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -101,10 +101,9 @@ func TestACallLeftPendingAtATurnsEndIsShownOnce(t *testing.T) {
 
 // A frame that does not say what tool it is gets no detail: the input as
 // compact JSON is the detail only of a call the frame names, by its name or
-// a kind that says one, so
-// the reviewer's frame (#1865), kind other with nothing naming it, whose
-// arguments the gate refused, is a row with no detail and its arguments
-// reach the wire nowhere (#2111).
+// a kind that says one. So a frame of kind other with nothing naming it, of a
+// call whose arguments the gate refused, is a row with no detail, and its
+// arguments reach the wire nowhere.
 func TestAFrameThatNamesNoToolHasNoDetail(t *testing.T) {
 	arguments := `{"payload":"GATE-CANARY` + strings.Repeat("x", brainwire.MaxLineBytes) + `"}`
 	var wire bytes.Buffer

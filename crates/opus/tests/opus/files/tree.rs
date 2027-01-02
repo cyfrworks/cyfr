@@ -187,6 +187,9 @@ async fn a_long_file_is_read_a_piece_at_a_time_and_no_character_is_cut() {
             let read = home
                 .ask(me, "read", json!({ "path": path, "from": from }))
                 .await;
+            // A turn is told all of it, and where to read on.
+            let told = read.to_string().len();
+            assert!(told <= prima::answer::MAX_RESULT_BYTES, "{told}");
             let piece = &read["piece"];
             pieces.push(piece["content"].clone());
             match piece["next"].as_u64() {
@@ -198,7 +201,6 @@ async fn a_long_file_is_read_a_piece_at_a_time_and_no_character_is_cut() {
     let read = pieces("data/text").await;
     let read: Vec<_> = read.iter().map(|it| it["text"].as_str().unwrap()).collect();
     assert_eq!((read.len(), read.concat()), (3, text));
-    assert!(read.iter().all(|piece| piece.len() <= 32 * 1024));
     let read = pieces("data/bytes")
         .await
         .into_iter()

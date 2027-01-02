@@ -184,7 +184,7 @@ pub async fn fill(sanctum: &Sanctum, other: &Account) -> Filled {
     let core = sanctum.core.clone();
     let filled = sanctum.core.store.write(Lane::Normal, move |tx| {
         let rows = core.rows_mut(tx);
-        let known = rows.people_after("")?;
+        let known = rows.people_after("", 1)?;
         let first = known.first().expect("its administrator signed in");
         let own = rows.athanor_of(first.id)?.expect("they have an athanor");
         let other = new_person(1, &account, log);

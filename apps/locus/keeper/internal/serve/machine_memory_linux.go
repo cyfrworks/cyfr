@@ -46,16 +46,10 @@ const (
 )
 
 // machineCeiling is the most memory, in MiB, the guest of a VM made now may
-// ever have. The whole VM, its VMM's own memory too, holds no more than the
-// operator's ceiling on a person's sessions, most, as what makes the VM
-// names it, or admission.MachineCeilingBytes for nil, nor than the pool's
-// rest.
-func (s *server) machineCeiling(most *uint64) int {
-	ceiling := admission.MachineCeilingBytes
-	if most != nil {
-		ceiling = *most
-	}
-	return max(guestMiB(min(ceiling, s.rest)), vm.PlugMiB)
+// ever have. The whole VM, its VMM's own memory too, holds no more than
+// admission.MachineCeilingBytes, nor than the pool's rest.
+func (s *server) machineCeiling() int {
+	return max(guestMiB(min(admission.MachineCeilingBytes, s.rest)), vm.PlugMiB)
 }
 
 // wake has m's memory looked at again (tendMemory).

@@ -87,24 +87,6 @@ func TestAProgramThatBeginsToWaitIsAskedForAStartThatWaits(t *testing.T) {
 	gaveWay(t, l.Rest(e, true, at(21)), e)
 }
 
-// A person at their own ceiling has their own waiting programs end for their
-// next start, longest waiting first, and no one else's.
-func TestAPersonsOwnWaitingProgramsMakeRoomUnderTheirCeiling(t *testing.T) {
-	l := New(8192*mib, false)
-	other := waiting(t, l, nil, "ath_b", "p9", 1, 400*mib)
-	late := waiting(t, l, nil, "ath_a", "p2", 6, 400*mib)
-	early := waiting(t, l, nil, "ath_a", "p1", 5, 400*mib)
-	for _, e := range []*Entry{other, late, early} {
-		l.Read(e, 400*mib, false, 0, at(20))
-	}
-	start := session("ath_a", "p3")
-	start.AthanorMax = 1000 * mib
-	gaveWay(t, l.Place(start, at(20)), early)
-	l.Ending(early, at(20))
-	gaveWay(t, l.Tick(at(21)))
-	admitted(t, l.Drop(early, at(21.5)), start)
-}
-
 // A person's VM whose programs all wait is at rest since the last answer. It
 // is one piece of work: its programs are asked first, and the VM itself once
 // they have gone.

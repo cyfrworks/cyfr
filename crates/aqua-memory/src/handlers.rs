@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use arca::{SeatCheck, Tx};
 use prima::task::BoxFuture;
-use prima::{Operation, Refusal, ScopeId, ScopeSet, ThreadRef};
+use prima::{Operation, Refusal, ScopeId, ScopeSet, ThreadRef, answer};
 use sanctum::{Admitted, Sanctum};
 
 use crate::AquaMemory;
 use crate::embed::Meaning;
 use crate::learned::{Kind, forgets};
-use crate::memory::{MAX_HITS, Memory, MemoryHit, Open, RecallQuery};
+use crate::memory::{MAX_HITS, Memory, MemoryHit, Open, PAGE, RecallQuery};
 use crate::ops::memory::{Remembered, RememberedKind};
 use crate::ops::{
     MemoryForget, MemoryForgetAnswer, MemoryHandlers, MemoryList, MemoryListAnswer, MemoryRecall,
@@ -25,30 +25,37 @@ const USUAL_HITS: usize = 10;
 /// How long what somebody asks for means is waited for. They wait too.
 const MEANT_WITHIN: Duration = Duration::from_secs(2);
 
-/// `hits` as they are answered. Whoever is answered has read all that each
-/// was written from, too.
-fn told<O: Operation>(call: &Admitted<O>, hits: Vec<MemoryHit>) -> Vec<Remembered> {
-    let told = |hit: MemoryHit| {
+/// A thing that is remembered, as an answer says it.
+fn remembered(hit: &MemoryHit) -> Remembered {
+    Remembered {
+        at: hit.at,
+        kind: match hit.kind {
+            Kind::Person => RememberedKind::Person,
+            Kind::Aqua => RememberedKind::Aqua,
+            Kind::Turn => RememberedKind::Turn,
+            Kind::Run => RememberedKind::Run,
+        },
+        memory: hit.source.clone(),
+        text: hit.text.clone(),
+        thread: match hit.learned_in {
+            ScopeId::Shared(thread) => Some(thread),
+            ScopeId::Athanor(_) => None,
+        },
+    }
+}
+
+/// As many of `hits` as one answer to `call` holds, from the first. Whoever is
+/// told of them has read all they were written from.
+fn told<O: Operation>(call: &Admitted<O>, hits: &[MemoryHit]) -> Vec<Remembered> {
+    let room = answer::room(call.execution().is_some());
+    let (memories, _) = answer::page(hits.iter().map(remembered).collect(), PAGE, room);
+    // Of the one past the end they are told that it is there.
+    for hit in hits.iter().take(memories.len() + 1) {
         for scope in hit.source_scopes.iter().chain([&hit.learned_in]) {
             call.drew_on(*scope);
         }
-        Remembered {
-            at: hit.at,
-            kind: match hit.kind {
-                Kind::Person => RememberedKind::Person,
-                Kind::Aqua => RememberedKind::Aqua,
-                Kind::Turn => RememberedKind::Turn,
-                Kind::Run => RememberedKind::Run,
-            },
-            memory: hit.source,
-            text: hit.text,
-            thread: match hit.learned_in {
-                ScopeId::Shared(thread) => Some(thread),
-                ScopeId::Athanor(_) => None,
-            },
-        }
-    };
-    hits.into_iter().map(told).collect()
+    }
+    memories
 }
 
 /// Those of `seats` whose threads are looked in for `call`: where its person has
@@ -108,7 +115,7 @@ impl MemoryHandlers for AquaMemory {
                 let is_heard = |scope| heard.contains(&scope);
                 let hits = Memory::recall(&tx.athanor(&own), &seated, is_heard, &query)?;
                 Ok(MemoryRecallAnswer::Recalled {
-                    memories: told(&call, hits),
+                    memories: told(&call, &hits),
                 })
             });
             recalled.await
@@ -123,17 +130,18 @@ impl MemoryHandlers for AquaMemory {
                 let own = tx.athanor(&own);
                 let seated: Vec<_> = seats.iter().map(|seat| tx.shared(seat)).collect();
                 let open = Open::of(&own, &seated);
-                let page = match call.args().thread {
+                let found = match call.args().thread {
                     None => Memory::list(&own, &open, before)?,
                     Some(thread) => {
                         let rows = tx.shared(&call.seat(tx, thread)?);
                         Memory::list(&rows, &open, before)?
                     }
                 };
-                Ok(MemoryListAnswer::Remembered {
-                    memories: told(&call, page.hits),
-                    next: page.next,
-                })
+                let (places, hits): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+                let memories = told(&call, &hits);
+                let more = hits.len() > memories.len();
+                let next = places[..memories.len()].last().filter(|_| more).copied();
+                Ok(MemoryListAnswer::Remembered { memories, next })
             });
             listed.await
         })

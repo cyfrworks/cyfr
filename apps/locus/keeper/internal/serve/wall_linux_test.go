@@ -180,7 +180,7 @@ func TestAKeeperThatGivesNoWallSaysWhyAndTouchesNoDisk(t *testing.T) {
 
 // Where the wall is not given, a session of an image is refused with the
 // start line's reason in its log line, never as advice to give a device
-// (4742 fail 6); where it is, a reset of an image's home goes through the
+// where it is, a retirement of an image's home goes through the
 // person's VM (homeInMachine's tests).
 func TestAnImagesRefusalsSayWhatIsTrue(t *testing.T) {
 	k := newVMKeeper(t)
@@ -265,7 +265,7 @@ func TestAReportCarriesTheWallTheKeepersStartDecided(t *testing.T) {
 		k.s.roles = []*role{k.c.role}
 		c.set(k)
 		k.s.giveWall()
-		req, perr := protocol.ParseRequest([]byte(`{"v":21,"type":"report","id":"rp","after":0}`))
+		req, perr := protocol.ParseRequest([]byte(`{"v":22,"type":"report","id":"rp","after":0}`))
 		if perr != nil {
 			t.Fatal(perr)
 		}
@@ -277,21 +277,16 @@ func TestAReportCarriesTheWallTheKeepersStartDecided(t *testing.T) {
 	}
 }
 
-// A person's VM may have the operator's ceiling, lower or higher than the
-// 8 GiB it may have where they set none, and never more than the pool's
-// rest nor less than 128 MiB.
-func TestAPersonsVMMayHaveTheOperatorsCeiling(t *testing.T) {
+// A person's VM may have 8 GiB, and never more than the pool's rest nor less than
+// 128 MiB.
+func TestAPersonsVMMayHaveItsCeiling(t *testing.T) {
 	const gib = 1 << 30
 	for _, c := range []struct {
-		rest, set uint64
-		want      int
-	}{{58 * gib, 0, 8128}, {58 * gib, 4 * gib, 4032}, {58 * gib, 16 * gib, 16320}, {5 * gib, 0, 5056}, {5 * gib, 16 * gib, 5056}, {64 << 20, 0, 128}} {
-		most := &c.set
-		if c.set == 0 {
-			most = nil
-		}
-		if got := (&server{rest: c.rest}).machineCeiling(most); got != c.want {
-			t.Errorf("a rest of %d MiB and a ceiling of %d: %d MiB, want %d", c.rest>>20, c.set>>20, got, c.want)
+		rest uint64
+		want int
+	}{{58 * gib, 8128}, {5 * gib, 5056}, {64 << 20, 128}} {
+		if got := (&server{rest: c.rest}).machineCeiling(); got != c.want {
+			t.Errorf("a rest of %d MiB: %d MiB, want %d", c.rest>>20, got, c.want)
 		}
 	}
 }

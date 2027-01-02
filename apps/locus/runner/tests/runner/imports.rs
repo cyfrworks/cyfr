@@ -37,25 +37,15 @@ fn bound(function: &str, args: Value, limits: Value) -> Job {
     .bound(limits)
 }
 
-/// The control lines the runner writes up to its subtree's end: the
-/// events, and the line that ended them.
-fn lines(service: &Service, job: &Job) -> (Vec<Value>, Value) {
-    let wait = SOON.max(Duration::from_millis(job.timeout_ms));
-    let mut events = Vec::new();
-    loop {
-        let line = service.line(wait);
-        if line["type"] != "event" {
-            return (events, line);
-        }
-        events.push(line);
-    }
+/// Wait until the runner reports the job's subtree complete.
+fn completes(service: &Service, job: &Job) {
+    let complete = service.line(SOON.max(Duration::from_millis(job.timeout_ms)));
+    assert_eq!(complete["type"], "complete", "{complete}");
 }
 
-/// The run's output once the runner reports the subtree complete, and the
-/// events it wrote before.
-fn closed(service: &Service, job: &Job) -> (Value, Vec<Value>) {
-    let (events, complete) = lines(service, job);
-    assert_eq!(complete["type"], "complete", "{complete}");
+/// The run's output once the runner reports the subtree complete.
+fn closed(service: &Service, job: &Job) -> Value {
+    completes(service, job);
     let close = service.calls_of("complete");
     assert_eq!(
         close.len(),
@@ -68,29 +58,27 @@ fn closed(service: &Service, job: &Job) -> (Value, Vec<Value>) {
             .map(|fail| fail.args.clone()),
         service.errors()
     );
-    (close[0].args["outcome"]["output"].clone(), events)
+    close[0].args["outcome"]["output"].clone()
 }
 
 /// The run's output: what it was answered, op by op.
 fn results(service: &Service, job: &Job) -> Vec<Value> {
-    let (output, _events) = closed(service, job);
+    let output = closed(service, job);
     output["results"]
         .as_array()
         .unwrap_or_else(|| panic!("the probe's results: {output}"))
         .clone()
 }
 
-/// The run's sentence, when it failed, and the events it wrote before.
-fn failure(service: &Service, job: &Job) -> (String, Vec<Value>) {
-    let (events, complete) = lines(service, job);
-    assert_eq!(complete["type"], "complete", "{complete}");
+/// The run's sentence, when it failed.
+fn failure(service: &Service, job: &Job) -> String {
+    completes(service, job);
     let fail = service.calls_of("fail");
     assert_eq!(fail.len(), 1, "{:?}", service.ops());
-    let sentence = fail[0].args["outcome"]["error"]
+    fail[0].args["outcome"]["error"]
         .as_str()
         .expect("a sentence")
-        .to_owned();
-    (sentence, events)
+        .to_owned()
 }
 
 /// An op's result: CYFR's refusal of `kind`, before anything was done.
@@ -143,35 +131,6 @@ fn in_order(op: &'static str, replies: Vec<Reply>) -> support::Script {
 // cyfr:host/storage
 // ============================================================================
 
-/// The `storage.call` events among `events`: each one's action and status.
-fn storage_events(events: &[Value], job: &Job) -> Vec<(String, String)> {
-    events
-        .iter()
-        .filter(|event| event["name"] == "storage.call")
-        .map(|event| {
-            assert_eq!(event["metadata"]["entry_ref"], json!(job.reference));
-            assert!(event["measurements"]["duration_ms"].is_u64(), "{event}");
-            (
-                event["metadata"]["action"]
-                    .as_str()
-                    .expect("an action")
-                    .to_owned(),
-                event["metadata"]["status"]
-                    .as_str()
-                    .expect("a status")
-                    .to_owned(),
-            )
-        })
-        .collect()
-}
-
-fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-    pairs
-        .iter()
-        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
-        .collect()
-}
-
 #[test]
 fn nothing_a_reagent_wrote_to_a_file_is_left_in_the_runners_memory() {
     // The contents cross from the guest as bytes, and go to CYFR as base64:
@@ -191,7 +150,7 @@ fn nothing_a_reagent_wrote_to_a_file_is_left_in_the_runners_memory() {
             _ => standard(call, job),
         }),
     );
-    let (output, _events) = closed(&service, &job);
+    let output = closed(&service, &job);
     assert_eq!(output["results"], json!([{"ok": {"size": size}}]));
     let found = support::scan(service.pid(), &[support::RUNNER.as_bytes(), KEY.as_bytes()]);
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
@@ -234,7 +193,7 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
             _ => standard(call, job),
         }),
     );
-    let (output, events) = closed(&service, &job);
+    let output = closed(&service, &job);
     assert_eq!(
         output["results"],
         json!([
@@ -266,19 +225,6 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
             json!({"action": "exists", "ask_no": 8, "path": "notes/b.txt"}),
         ]
     );
-    assert_eq!(
-        storage_events(&events, &job),
-        pairs(&[
-            ("read", "ok"),
-            ("write", "ok"),
-            ("append", "ok"),
-            ("replace", "ok"),
-            ("replace", "ok"),
-            ("list", "ok"),
-            ("delete", "ok"),
-            ("exists", "ok"),
-        ])
-    );
 }
 
 /// The digest of what a file held, as a guest spells it.
@@ -296,14 +242,10 @@ fn a_replace_that_names_no_digest_is_refused_before_anything_is_posted() {
         .collect();
     let job = probe("in-turn", json!({"ops": ops}));
     service.assign(&job, Box::new(standard));
-    let (output, events) = closed(&service, &job);
+    let output = closed(&service, &job);
     let no = refused(words::INVALID_KIND, words::STORAGE_WAS);
     assert_eq!(output["results"], json!(vec![no; 4]), "{output}");
     assert!(service.calls_of("storage").is_empty());
-    assert_eq!(
-        storage_events(&events, &job),
-        pairs(&[("replace", "error"); 4])
-    );
 }
 
 #[test]
@@ -338,33 +280,10 @@ fn storage_answers_an_answer_without_the_member_its_operation_reads_as_a_storage
             ],
         ),
     );
-    let (output, _events) = closed(&service, &job);
+    let output = closed(&service, &job);
     let not_current = failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT);
     assert_eq!(output["results"], json!(vec![not_current; 7]), "{output}");
     assert_eq!(service.calls_of("storage").len(), 7);
-}
-
-#[test]
-fn a_storage_call_whose_guest_is_answered_an_error_is_an_error_event() {
-    // A storage.call event's status is what the guest was answered: a read
-    // CYFR answered with no content is a storage_error to the guest, and
-    // an error event.
-    let mut service = Service::start();
-    let job = probe("in-turn", json!({"ops": [{"read": "a.txt"}]}));
-    service.assign(
-        &job,
-        in_order(
-            "storage",
-            vec![Reply::Ok(json!({"path": "a.txt", "size": 2}))],
-        ),
-    );
-    let (output, events) = closed(&service, &job);
-    assert_eq!(
-        output["results"],
-        json!([failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT)]),
-        "{output}"
-    );
-    assert_eq!(storage_events(&events, &job), pairs(&[("read", "error")]));
 }
 
 #[test]
@@ -424,17 +343,13 @@ fn a_storage_call_that_came_to_nothing_is_the_error_the_shape_of_its_answer_says
     let write = json!({"write": ["notes/a.txt", "aGk="]});
     let job = probe("in-turn", json!({"ops": vec![write; calls]}));
     service.assign(&job, in_order("storage", replies));
-    let (output, events) = closed(&service, &job);
+    let output = closed(&service, &job);
     assert_eq!(output["results"], json!(expected), "{output}");
     assert_eq!(
         service.calls_of("storage").len(),
         calls,
         "{:?}",
         service.ops()
-    );
-    assert_eq!(
-        storage_events(&events, &job),
-        pairs(&vec![("write", "error"); calls])
     );
 }
 
@@ -481,8 +396,7 @@ fn a_storage_call_that_ends_while_the_person_is_waited_for_is_refused_and_not_ma
 #[test]
 fn storage_sends_contents_at_max_request_size_and_refuses_one_byte_more_unasked() {
     // Whatever the host call's bound (tests/posts.rs), contents past the
-    // node's max_request_size are refused in the call's first poll; the
-    // refused call is a storage.call event all the same.
+    // node's max_request_size are refused in the call's first poll.
     let mut service = Service::start();
     let seventeen = prima::b64::encode(&[7u8; 17]);
     let ops = json!([
@@ -502,7 +416,7 @@ fn storage_sends_contents_at_max_request_size_and_refuses_one_byte_more_unasked(
             _ => standard(call, job),
         }),
     );
-    let (output, events) = closed(&service, &job);
+    let output = closed(&service, &job);
     let too_large = refused(words::TOO_LARGE_KIND, &words::storage_too_large(16));
     assert_eq!(
         output["results"],
@@ -510,16 +424,12 @@ fn storage_sends_contents_at_max_request_size_and_refuses_one_byte_more_unasked(
         "{output}"
     );
     assert_eq!(service.calls_of("storage").len(), 1);
-    assert_eq!(
-        storage_events(&events, &job),
-        pairs(&[("write", "ok"), ("write", "error"), ("append", "error")])
-    );
 }
 
 #[test]
 fn a_storage_answer_nested_past_the_depth_bound_ends_the_run() {
     let deep = format!(
-        r#"{{"v":5,"ok":{}}}"#,
+        r#"{{"v":6,"ok":{}}}"#,
         support::nested(prima::json::MAX_DEPTH)
     );
     let mut service = Service::start();
@@ -531,11 +441,9 @@ fn a_storage_answer_nested_past_the_depth_bound_ends_the_run() {
             _ => standard(call, job),
         }),
     );
-    let (sentence, events) = failure(&service, &job);
+    let sentence = failure(&service, &job);
     assert_eq!(sentence, words::answer_too_deep(Callback::Storage));
     assert_eq!(service.calls_of("storage").len(), 1, "never asked again");
-    // Its call's event is sent all the same, an error.
-    assert_eq!(storage_events(&events, &job), pairs(&[("list", "error")]));
 }
 
 // ============================================================================
@@ -642,7 +550,7 @@ fn a_credential_not_sealed_to_the_runners_key_as_this_calls_answer_is_no_answer(
                 }
                 _ => return Reply::Ok(json!("the-value")),
             };
-            Reply::Plain(json!({"v": 5, "ok": planted}).to_string().into_bytes())
+            Reply::Plain(json!({"v": 6, "ok": planted}).to_string().into_bytes())
         }),
     );
     let mut expected = vec![uncertain("secret_get"); 4];
@@ -981,7 +889,7 @@ fn an_attached_fetch_cyfr_asks_for_is_sent_again_under_its_number_with_a_fresh_c
             tries += 1;
             let call_id = fetch["call_id"].as_str().expect("a call id");
             if tries == 1 {
-                let asked = json!({"v": 5, "error": "asked", "ask_no": fetch["ask_no"],
+                let asked = json!({"v": 6, "error": "asked", "ask_no": fetch["ask_no"],
                                    "call_id": call_id});
                 return vec![
                     support::answered_refusal(job, &asked, &support::Signed::default()),
@@ -1226,7 +1134,7 @@ fn the_run_closes_only_once_its_last_batch_of_events_is_answered() {
             _ => standard(call, job),
         }),
     );
-    let (output, _events) = closed(&service, &job);
+    let output = closed(&service, &job);
     assert_eq!(output["results"], json!([]), "{output}");
     let millis = output["millis"].as_u64().expect("its time");
     assert!(millis < 2_000, "the probe returned after {millis} ms");
@@ -1401,7 +1309,7 @@ fn the_question_cases_are_answered_to_the_guest_as_the_vector_says() {
             vec![Reply::Error("asked", json!({"ask_no": 1}))],
         ),
     );
-    let (sentence, _events) = failure(&service, &job);
+    let sentence = failure(&service, &job);
     assert_eq!(sentence, words::UNWATCHED_ASK);
     assert_eq!(args_of(&service, "question_ask").len(), 1);
     assert!(args_of(&service, "question_wait").is_empty());
@@ -1646,8 +1554,8 @@ fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
         }),
     );
     assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
+        service.line(SOON),
+        json!({"v": 2, "type": "complete", "execution_id": job.execution_id, "clean": false})
     );
     // A guest left running past its close would wait again every 20 ms or
     // so: this long after it, it would have waited more than a dozen times.
@@ -1694,7 +1602,7 @@ async fn wasis_monotonic_clock_and_what_waits_on_it_stand_still_with_the_run() {
     const LONG: Duration = Duration::from_millis(100);
     let long = u64::try_from(LONG.as_nanos()).expect("so short");
     let parent = Job::new(PROBE, "{}");
-    let run = crate::held::unread(&parent, Box::new(standard)).await;
+    let run = crate::held::run_of(&parent, Box::new(standard)).await;
     let time = run.host.time().clone();
     time.begins(Duration::from_secs(30), 60_000, 0);
     let mut guest = Guest::new(Arc::new(run));
@@ -1727,7 +1635,7 @@ fn a_second_sleep_while_one_is_pending_is_refused_at_once() {
         json!({"ops": [{"sleep": 300}, {"sleep": 10}, {"sleep": 10}]}),
     );
     service.assign(&job, Box::new(standard));
-    let (output, _events) = closed(&service, &job);
+    let output = closed(&service, &job);
     let pending = refused(words::SLEEP_KIND, words::SLEEP_PENDING);
     assert_eq!(
         output["results"],
@@ -1749,7 +1657,7 @@ fn a_sleep_ended_by_its_calls_drop_lets_the_next_one_go() {
         json!({"ops": [{"sleep": 10_000}], "after": 100, "then": [{"sleep": 10}]}),
     );
     service.assign(&job, Box::new(standard));
-    let (output, _events) = closed(&service, &job);
+    let output = closed(&service, &job);
     assert_eq!(output["results"], json!([{"ok": "nothing"}]), "{output}");
     let millis = output["millis"].as_u64().expect("its time");
     assert!(millis < 5_000, "the dropped sleep held the run {millis} ms");

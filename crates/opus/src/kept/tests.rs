@@ -39,6 +39,16 @@ fn admitted(
     person: PersonId,
     root: Option<RunId>,
 ) -> Result<RunId, Refusal> {
+    admitted_with(rows, person, root, None)
+}
+
+/// The same, whose person had made these `changes`.
+fn admitted_with(
+    rows: &AthanorTx<'_, '_>,
+    person: PersonId,
+    root: Option<RunId>,
+    changes: Option<&str>,
+) -> Result<RunId, Refusal> {
     let id = RunId::mint(1, [7; 10]);
     let new = rows::Admits {
         id,
@@ -46,7 +56,7 @@ fn admitted(
         manifest: Digest::of(b"it"),
         artifact: Digest::of(b"its bytes"),
         most_output: 1,
-        changes: None,
+        changes,
         function: "api#fetch",
         input: &json::read(b"{}").unwrap(),
         origin: Origin::Interactive,
@@ -1172,7 +1182,8 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
     let mut home = Home::open().await;
     let (athanor, person) = (home.athanor(), people().seated[0]);
     let root = home.among(move |rows| admitted(rows, person, None)).await;
-    let returned = "x".repeat(50_000);
+    // Each is written longer in an answer than it is kept, and longer once more.
+    let returned = "\"x\n".repeat(17_000);
     home.ends(root, RunEnd::Completed(Json::from(returned.as_str())))
         .await;
     let known = home.store().write(Lane::Normal, move |tx| {
@@ -1192,6 +1203,8 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
         };
         let call = home.admits::<RunGet>(args).await;
         let answer = RunHandlers::get(&home.opus, call).await.unwrap();
+        let told = prima::answer::bytes(&answer);
+        assert!(told <= prima::answer::MAX_RESULT_BYTES, "{told}");
         let RunGetAnswer::Run { output, next, .. } = answer;
         read.push_str(&output.unwrap());
         // From the first piece on they are over what they may store.
@@ -1202,11 +1215,62 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
             break;
         }
     }
-    assert_eq!(read, format!("\"{returned}\""));
+    assert_eq!(read, json::write(&Json::from(returned.as_str())));
     home.clock.advance_ms(LATELY_MS);
     home.opus.looks_after_runs(&mut None).await.unwrap();
     let told = home.among(move |rows| Ok(rows::view(rows, root)?.is_some()));
     assert!(!told.await);
+}
+
+/// What describes a run may be longer than a turn is told at once. It comes with
+/// the first piece of what the run returned, and every piece after that goes on.
+#[tokio::test]
+async fn what_a_run_returned_is_read_to_its_end_whatever_describes_it() {
+    let home = Home::open().await;
+    let person = people().seated[0];
+    // A text and a list, each of which is too long by itself.
+    let (text, item) = ("x".repeat(40_000), "x".repeat(100));
+    let list = format!("\"{item}\",").repeat(400);
+    let changes = format!(
+        r#"{{"list":[{}],"text":"{text}","tone":"calm"}}"#,
+        &list[..list.len() - 1]
+    );
+    let root = home.among(move |rows| admitted_with(rows, person, None, Some(&changes)));
+    let root = root.await;
+    let returned = Json::from("y".repeat(50_000).as_str());
+    let whole = json::write(&returned);
+    home.ends(root, RunEnd::Completed(returned)).await;
+    let (mut read, mut from) = (String::new(), 0);
+    loop {
+        let args = serde_json::json!({ "run": root, "from": from });
+        let call = home.admits::<RunGet>(args).await;
+        let answer = RunHandlers::get(&home.opus, call).await.unwrap();
+        // As the Aqua reads it.
+        let told = json::text(&answer).unwrap();
+        let told = json::write(&prima::answer::told(json::read(told.as_bytes()).unwrap()));
+        assert!(
+            told.len() <= prima::answer::MAX_RESULT_BYTES,
+            "{}",
+            told.len()
+        );
+        let told: serde_json::Value = serde_json::from_str(&told).unwrap();
+        let told = &told["run"];
+        let changed = serde_json::json!({
+            "left_out": { "list": 41_201, "text": 40_002 }, "tone": "calm",
+        });
+        assert_eq!(
+            told.get("changes"),
+            (from == 0).then_some(&changed),
+            "{from}"
+        );
+        read.push_str(told["output"].as_str().unwrap());
+        let next = told["next"].as_u64();
+        match next {
+            Some(next) => from = next,
+            None => break,
+        }
+    }
+    assert_eq!(read, whole);
 }
 
 /// Room is made before any of what is merely looked at again, however much of

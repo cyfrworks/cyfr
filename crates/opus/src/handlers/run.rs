@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use arca::{ReadTx, ScopedRead, StoreError};
+use prima::answer;
 use prima::json::{self, Document, Value};
 use prima::piece::of_text;
 use prima::task::BoxFuture;
@@ -162,36 +163,42 @@ impl RunHandlers for Opus {
             let view = opus.runs().get(&rows, args.run)?.ok_or(runs::NOT_FOUND)?;
             opus.lately.notes(&rows, args.run, tx.now().0)?;
             drew_on!(call, view);
-            let input = input(&call, &rows, args.run)?;
-            let uncertain = view.uncertain_posts.iter().take(POSTS);
+            // What describes the run comes with the first piece of what it returned
+            // alone, so that the pieces after it always have room.
+            let is_first = args.from.unwrap_or_default() == 0;
+            let posts = if is_first { POSTS } else { 0 };
+            let uncertain = view.uncertain_posts.iter().take(posts);
             let uncertain = uncertain.map(|post| run::Uncertain {
                 op: post.op.clone(),
                 key: post.key.clone(),
             });
             let uncertain = uncertain.collect();
+            let input = input(&call, &rows, args.run)?.filter(|_| is_first);
             let returned = match &view.state {
                 RunState::Ended(RunEnd::Completed(output)) => Some(json::write(output)),
                 _ => None,
             };
-            let returned = returned
-                .as_deref()
-                .map(|text| of_text(text, args.from))
-                .transpose()?;
-            let (output, next) = returned.unzip();
-            let output = output.map(str::to_owned);
-            let changes = view.changes.as_deref().map(Document::parse).transpose();
+            let changes = view.changes.as_deref().filter(|_| is_first);
+            let changes = changes.map(Document::parse).transpose();
             let changes = changes.map_err(|_| rows::CORRUPT)?;
-            Ok(RunGetAnswer::Run {
+            let mut answer = RunGetAnswer::Run {
                 run: run::Run {
                     input: input.as_deref().map(first),
                     ..view.into()
                 },
                 changes,
                 input,
-                output,
-                next: next.flatten(),
+                output: None,
+                next: None,
                 uncertain,
-            })
+            };
+            let room = answer::beside(answer::bytes(&answer), answer::TO_A_TURN);
+            let RunGetAnswer::Run { output, next, .. } = &mut answer;
+            if let Some(text) = returned {
+                let (piece, goes_on) = of_text(&text, args.from, room)?;
+                (*output, *next) = (Some(piece.to_owned()), goes_on);
+            }
+            Ok(answer)
         }))
     }
 
@@ -206,13 +213,11 @@ impl RunHandlers for Opus {
                 open: args.open.unwrap_or_default(),
                 most: AT_ONCE + 1,
             };
-            let mut views = rows::views(&rows, &listed)?;
-            let more = views.len() as u64 > AT_ONCE;
-            views.truncate(AT_ONCE as usize);
+            let views = rows::views(&rows, &listed)?;
+            // Of one past the end it is told that it is there.
             for view in &views {
                 drew_on!(call, view);
             }
-            let next = views.last().filter(|_| more).map(|view| view.id);
             let runs = views.into_iter().map(|view| {
                 let input = input(&call, &rows, view.id)?;
                 Ok(run::Run {
@@ -220,7 +225,10 @@ impl RunHandlers for Opus {
                     ..view.into()
                 })
             });
-            let runs = runs.collect::<Result<_, StoreError>>()?;
+            let runs = runs.collect::<Result<Vec<run::Run>, StoreError>>()?;
+            let room = answer::room(call.execution().is_some());
+            let (runs, more) = answer::page(runs, AT_ONCE as usize, room);
+            let next = runs.last().filter(|_| more).map(|run| run.run);
             Ok(RunListAnswer::Runs { runs, next })
         }))
     }

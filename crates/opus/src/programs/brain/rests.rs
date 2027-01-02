@@ -28,9 +28,8 @@ use crate::programs::held::{Live, lock};
 
 /// One brain that rests.
 struct Rest {
-    /// Its session, and what the program calls the one it has there.
+    /// Its session.
     live: Arc<Live>,
-    named: Option<String>,
     /// None once somebody has it.
     mind: tokio::sync::Mutex<Option<Mind>>,
     /// Cancelled when somebody goes on with it.
@@ -78,7 +77,6 @@ impl Rests {
         let (takes, taken) = Token::new();
         let rest = Arc::new(Rest {
             live: Arc::clone(&mind.live),
-            named: mind.start.goes_on.as_ref().map(|it| it.name.clone()),
             mind: tokio::sync::Mutex::new(Some(mind)),
             takes,
             taken,
@@ -184,22 +182,6 @@ impl Rests {
         let since = kept.idle_since;
         kept.idle_since = is_idle.then(|| since.unwrap_or_else(Instant::now));
         is_idle && since.is_none()
-    }
-
-    /// Ends that of the program `server` which rests on its session `named`.
-    pub(super) async fn clears(&self, opus: &Opus, server: &str, named: &str) {
-        let threads: Vec<_> = {
-            let all = lock(&self.all);
-            let its = all
-                .iter()
-                .filter(|((of, _), it)| of == server && it.rest.named.as_deref() == Some(named));
-            its.map(|((_, thread), _)| *thread).collect()
-        };
-        for thread in threads {
-            if let Some(mind) = self.takes(server, thread).await {
-                mind.ends(opus, Over::CLOSED).await;
-            }
-        }
     }
 
     /// Has whoever listens look again at which there are.

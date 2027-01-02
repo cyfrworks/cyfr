@@ -30,9 +30,6 @@ use crate::runs::{
 };
 use crate::{Opus, rows};
 
-/// The most bytes of a function's canonical name.
-const MAX_FUNCTION_BYTES: usize = 512;
-
 const NO_SHARE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("runs_full"),
@@ -151,7 +148,7 @@ impl Opus {
             return invalid("Name the child as the dependency is named: r:publisher.name:version.");
         };
         let function = &child.function;
-        let called = (1..=MAX_FUNCTION_BYTES).contains(&function.len())
+        let called = prima::entry::is_function_name(function)
             && function.contains('#')
             && !function.contains(char::is_control);
         if !called {

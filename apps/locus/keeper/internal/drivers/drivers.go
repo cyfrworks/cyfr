@@ -4,8 +4,8 @@
 // Package drivers is the brain drivers CYFR ships, from the one
 // declaration of them (drivers.json, whose comment says what each member
 // is). Each driver reads its own by the name it runs under, the image
-// links the ones that share a program (links), and CYFR reads the same
-// file (Prima.Drivers).
+// links the ones that share a program (links), and the home holds its own
+// list of them to the same file (crates/opus/src/core/program.rs).
 package drivers
 
 import (

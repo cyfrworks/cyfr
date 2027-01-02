@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
 use crate::custody::refusal;
-use crate::deck::{Stands, gives_instead, is_read, is_sent};
+use crate::deck::{Stands, ends_before, gives_instead, is_read, is_sent};
 use crate::gate::{Basis, Found};
 use crate::grants::{self, CLIENT_UNSAID};
 use crate::instead::stored_instead;
@@ -679,6 +679,7 @@ impl VaultHandlers for Sanctum {
                             vault::keep(&rows, sealed)?;
                         }
                         shares::replaced(&rows, &was, &row)?;
+                        ends_before(&rows, &row)?;
                         rows.signal(VAULT);
                     }
                     Ok(VaultUpdateAnswer::Updated {

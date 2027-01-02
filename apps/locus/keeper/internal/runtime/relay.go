@@ -105,7 +105,7 @@ type bound struct {
 var attemptFields = []string{"athanor_id", "execution_id", "attempt", "fence", "generation", "service"}
 
 // hostCallbacks are the host API's callbacks, which a runner's call's body
-// must name (Prima.WorkerWire.read_request_body/2 of Prima.HostAPI).
+// must name (workerwire.ReadRequestBody).
 var hostCallbacks = func() []string {
 	var out []string
 	for callback := range hostapi.Retries() {
@@ -675,11 +675,11 @@ func (s *relayState) verified(b *bound, f runnerwire.Frame) (macenvelope.Message
 }
 
 // checkedBody checks that the body is within the host API's bound
-// (hostapi.MaxBodyBytes, Prima.HostAPI.max_body_bytes/0) before it is
-// opened; that it opens as the frame's operation at this wire's version,
-// nested no deeper than wirejson.MaxDepth and with no more values than CYFR
-// reads (hostapi.MaxBodyValues); and that a push_deltas' text events are each within the attempt's max_request_size. It answers
-// the call's args, or the reason it closes the channel.
+// (hostapi.MaxBodyBytes) before it is opened; that it opens as the frame's
+// operation at this wire's version, nested no deeper than wirejson.MaxDepth
+// and with no more values than CYFR reads (hostapi.MaxBodyValues); and that a
+// push_deltas' text events are each within the attempt's max_request_size. It
+// answers the call's args, or the reason it closes the channel.
 func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[string]any, string) {
 	// CYFR refuses a body past its bound, and the runner sends none: one is
 	// neither opened nor read, so no runner's body holds more than its frame.

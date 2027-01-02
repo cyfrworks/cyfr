@@ -79,8 +79,6 @@ struct Ran {
     output: Value,
     /// The runner's `complete` line.
     complete: Value,
-    /// Every event it sent before.
-    events: Vec<Value>,
 }
 
 impl Ran {
@@ -98,50 +96,13 @@ impl Ran {
     fn clean(&self) -> bool {
         self.complete["clean"] == json!(true)
     }
-
-    /// The run's `http.request` events, in order.
-    fn http_events(&self) -> Vec<&Value> {
-        self.events
-            .iter()
-            .filter(|event| event["name"] == "http.request")
-            .collect()
-    }
-
-    /// The `http.request` event of the run's request by `method`: the
-    /// runner promises each request its event, not its place among the
-    /// events of the run's other requests.
-    fn http_event(&self, method: &str) -> &Value {
-        self.http_events()
-            .into_iter()
-            .find(|event| event["metadata"]["method"] == method)
-            .unwrap_or_else(|| panic!("no {method} event: {:?}", self.events))
-    }
-
-    /// The statuses those events name, sorted.
-    fn http_statuses(&self) -> Vec<Value> {
-        let mut statuses: Vec<Value> = self
-            .http_events()
-            .iter()
-            .map(|event| event["metadata"]["status"].clone())
-            .collect();
-        statuses.sort_by_key(Value::to_string);
-        statuses
-    }
 }
 
 /// The run once the runner reports its subtree complete; each line is
 /// awaited a minute, or the attempt's budget when that is longer.
 fn completed(service: &Service, job: &Job) -> Ran {
     let wait = SOON.max(Duration::from_millis(job.timeout_ms));
-    let mut events = Vec::new();
-    let complete = loop {
-        let line = service.line(wait);
-        if line["type"] == "event" {
-            events.push(line);
-        } else {
-            break line;
-        }
-    };
+    let complete = service.line(wait);
     assert_eq!(complete["type"], "complete", "{complete}");
     let close = service.calls_of("complete");
     assert_eq!(
@@ -160,7 +121,6 @@ fn completed(service: &Service, job: &Job) -> Ran {
     Ran {
         output: outcome["output"].clone(),
         complete,
-        events,
     }
 }
 
@@ -468,13 +428,6 @@ fn a_pinned_request_is_pinned_by_cyfr_sent_naming_the_pin_and_answered_as_its_he
         b64::decode_carried(sent[1]["body"].as_str().expect("a body")).expect("base64"),
         posted
     );
-    assert_eq!(ran.http_events().len(), 2);
-    assert_eq!(
-        ran.http_event("GET")["metadata"],
-        json!({"entry_ref": job.reference, "method": "GET", "hostname": HOST,
-               "status": 200})
-    );
-    assert_eq!(ran.http_event("POST")["metadata"]["method"], "POST");
     assert!(denials(&service).is_empty());
 }
 
@@ -502,7 +455,6 @@ fn a_host_outside_the_domains_is_refused_by_cyfrs_pin_and_recorded_by_cyfr_alone
         ["attach", "fetch_artifact", "egress_pin", "complete"]
     );
     assert!(service.frames_of("fetch").is_empty());
-    assert!(ran.http_events().is_empty());
 }
 
 #[test]
@@ -701,8 +653,6 @@ fn the_relays_refusal_of_a_pinned_request_refuses_it_and_is_reported_once_when_c
     reported.sort_by_key(Value::to_string);
     recorded.sort_by_key(Value::to_string);
     assert_eq!(reported, recorded);
-    // Each ended with no head: its event says so.
-    assert_eq!(ran.http_statuses(), vec![json!("error"); CODES.len()]);
 }
 
 #[test]
@@ -1043,10 +993,10 @@ fn the_service_ending_the_relay_in_the_middle_of_a_fetch_ends_the_runner_naming_
             Upstream::Close,
         ]]),
     );
-    let exit = service.frame(SOON);
+    let exit = service.line(SOON);
     assert_eq!(
         exit,
-        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+        json!({"v": 2, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
 }
@@ -1171,7 +1121,6 @@ fn a_body_read_in_part_or_not_at_all_and_dropped_drains_its_fetch_every_byte_gra
         assert_eq!(granted(&service, index), 150_000, "{index}");
     }
     assert!(ran.clean(), "{}", ran.complete);
-    assert_eq!(ran.http_statuses(), [json!(200), json!(200)]);
 }
 
 #[test]
@@ -1817,11 +1766,6 @@ fn an_attached_request_is_cyfrs_to_make_and_its_answer_opens_for_its_call_id_alo
             "{id}"
         );
     }
-    assert_eq!(
-        ran.http_event("POST")["metadata"],
-        json!({"entry_ref": job.reference, "method": "POST", "hostname": HOST,
-               "status": 201})
-    );
 }
 
 #[test]
@@ -1873,7 +1817,6 @@ fn cyfrs_refusal_of_an_attached_request_is_refused_in_its_own_type_and_sentence_
         refused("connection_not_granted", "The connection is not granted.")
     );
     assert!(denials(&service).is_empty());
-    assert_eq!(ran.http_statuses(), [json!("error")]);
 }
 
 #[test]
@@ -2122,10 +2065,10 @@ fn cyfrs_lost_refusal_of_an_attached_request_leaves_the_runner_unclean_and_its_u
     // call: the reagent reads either as a failed request, and the runner
     // is reused.
     for (answer, clean) in [
-        (json!({"v": 5, "error": "lost"}), false),
-        (json!({"v": 5, "error": "unavailable"}), true),
+        (json!({"v": 6, "error": "lost"}), false),
+        (json!({"v": 6, "error": "unavailable"}), true),
         (
-            json!({"v": 5, "error": "guest_error", "type": "connection_not_granted",
+            json!({"v": 6, "error": "guest_error", "type": "connection_not_granted",
                    "message": "No."}),
             true,
         ),
@@ -2353,12 +2296,7 @@ fn a_run_whose_budget_ends_while_a_request_waits_for_its_answer_names_that_reque
         let mut job = in_turn(vec![op.clone()]);
         job.timeout_ms = 2_000;
         assign_next(&mut service, &first, &job);
-        let ended = loop {
-            let line = service.line(SOON);
-            if line["type"] != "event" {
-                break line;
-            }
-        };
+        let ended = service.line(SOON);
         assert_eq!(ended["type"], "complete", "{op}: {ended}");
         let sent = service.frames_of("fetch");
         assert_eq!(sent.len(), 1, "{op}");
@@ -2398,12 +2336,7 @@ fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_
     let mut job = in_turn(vec![json!({"read": "notes/a.txt"})]);
     job.timeout_ms = 2_000;
     assign_next(&mut service, &first, &job);
-    let ended = loop {
-        let line = service.line(SOON);
-        if line["type"] != "event" {
-            break line;
-        }
-    };
+    let ended = service.line(SOON);
     assert_eq!(ended["type"], "complete", "{ended}");
     assert_eq!(
         service.ops(),
@@ -2508,25 +2441,10 @@ fn a_run_stopped_at_its_budget_failed_unless_something_it_asked_for_is_in_doubt(
             pinning(),
             Box::new(move |fetch, job| answers(fetch, &of_fetch(fetch, job))),
         );
-        assert_eq!(service.frame(SOON)["clean"], true, "{of}");
+        assert_eq!(service.line(SOON)["clean"], true, "{of}");
         job.timeout_ms = 2_000;
         assign_next(&mut service, &first, &job);
-        let mut statuses = Vec::new();
-        let ended = loop {
-            let line = service.line(SOON);
-            if line["type"] != "event" {
-                break line;
-            }
-            if line["name"] == "http.request" {
-                statuses.push(line["metadata"]["status"].clone());
-            }
-        };
-        let status = if of.ends_with("answered") {
-            json!(200)
-        } else {
-            json!("error")
-        };
-        assert_eq!(statuses, [status], "{of}");
+        let ended = service.line(SOON);
         assert_eq!(ended["type"], "complete", "{of}: {ended}");
         let fail = service.calls_of("fail");
         assert_eq!(fail.len(), 1, "{of}: {:?}", service.ops());
@@ -2569,16 +2487,11 @@ fn a_request_that_is_lost_as_its_run_is_closed_is_in_doubt_whenever_that_comes()
                 ]
             }),
         );
-        assert_eq!(service.frame(SOON)["clean"], true, "{after}");
+        assert_eq!(service.line(SOON)["clean"], true, "{after}");
         let mut job = in_turn(vec![attached(&at("/a")), json!({"sleep": 60_000})]);
         job.timeout_ms = 2_000;
         assign_next(&mut service, &first, &job);
-        let ended = loop {
-            let line = service.line(SOON);
-            if line["type"] != "event" {
-                break line;
-            }
-        };
+        let ended = service.line(SOON);
         assert_eq!(ended["type"], "complete", "{after}: {ended}");
         let name = service.frames_of("fetch")[0]["call_id"].clone();
         let fail = service.calls_of("fail");
@@ -2618,7 +2531,7 @@ fn a_run_goes_on_with_what_it_had_left_once_nobody_answered_and_says_so() {
         let mut job = in_turn(vec![op.clone(), op.clone()]);
         job.timeout_ms = 2_000;
         assign_next(&mut service, &first, &job);
-        let ended = last(&service);
+        let ended = service.line(SOON);
         assert_eq!(ended["type"], "complete", "{op}: {ended}");
         assert_eq!(service.calls_of("question_wait").len(), 2, "{op}");
         let closes = service.calls_of("complete");
@@ -2658,23 +2571,13 @@ fn waits_at_a_card(
         }),
         Box::new(|fetch, job| {
             let job = &of_fetch(fetch, job);
-            let asked = json!({"v": 5, "error": "asked", "ask_no": fetch["ask_no"],
+            let asked = json!({"v": 6, "error": "asked", "ask_no": fetch["ask_no"],
                                "call_id": fetch["call_id"]});
             let refusal = support::answered_refusal(job, &asked, &support::Signed::default());
             vec![refusal, Upstream::End(Some("refused"))]
         }),
     );
-    assert_eq!(service.frame(SOON)["clean"], true);
-}
-
-/// The last line of a runner that is not one of its events.
-fn last(service: &Service) -> Value {
-    loop {
-        let line = service.line(SOON);
-        if line["type"] != "event" {
-            return line;
-        }
-    }
+    assert_eq!(service.line(SOON)["clean"], true);
 }
 
 #[test]
@@ -2691,7 +2594,7 @@ fn a_run_that_still_waits_for_its_person_at_its_deadline_failed_for_its_time() {
         let mut job = in_turn(vec![op.clone()]);
         (job.timeout_ms, job.at_cards_ms) = (2_000, 1_000);
         assign_next(&mut service, &first, &job);
-        let ended = last(&service);
+        let ended = service.line(SOON);
         assert_eq!(ended["type"], "complete", "{op}: {ended}");
         assert_eq!(service.calls_of("question_wait").len(), 1, "{op}");
         let fail = service.calls_of("fail");
@@ -2786,16 +2689,15 @@ fn an_attached_frame_that_does_not_read_ends_the_answer_there_and_every_byte_aft
 // ============================================================================
 
 #[test]
-fn a_request_dropped_before_its_answer_still_sends_its_event_and_reports_the_relays_refusal() {
+fn a_request_dropped_before_its_answer_still_reports_the_relays_refusal() {
     // The reagent drops its first request a second after sending it, which
     // its pin and fetch take some milliseconds of, before its answer arrives
     // two and a half seconds after the fetch, and sends a second; the
     // first's answer is recorded as it arrives.
-    for (first, reported, statuses) in [
+    for (first, reported) in [
         (
             vec![Upstream::End(Some("method_blocked"))],
             vec![denial("method_blocked", words::SERVICE_METHOD)],
-            vec![json!("error"), json!(200)],
         ),
         (
             vec![
@@ -2803,7 +2705,6 @@ fn a_request_dropped_before_its_answer_still_sends_its_event_and_reports_the_rel
                 Upstream::End(None),
             ],
             Vec::new(),
-            vec![json!(200), json!(201)],
         ),
     ] {
         let mut late = vec![Upstream::Pause(Duration::from_millis(2_500))];
@@ -2820,9 +2721,6 @@ fn a_request_dropped_before_its_answer_still_sends_its_event_and_reports_the_rel
         assert_eq!(results.len(), 1, "{}", ran.output);
         assert_eq!(body(ran.fetched(0)), b"ok");
         assert_eq!(denials(&service), reported);
-        let mut expected = statuses;
-        expected.sort_by_key(Value::to_string);
-        assert_eq!(ran.http_statuses(), expected);
         assert!(ran.clean(), "{}", ran.complete);
     }
 }

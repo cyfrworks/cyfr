@@ -267,7 +267,7 @@ func TestAtTheMostCountersTheOldestEmptyOfAPastDayGoes(t *testing.T) {
 	l.Drop(d, day2.Add(2*time.Millisecond))
 	l.Read(f, 1*mib, false, 0, day2.Add(3*time.Millisecond))
 	if got, want := days(), []string{"2026-11-27 c", "2026-11-27 e", "2026-11-27 d"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("today's three: %v, want %v", got, want)
+		t.Fatalf("the day's three: %v, want %v", got, want)
 	}
 	if l.Uncounted() != 1 {
 		t.Fatalf("uncounted %d after f's reading", l.Uncounted())

@@ -302,8 +302,8 @@ func TestNoVMIsMadeForAHomeThatIsKnownNoMore(t *testing.T) {
 	if err := os.Remove(homeFile(folder, aHome)); err != nil {
 		t.Fatal(err)
 	}
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r", mine, "vlt_ath_a1"); m["code"] != protocol.CodeUnknownHome {
-		t.Errorf("the reset answered %v", m)
+	if m := k.homeOp(t, protocol.TypeHomeRetire, "r", mine, "vlt_ath_a1"); m["code"] != protocol.CodeUnknownHome {
+		t.Errorf("the retirement answered %v", m)
 	}
 	if n := len(k.guest.booted()); n != 1 {
 		t.Errorf("%d VMMs were started", n)

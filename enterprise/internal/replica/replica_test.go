@@ -52,8 +52,10 @@ type vector struct {
 		SmallMS     int64 `json:"small_ms"`
 		BodyMS      int64 `json:"body_ms"`
 		BodyMSOfMiB int64 `json:"body_ms_each_mib"`
-		StopsMS     int64 `json:"stops_ms"`
-		LeaseMS     int64 `json:"lease_ms"`
+	}
+	Holds struct {
+		StopsMS int64 `json:"stops_ms"`
+		LeaseMS int64 `json:"lease_ms"`
 	}
 	Asks        []said
 	AsksRefused []said `json:"asks_refused"`
@@ -898,7 +900,7 @@ func TestALongBodyIsRelayedAsItComes(t *testing.T) {
 
 // A node takes a home over once the one that had it has stopped for sure, by either's clock.
 func TestAHomeIsTakenOverLaterThanItStops(t *testing.T) {
-	if stops := time.Duration(read(t).Bounds.StopsMS) * time.Millisecond; stops <= 0 || replica.SilentFor < stops+5*time.Second {
+	if stops := time.Duration(read(t).Holds.StopsMS) * time.Millisecond; stops <= 0 || replica.SilentFor < stops+5*time.Second {
 		t.Errorf("a claim has to stand for %s, and its home stops after %s", replica.SilentFor, stops)
 	}
 }

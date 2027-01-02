@@ -693,8 +693,8 @@ fn history(seed: u64, waits: u64) -> (u32, u32, bool) {
 #[test]
 fn an_opening_stops_when_the_vector_says() {
     let vector = Vector::read();
-    let bounds = vector.0.get("bounds").unwrap();
-    let ms = |name| bounds.get(name).and_then(Value::as_integer);
+    let holds = vector.0.get("holds").unwrap();
+    let ms = |name| holds.get(name).and_then(Value::as_integer);
     assert_eq!(ms("stops_ms"), Some(DEADLINE_MS));
     assert_eq!(ms("lease_ms"), Some(crate::lease::LEASE_MS));
 }

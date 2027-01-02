@@ -1008,6 +1008,11 @@ class Health(unittest.TestCase):
             ports = {role["name"]: role["port"] for role in json.load(handle)["roles"]}
         for role in ("runtime", "builds", "backends"):
             self.assertIn(f'cyfr-locus role-check {role} "$address:{ports[role]}"', script)
+        # A home that is made in a checkout asks for each there too (scripts/prepare-home.sh).
+        with open(os.path.join(TESTS, "..", "scripts", "prepare-home.sh"), encoding="utf-8") as handle:
+            prepares = handle.read()
+        for member, role in (("address", "runtime"), ("builds", "builds"), ("backends", "backends")):
+            self.assertIn(f'"{member}": "locus:{ports[role]}"', prepares)
 
     def probe(self, folder):
         """The probe's end where the folder of homes is `folder`, on a machine whose guard has no address: what is asked

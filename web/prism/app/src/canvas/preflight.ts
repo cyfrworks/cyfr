@@ -14,7 +14,7 @@ import { kindOf, propsOf } from "./types.ts";
 
 const MiB = 1024 * 1024;
 /** The longest edge of a picture a home takes. */
-const EDGE = 4096;
+export const EDGE = 4096;
 
 /** A desk draws whatever a home accepts. */
 export const DESK: PreflightBudget = {

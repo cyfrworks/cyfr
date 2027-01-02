@@ -39,10 +39,6 @@ import (
 // Name is the socket's path in every space.
 const Name = "/run/cyfr-tools"
 
-// MaxLineBytes bounds one line each way: a call's arguments or its answer,
-// at most a wire line, and room beyond.
-const MaxLineBytes = 16 << 20
-
 // Request is one request a connection carries.
 type Request struct {
 	Op        string          `json:"op"`
@@ -161,7 +157,7 @@ func readLine(conn net.Conn) ([]byte, error) {
 	for {
 		chunk, err := reader.ReadSlice('\n')
 		line = append(line, chunk...)
-		if len(line) > MaxLineBytes+1 {
+		if len(line) > brainwire.MaxToolLineBytes+1 {
 			return nil, errors.New("a line past the socket's bound")
 		}
 		switch {

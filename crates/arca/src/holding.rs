@@ -23,7 +23,7 @@ use crate::store::{Lane, WallTime};
 
 /// How many rows one transaction of the collector looks at.
 const PAGE: u32 = 256;
-/// How many files one deletes.
+/// How many files one deletes or finds held by another.
 const FILES: u32 = 32;
 
 /// Lets go of what earlier openings staged: they alone could publish it, and
@@ -313,29 +313,32 @@ impl Engine {
     /// stages the same bytes again has a row before it looks for them.
     pub(crate) fn sweep(&self) -> Result<(u64, bool), StoreError> {
         self.transact(Point::Collect, Lane::Control, |_| {
-            // The bytes stay for whoever else holds them.
-            self.own("blobs", |db| {
-                db.run(
-                    "DELETE FROM blobs WHERE state = 'dropping' AND EXISTS (SELECT 1 \
-                     FROM blobs AS other WHERE other.scope_id = blobs.scope_id \
-                     AND other.digest = blobs.digest AND other.state <> 'dropping')",
-                    [],
-                )
+            let dropped = self.own("blobs", |db| {
+                let dropped = "SELECT DISTINCT scope_id, digest FROM blobs \
+                               WHERE state = 'dropping' LIMIT ?";
+                db.rows(dropped, [FILES], object)
             })?;
-            let gone = self.own("blobs", |db| {
-                let gone = "SELECT DISTINCT scope_id, digest FROM blobs \
-                            WHERE state = 'dropping' LIMIT ?";
-                db.rows(gone, [FILES], object)
-            })?;
-            for object in &gone {
-                let deleted = self.depot.objects.delete(object);
-                deleted.map_err(|_| StoreError::Unavailable)?;
+            let mut gone = 0;
+            for object in &dropped {
+                let of = [object.0.to_string(), object.1.to_string()];
+                let held = self.own("blobs", |db| {
+                    let held = "SELECT 1 FROM blobs WHERE scope_id = ? AND digest = ? \
+                                AND state <> 'dropping' LIMIT 1";
+                    db.row(held, of.clone(), |_| Ok(()))
+                })?;
+                // The bytes stay for whoever else holds them.
+                if held.is_none() {
+                    let deleted = self.depot.objects.delete(object);
+                    deleted.map_err(|_| StoreError::Unavailable)?;
+                    gone += 1;
+                }
                 self.own("blobs", |db| {
-                    let rows = "DELETE FROM blobs WHERE scope_id = ? AND digest = ?";
-                    db.run(rows, [object.0.to_string(), object.1.to_string()])
+                    let rows = "DELETE FROM blobs WHERE scope_id = ? AND digest = ? \
+                                AND state = 'dropping'";
+                    db.run(rows, of)
                 })?;
             }
-            Ok((gone.len() as u64, gone.len() as u32 == FILES))
+            Ok((gone, dropped.len() as u32 == FILES))
         })
     }
 

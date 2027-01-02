@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The control channel between a runner and its worker service, on the runner's descriptor 3, and the
-//! environment a runner starts with.
+//! The control channel between a runner and its worker service, on the
+//! runner's descriptor 3, and the environment a runner starts with.
 //!
 //! A frame is one JSON object on one line, ending in a newline, of at most
-//! `MAX_LINE_BYTES` before it: `v` (1), `type`, then the type's fields in
+//! `MAX_LINE_BYTES` before it: `v` (2), `type`, then the type's fields in
 //! order, always all of them and nothing else. The service sends `assign`,
 //! `cancel_child` and `vouched`; the runner sends `child`, `recipient`,
-//! `complete`, `exit` and `event`, one of its operator events (`EVENTS`),
-//! whose line is at most `MAX_EVENT_LINE_BYTES` and whose strings the encoder
-//! cuts to `MAX_EVENT_STRING_BYTES` on a character boundary. The runner writes an
-//! event only within its events' budget (`EVENT_BURST`,
-//! `EVENTS_PER_SECOND`).
+//! `complete` and `exit`.
 //! `decode` answers the message or the first refusal, in this order: the
 //! line's length, one JSON object, the version, the type, an unknown
 //! member (the first by name), then each field in order, missing, of
@@ -43,7 +39,7 @@ use crate::recipient::{is_public_key, is_signature};
 use crate::wire::{Integer, integer, is_text, json_string, parse};
 
 /// The protocol version every frame carries as `v`.
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 
 /// The most bytes a frame's line spans, its newline excluded.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -92,95 +88,6 @@ pub enum Message {
     Complete { execution_id: String, clean: bool },
     /// The runner ends, still holding the attempts in `open`.
     Exit { runner: String, open: Vec<String> },
-    /// One of the runner's operator events, which its service forwards to
-    /// CYFR.
-    Event(Event),
-}
-
-/// An operator event a runner sends (`EVENTS`): its dotted name,
-/// and its measurements and metadata, each member in the roster's order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub name: &'static str,
-    pub measurements: Vec<(&'static str, u64)>,
-    pub metadata: Vec<(&'static str, Meta)>,
-}
-
-/// A metadata value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Meta {
-    Text(String),
-    Integer(u64),
-}
-
-impl Meta {
-    pub fn text(text: &str) -> Meta {
-        Meta::Text(text.to_owned())
-    }
-}
-
-/// The most bytes an `event` line spans, its newline excluded.
-pub const MAX_EVENT_LINE_BYTES: usize = 4096;
-
-/// The most bytes an event's metadata string carries: a longer one is cut
-/// to this many on a character boundary as it is sent.
-pub const MAX_EVENT_STRING_BYTES: usize = 256;
-
-/// How many events a runner writes at once: its events' budget holds at
-/// most this many. With `EVENTS_PER_SECOND`, the budget
-/// the contract sets on what a service forwards of one runner's
-/// events (`runner_control.json`'s `events.budget`). The runner spends it
-/// before it writes an event, so no guest, whatever it loops on, makes the
-/// service read and decode more than that; the service's handle keeps its
-/// own, the bound on a runner that is not honest.
-pub const EVENT_BURST: u32 = 256;
-
-/// How many events a runner's budget regains a second, up to `EVENT_BURST`.
-pub const EVENTS_PER_SECOND: u32 = 128;
-
-/// A runner's events' budget, one for all its attempts as the service's
-/// handle holds one for the runner: the events it has left and when they
-/// were counted, regaining `EVENTS_PER_SECOND` a second up to `EVENT_BURST`,
-/// as the handle's budget regains them.
-struct Budget {
-    left: f64,
-    at: tokio::time::Instant,
-}
-
-impl Budget {
-    fn new() -> Budget {
-        Budget {
-            left: f64::from(EVENT_BURST),
-            at: tokio::time::Instant::now(),
-        }
-    }
-
-    /// Whether an event may be written now; one that may takes one.
-    fn take(&mut self, now: tokio::time::Instant) -> bool {
-        let regained =
-            now.saturating_duration_since(self.at).as_secs_f64() * f64::from(EVENTS_PER_SECOND);
-        self.left = (self.left + regained).min(f64::from(EVENT_BURST));
-        self.at = now;
-        if self.left >= 1.0 {
-            self.left -= 1.0;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-/// `text` cut to at most `MAX_EVENT_STRING_BYTES` bytes, never inside a
-/// character.
-pub fn cut(text: &str) -> &str {
-    if text.len() <= MAX_EVENT_STRING_BYTES {
-        return text;
-    }
-    let mut end = MAX_EVENT_STRING_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 impl std::fmt::Debug for Message {
@@ -234,7 +141,6 @@ impl std::fmt::Debug for Message {
                 .field("runner", runner)
                 .field("open", open)
                 .finish(),
-            Message::Event(event) => f.debug_tuple("Event").field(&event.name).finish(),
         }
     }
 }
@@ -279,7 +185,7 @@ const ATTEMPT_FIELDS: [&str; 6] = [
 ];
 
 /// Every type's wire name and its fields, in wire order.
-const TYPES: [(&str, &[&str]); 8] = [
+const TYPES: [(&str, &[&str]); 7] = [
     ("assign", &["assignment", "input", "keys"]),
     ("cancel_child", &["execution_id"]),
     ("vouched", &["execution_id", "attempt", "signature"]),
@@ -287,7 +193,6 @@ const TYPES: [(&str, &[&str]); 8] = [
     ("recipient", &["execution_id", "attempt", "public_key"]),
     ("complete", &["execution_id", "clean"]),
     ("exit", &["runner", "open"]),
-    ("event", &["name", "measurements", "metadata"]),
 ];
 
 impl Message {
@@ -301,7 +206,6 @@ impl Message {
             Message::Recipient { .. } => "recipient",
             Message::Complete { .. } => "complete",
             Message::Exit { .. } => "exit",
-            Message::Event(_) => "event",
         }
     }
 }
@@ -380,7 +284,6 @@ pub fn encode(message: &Message) -> Result<Vec<u8>, Invalid> {
             let open: Vec<_> = open.iter().map(|it| json_string(it).to_string()).collect();
             vec![runner, member("open", &format!("[{}]", open.join(",")))]
         }
-        Message::Event(event) => event_members(event)?,
     };
     let name = message.type_name();
     let mut line = format!("{{\"v\":{VERSION},\"type\":\"{name}\"").into_bytes();
@@ -388,11 +291,7 @@ pub fn encode(message: &Message) -> Result<Vec<u8>, Invalid> {
         line.push(b',');
         line.extend_from_slice(member.as_bytes());
     }
-    line.push(b'}');
-    if matches!(message, Message::Event(_)) && line.len() > MAX_EVENT_LINE_BYTES {
-        return Err(Invalid("event"));
-    }
-    line.push(b'\n');
+    line.extend_from_slice(b"}\n");
     Ok(line)
 }
 
@@ -434,120 +333,6 @@ fn keys_text(keyed: &Keyed) -> Result<String, Invalid> {
     ))
 }
 
-// An event's members as written: its name, then its measurements and its
-// metadata in the roster's order, each string cut to its bound. An event
-// off the roster, or one that does not carry exactly its roster's members
-// and types, is no frame.
-fn event_members(event: &Event) -> Result<Vec<String>, Invalid> {
-    let (_name, measured, described) = EVENTS
-        .iter()
-        .find(|(name, _, _)| *name == event.name)
-        .ok_or(Invalid("name"))?;
-    if event.measurements.len() != measured.len() || event.metadata.len() != described.len() {
-        return Err(Invalid("event"));
-    }
-    let mut measurements = Vec::new();
-    for name in *measured {
-        let (_, value) = event
-            .measurements
-            .iter()
-            .find(|(given, _)| given == name)
-            .ok_or(Invalid("measurements"))?;
-        within_integer(*value, "measurements")?;
-        measurements.push(member(name, &value.to_string()));
-    }
-    let mut metadata = Vec::new();
-    for (name, field) in *described {
-        let (_, value) = event
-            .metadata
-            .iter()
-            .find(|(given, _)| given == name)
-            .ok_or(Invalid("metadata"))?;
-        let written = match (field, value) {
-            (Field::Text, Meta::Text(text)) => json_string(cut(text)).to_string(),
-            (Field::Words(words) | Field::StatusOrWords(words), Meta::Text(word))
-                if words.contains(&word.as_str()) =>
-            {
-                json_string(word).to_string()
-            }
-            (Field::StatusOrWords(_), Meta::Integer(status)) if (100..=599).contains(status) => {
-                status.to_string()
-            }
-            _ => return Err(Invalid("metadata")),
-        };
-        metadata.push(member(name, &written));
-    }
-    Ok(vec![
-        member("name", &json_string(event.name)),
-        member("measurements", &format!("{{{}}}", measurements.join(","))),
-        member("metadata", &format!("{{{}}}", metadata.join(","))),
-    ])
-}
-
-/// What a metadata member of an event holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    /// A string of at most `MAX_EVENT_STRING_BYTES`.
-    Text,
-    /// One of these words.
-    Words(&'static [&'static str]),
-    /// An HTTP status, 100 to 599, or one of these words.
-    StatusOrWords(&'static [&'static str]),
-}
-
-const OK_ERROR: &[&str] = &["ok", "error"];
-
-/// One event of the roster: its name, its measurements and its metadata.
-pub type Roster = (
-    &'static str,
-    &'static [&'static str],
-    &'static [(&'static str, Field)],
-);
-
-/// The operator events a runner sends (`runner_control.json`'s `events`):
-/// each name, its measurements (integers, each `duration_ms` in
-/// milliseconds and each `system_time` in microseconds since the epoch on
-/// the runner's clock) and its metadata, in the roster's order.
-pub const EVENTS: [Roster; 5] = [
-    (
-        "engine.authority_entered",
-        &[],
-        &[("execution_id", Field::Text), ("reference", Field::Text)],
-    ),
-    (
-        "http.request",
-        &["duration_ms", "system_time"],
-        &[
-            ("entry_ref", Field::Text),
-            ("method", Field::Text),
-            ("hostname", Field::Text),
-            (
-                "status",
-                Field::StatusOrWords(&["response_too_large", "timeout", "error"]),
-            ),
-        ],
-    ),
-    (
-        "storage.call",
-        &["duration_ms"],
-        &[
-            ("entry_ref", Field::Text),
-            ("action", Field::Text),
-            ("status", Field::Words(OK_ERROR)),
-        ],
-    ),
-    (
-        "invoke.run",
-        &["duration_ms"],
-        &[("parent_execution_id", Field::Text)],
-    ),
-    (
-        "invoke.tool",
-        &["duration_ms"],
-        &[("parent_execution_id", Field::Text)],
-    ),
-];
-
 fn within_integer(value: u64, name: &'static str) -> Result<(), Invalid> {
     if value <= MAX_SAFE_INTEGER {
         Ok(())
@@ -579,9 +364,6 @@ pub fn decode(line: &[u8]) -> Result<Message, Refusal> {
     else {
         return Err(Refusal::UnknownType);
     };
-    if *name == "event" && line.len() > MAX_EVENT_LINE_BYTES {
-        return Err(Refusal::OversizeLine);
-    }
     let reader = Fields::of(object);
     reader.only(&[&["v", "type"], *fields].concat())?;
     match *name {
@@ -611,11 +393,10 @@ pub fn decode(line: &[u8]) -> Result<Message, Refusal> {
             execution_id: reader.id("execution_id")?,
             clean: reader.boolean("clean")?,
         }),
-        "exit" => Ok(Message::Exit {
+        _exit => Ok(Message::Exit {
             runner: reader.id("runner")?,
             open: open(&reader)?,
         }),
-        _event => event(&reader).map(Message::Event),
     }
 }
 
@@ -678,57 +459,6 @@ fn open(frame: &Fields<'_>) -> Result<Vec<String>, Refusal> {
     attempts.collect()
 }
 
-// An event: its name on the roster, then its measurements and its metadata,
-// each object's unknown members first, then each member in the roster's order.
-fn event(frame: &Fields<'_>) -> Result<Event, Refusal> {
-    let named = frame.string("name")?;
-    let Some((name, measured, described)) = EVENTS.iter().find(|(name, _, _)| *name == named)
-    else {
-        return Err(frame.invalid("name").into());
-    };
-    let measurements_of = frame.object("measurements")?;
-    measurements_of.only(measured)?;
-    let mut measurements = Vec::new();
-    for field in *measured {
-        measurements.push((
-            *field,
-            measurements_of.integer(field, 0..=MAX_SAFE_INTEGER)?,
-        ));
-    }
-    let metadata_of = frame.object("metadata")?;
-    let names: Vec<&str> = described.iter().map(|(name, _)| *name).collect();
-    metadata_of.only(&names)?;
-    let mut metadata = Vec::new();
-    for (field, kind) in *described {
-        metadata.push((*field, meta(&metadata_of, field, *kind)?));
-    }
-    Ok(Event {
-        name,
-        measurements,
-        metadata,
-    })
-}
-
-fn meta(metadata: &Fields<'_>, field: &str, kind: Field) -> Result<Meta, Refusal> {
-    match (kind, metadata.member(field)?) {
-        (Field::Text, Value::String(text)) if text.len() > MAX_EVENT_STRING_BYTES => {
-            Err(Refusal::Oversize(metadata.name(field)))
-        }
-        (Field::Text, Value::String(text)) => Ok(Meta::text(text)),
-        (Field::Words(words) | Field::StatusOrWords(words), Value::String(word)) => {
-            if words.contains(&word.as_str()) {
-                Ok(Meta::text(word))
-            } else {
-                Err(metadata.invalid(field).into())
-            }
-        }
-        (Field::StatusOrWords(_), Value::Number(_)) => {
-            Ok(Meta::Integer(metadata.integer(field, 100..=599)?))
-        }
-        _ => Err(metadata.wrong(field).into()),
-    }
-}
-
 // ============================================================================
 // The environment
 // ============================================================================
@@ -739,34 +469,13 @@ pub const RUNNER_ID: &str = "RUNTIME_RUNNER_ID";
 pub const SERVICE_ID: &str = "RUNTIME_SERVICE_ID";
 /// The boot of that worker service.
 pub const BOOT_ID: &str = "RUNTIME_BOOT_ID";
-/// The descriptor of the control channel: 3 when unset, 0 for standard
-/// input and output.
-pub const CONTROL_FD: &str = "RUNTIME_CONTROL_FD";
-/// The unix socket the test build's direct launcher names for the relay,
-/// in place of descriptor 4.
-pub const RELAY_SOCKET: &str = "RUNTIME_RELAY_SOCKET";
 
-/// The control descriptor when its variable is unset.
-pub const DEFAULT_CONTROL_FD: u32 = 3;
-/// The relay's descriptor when no socket is named.
-pub const RELAY_FD: u32 = 4;
-
-/// Where a runner's relay is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Relay {
-    Fd(u32),
-    Socket(String),
-}
-
-/// What a runner reads from its environment: who it is and where its two
-/// channels are.
+/// What a runner reads from its environment: who it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Environment {
     pub runner_id: String,
     pub service_id: String,
     pub boot: String,
-    pub control_fd: u32,
-    pub relay: Relay,
 }
 
 /// Why an environment does not start a runner, and the variable it names.
@@ -787,27 +496,19 @@ impl std::fmt::Display for EnvironmentRefusal {
 
 impl Environment {
     /// The runner an environment names, or the first refusal: the runner
-    /// id, then the service, the boot, the control descriptor and the relay
-    /// socket. A name it does not read is
+    /// id, then the service and the boot. A name it does not read is
     /// ignored; a value that is no text is malformed.
     pub fn read(
         variables: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> Result<Self, EnvironmentRefusal> {
         let variables: BTreeMap<OsString, OsString> = variables.into_iter().collect();
-        let get = |name: &'static str| match variables.get(&OsString::from(name)) {
-            None => Ok(None),
-            Some(value) => value
-                .to_str()
-                .map(Some)
-                .ok_or(EnvironmentRefusal::Malformed(name)),
-        };
-        let required = |name: &'static str| get(name)?.ok_or(EnvironmentRefusal::Missing(name));
         let identifier = |name: &'static str| {
-            let value = required(name)?;
-            if is_value(value) {
-                Ok(value.to_owned())
-            } else {
-                Err(EnvironmentRefusal::Malformed(name))
+            let value = variables
+                .get(&OsString::from(name))
+                .ok_or(EnvironmentRefusal::Missing(name))?;
+            match value.to_str() {
+                Some(value) if is_value(value) => Ok(value.to_owned()),
+                _ => Err(EnvironmentRefusal::Malformed(name)),
             }
         };
         let runner_id = identifier(RUNNER_ID)?;
@@ -816,27 +517,10 @@ impl Environment {
             return Err(EnvironmentRefusal::Malformed(SERVICE_ID));
         }
         let boot = identifier(BOOT_ID)?;
-        let control_fd = match get(CONTROL_FD)? {
-            None => DEFAULT_CONTROL_FD,
-            // A decimal with its sign, `-0` among them, that is no
-            // descriptor below zero.
-            Some(value) => value
-                .parse::<i64>()
-                .ok()
-                .and_then(|fd| u32::try_from(fd).ok())
-                .ok_or(EnvironmentRefusal::Malformed(CONTROL_FD))?,
-        };
-        let relay = match get(RELAY_SOCKET)? {
-            None => Relay::Fd(RELAY_FD),
-            Some(path) if is_normal_absolute(path) => Relay::Socket(path.to_owned()),
-            Some(_path) => return Err(EnvironmentRefusal::Malformed(RELAY_SOCKET)),
-        };
         Ok(Environment {
             runner_id,
             service_id,
             boot,
-            control_fd,
-            relay,
         })
     }
 }
@@ -849,18 +533,6 @@ fn is_service_id(text: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     })
-}
-
-/// An absolute path that names itself: no empty, `.` or `..` step, and no
-/// trailing slash but the root's.
-fn is_normal_absolute(path: &str) -> bool {
-    match path.strip_prefix('/') {
-        Some("") => true,
-        Some(rest) => rest
-            .split('/')
-            .all(|step| !step.is_empty() && step != "." && step != ".."),
-        None => false,
-    }
 }
 
 // ============================================================================
@@ -957,21 +629,14 @@ impl<R: tokio::io::AsyncRead + Unpin> Lines<R> {
     }
 }
 
-/// How many lines the runner's writing end holds before a sender waits:
-/// with an event's line at most `MAX_EVENT_LINE_BYTES`, what a guest's
-/// events can queue is bounded, and an attempt's close waits behind at
-/// most this many lines.
-pub const QUEUED_LINES: usize = 64;
+/// How many lines the runner's writing end holds before a sender waits.
+const QUEUED_LINES: usize = 64;
 
 /// The runner's writing end of its control channel: one task writes every
-/// line in the order sent, from a queue of at most `QUEUED_LINES`; a
-/// sender waits for room, so a guest whose calls cause events is paced by
-/// the service's reading of them, and an event is written only within the
-/// runner's events' budget, which its clones share.
+/// line in the order sent, from a queue of at most `QUEUED_LINES`.
 #[derive(Clone)]
 pub struct Writer {
-    lines: tokio::sync::mpsc::Sender<(Vec<u8>, Option<tokio::sync::oneshot::Sender<()>>)>,
-    budget: std::sync::Arc<std::sync::Mutex<Budget>>,
+    lines: tokio::sync::mpsc::Sender<(Vec<u8>, tokio::sync::oneshot::Sender<()>)>,
 }
 
 /// Why a message was not written.
@@ -981,8 +646,6 @@ pub enum Unwritten {
     Invalid(Invalid),
     /// The channel takes nothing more: its write failed, or it ended.
     Closed,
-    /// An event past the runner's events' budget, which is not written.
-    OverBudget,
 }
 
 impl Writer {
@@ -992,10 +655,8 @@ impl Writer {
         W: tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         use tokio::io::AsyncWriteExt as _;
-        let (lines, mut queue) = tokio::sync::mpsc::channel::<(
-            Vec<u8>,
-            Option<tokio::sync::oneshot::Sender<()>>,
-        )>(QUEUED_LINES);
+        let (lines, mut queue) =
+            tokio::sync::mpsc::channel::<(Vec<u8>, tokio::sync::oneshot::Sender<()>)>(QUEUED_LINES);
         tokio::spawn(async move {
             while let Some((line, written)) = queue.recv().await {
                 // A channel whose write failed takes nothing more: its
@@ -1003,33 +664,10 @@ impl Writer {
                 if writer.write_all(&line).await.is_err() || writer.flush().await.is_err() {
                     return;
                 }
-                if let Some(written) = written {
-                    let _ = written.send(());
-                }
+                let _ = written.send(());
             }
         });
-        Writer {
-            lines,
-            budget: std::sync::Arc::new(std::sync::Mutex::new(Budget::new())),
-        }
-    }
-
-    /// Send `event` once the queue has room, if the runner's events' budget
-    /// holds one: `OverBudget`, and nothing written, when it holds none.
-    pub async fn event(&self, event: Event) -> Result<(), Unwritten> {
-        let line = encode(&Message::Event(event)).map_err(Unwritten::Invalid)?;
-        let taken = self
-            .budget
-            .lock()
-            .expect("the events' budget")
-            .take(tokio::time::Instant::now());
-        if !taken {
-            return Err(Unwritten::OverBudget);
-        }
-        self.lines
-            .send((line, None))
-            .await
-            .map_err(|_| Unwritten::Closed)
+        Writer { lines }
     }
 
     /// Send `message` and wait until its line is written: `Closed` when the
@@ -1038,7 +676,7 @@ impl Writer {
         let line = encode(message).map_err(Unwritten::Invalid)?;
         let (written, done) = tokio::sync::oneshot::channel();
         self.lines
-            .send((line, Some(written)))
+            .send((line, written))
             .await
             .map_err(|_| Unwritten::Closed)?;
         done.await.map_err(|_| Unwritten::Closed)

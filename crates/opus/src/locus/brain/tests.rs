@@ -15,7 +15,7 @@ use super::command::{
     Block, Command, MAX_TOOLS_BYTES, Media, Post, Query, Tool, post_uuid, tools_bytes,
 };
 use super::event::{Account, Ending, Event, FailureKind, Native, Offer, Phase, Standing, Stop};
-use super::question::{FieldType, Format, Offered, OutcomeKind, QuestionKind, ToolKind};
+use super::question::{Offered, OutcomeKind, QuestionKind, ToolKind};
 use super::reason::reason;
 use super::value::{Id, MAX_VERSION_BYTES, program_version};
 use super::*;
@@ -84,8 +84,6 @@ fn every_section_is_read() {
         "kinds",
         "question_kinds",
         "option_kinds",
-        "field_types",
-        "formats",
         "outcomes",
         "native",
         "endings",
@@ -155,8 +153,6 @@ fn the_vocabularies_are_the_vectors() {
         "kinds": ToolKind,
         "question_kinds": QuestionKind,
         "option_kinds": Offered,
-        "field_types": FieldType,
-        "formats": Format,
         "outcomes": OutcomeKind,
         "endings": Ending,
         "accountings": super::event::Accounting,
@@ -368,7 +364,7 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
             ];
             (good, bad)
         }
-        "options" | "form" | "about" => (vec![], vec![json!(null), json!(1), json!([]), json!({})]),
+        "options" | "about" => (vec![], vec![json!(null), json!(1), json!([]), json!({})]),
         _ => panic!("no value of the type {of}"),
     };
     (good, [bad, vec![Value::Null]].concat())

@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// The pool's numbers are Prima.LocusPool's, by its vector file, which
-// names none the keeper does not hold.
-func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
+// The pool's numbers are the vector file's, which names none the keeper
+// does not hold.
+func TestThePoolsNumbersAreTheVectors(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "contracts", "vectors", "locus_pool.json"))
 	if err != nil {
 		t.Fatal(err)

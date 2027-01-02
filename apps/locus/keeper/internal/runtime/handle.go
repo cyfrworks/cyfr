@@ -114,8 +114,6 @@ type HandleOptions struct {
 	Command []string
 	// Owner hears what happens to it (HandleEvent); it must not block.
 	Owner func(HandleEvent)
-	// Events takes each operator event it forwards; it must not block.
-	Events func(*Opening, runnerwire.Event)
 	// Shared is what its relay has a part in with its service's others.
 	Shared *Shared
 	// WatchdogGrace is how far past an assignment's deadline it may hold
@@ -123,9 +121,6 @@ type HandleOptions struct {
 	WatchdogGrace time.Duration
 	// Log is the service's log.
 	Log Logger
-	// Clock is the monotonic clock its events' budget counts by, time.Now
-	// when nil.
-	Clock func() time.Time
 }
 
 // HandleEventKind is what a HandleEvent says.
@@ -266,11 +261,8 @@ type HandleInfo struct {
 
 // StartHandle starts the handle of the runner o names.
 func StartHandle(o HandleOptions) *Handle {
-	if o.Clock == nil {
-		o.Clock = time.Now
-	}
 	h := &Handle{id: o.ID, cmds: newMailbox[handleCmd](), done: make(chan struct{})}
-	s := &handleState{h: h, o: o, budget: float64(runnerwire.EventBurst), clockZero: o.Clock()}
+	s := &handleState{h: h, o: o}
 	go s.run()
 	return h
 }
@@ -368,7 +360,7 @@ type handleState struct {
 	pending   [][]byte // lines held until the channel attaches
 	waiting   []*assignCmd
 	athanor   string
-	opening   *Opening // the last work's, which its events are of
+	opening   *Opening // the last work's, which signs for its runner's keys
 	buffer    []byte
 	closed    bool
 	exited    *protocol.Exited
@@ -389,27 +381,14 @@ type handleState struct {
 	handed     int64
 	relayGiven atomic.Int64
 
-	// holds and heldLast are the executions of the subtree the runner holds
-	// and of the one it held last, whose events are its own, each with its
-	// attempt.
-	holds    map[string]string
-	heldLast map[string]string
+	// holds are the executions of the subtree the runner holds, each with
+	// its attempt.
+	holds map[string]string
 	// vouched is the key each execution it holds was vouched for with: an
 	// attempt has one.
 	vouched  map[string]string
-	holding  string // the root it holds, watched
 	watch    *time.Timer
 	watchFor string
-
-	// budget is the events its runner has left, counted at budgetAt: whole
-	// milliseconds of its clock since clockZero. Each reading is cut to its
-	// millisecond, never each gap, so no fraction of one is lost between
-	// readings.
-	budget    float64
-	budgetAt  int64
-	clockZero time.Time
-	unheld    int
-	over      int
 }
 
 type placeResult struct {
@@ -737,11 +716,9 @@ func (s *handleState) write(line []byte) error {
 // longest a subtree goes on, is released.
 func (s *handleState) hold(w Work) {
 	a := w.Assignment
-	s.saidDropped()
 	s.opening = w.Opening
 	s.holds = map[string]string{a.ExecutionID: a.Attempt}
 	s.vouched = map[string]string{}
-	s.holding = a.ExecutionID
 	s.stopWatch()
 	s.watch = time.NewTimer(watchDelay(a.Deadline, time.Now().UnixMilli(), s.o.WatchdogGrace))
 	s.watchFor = a.ExecutionID
@@ -961,8 +938,6 @@ func (s *handleState) lines() {
 // heard handles one frame the runner may send.
 func (s *handleState) heard(m runnerwire.Message) {
 	switch m := m.(type) {
-	case runnerwire.Event:
-		s.forwarded(m)
 	case runnerwire.Child:
 		s.notify(HandleEvent{Kind: RunnerMessage, Message: m})
 		s.joins(m)
@@ -1038,17 +1013,10 @@ func (s *handleState) vouches(m runnerwire.Recipient) {
 	}
 }
 
-// completed closes the subtree: its executions are the ones held last, so
-// its final events, which may follow the complete, are still its own.
+// completed closes the subtree the runner held.
 func (s *handleState) completed() {
 	s.stopWatch()
-	if s.holds == nil {
-		return
-	}
-	s.heldLast = s.holds
 	s.holds, s.vouched = nil, nil
-	s.holding = ""
-	s.saidDropped()
 }
 
 // endHold ends the watch with the runner's end, however it came.
@@ -1070,65 +1038,6 @@ func (s *handleState) logExit(exit protocol.Exited) {
 	case exit.Signal != nil && *exit.Signal == "SIGSYS":
 		s.o.Log.Error(SIGSYSLine, s.o.ID, exit.SpawnID, how)
 	}
-}
-
-// forwarded hands the forwarder an event every execution of which is of the
-// subtree held now or held last, one naming none only while a subtree is
-// held, while the runner's budget has an event left; any other is dropped
-// and counted. The subtree is checked before the budget, so an event not
-// the runner's spends none of it.
-func (s *handleState) forwarded(ev runnerwire.Event) {
-	if !s.heldEvent(ev) {
-		s.dropped(&s.unheld, "not of a subtree it holds")
-		return
-	}
-	now := s.o.Clock().Sub(s.clockZero).Milliseconds()
-	s.budget = min(float64(runnerwire.EventBurst),
-		s.budget+float64(now-s.budgetAt)*float64(runnerwire.EventsPerSecond)/1000)
-	s.budgetAt = now
-	if s.budget < 1 {
-		s.dropped(&s.over, fmt.Sprintf("past its budget of %d at once and %d a second",
-			runnerwire.EventBurst, runnerwire.EventsPerSecond))
-		return
-	}
-	s.budget--
-	if s.o.Events != nil {
-		s.o.Events(s.opening, ev)
-	}
-}
-
-func (s *handleState) heldEvent(ev runnerwire.Event) bool {
-	named := ev.Executions()
-	if len(named) == 0 {
-		return s.holds != nil
-	}
-	for _, e := range named {
-		_, holds := s.holds[e]
-		if _, held := s.heldLast[e]; !holds && !held {
-			return false
-		}
-	}
-	return true
-}
-
-// dropped counts one event dropped, logging the first since the count was
-// last said.
-func (s *handleState) dropped(count *int, why string) {
-	if s.unheld == 0 && s.over == 0 {
-		s.o.Log.Warn("runner %s: an event was dropped, %s; how many follows as its subtree begins or ends, or its handle does", s.o.ID, why)
-	}
-	*count++
-}
-
-// saidDropped says how many events were dropped, as a subtree begins and
-// ends and as the handle ends.
-func (s *handleState) saidDropped() {
-	if s.unheld == 0 && s.over == 0 {
-		return
-	}
-	s.o.Log.Warn("runner %s: %d of its events were dropped, %d not of a subtree it held and %d past its budget of %d at once and %d a second",
-		s.o.ID, s.unheld+s.over, s.unheld, s.over, runnerwire.EventBurst, runnerwire.EventsPerSecond)
-	s.unheld, s.over = 0, 0
 }
 
 // flushExited tells a held exit.
@@ -1166,7 +1075,6 @@ func (s *handleState) failed(r any) {
 		why = re.Error()
 	}
 	s.o.Log.Error("runner %s's handle failed (%s); the runner is released", s.o.ID, why)
-	s.saidDropped()
 	s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the runner's handle failed")})
 	if s.spawn != nil && !s.releasing {
 		s.releasing = true
@@ -1245,10 +1153,8 @@ func (s *handleState) relayEnded() {
 	s.handed = s.relayGiven.Load()
 }
 
-// end is the handle's ordinary end: what it holds is released and its
-// count of dropped events said.
+// end is the handle's ordinary end: what it holds is released.
 func (s *handleState) end() {
-	s.saidDropped()
 	s.stopWatch()
 	s.flushExited()
 	if s.relay != nil {

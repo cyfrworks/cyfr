@@ -31,8 +31,8 @@ use rustls::pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
 use rustls::server::ParsedCertificate;
 use rustls::version::TLS13;
 use rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, Error, PeerIncompatible, PeerMisbehaved,
-    RootCertStore, SignatureScheme,
+    AlertDescription, CertificateError, ClientConfig, DigitallySignedStruct, Error,
+    PeerIncompatible, PeerMisbehaved, RootCertStore, SignatureScheme,
 };
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -53,9 +53,9 @@ const COMMON_NAME: [u8; 5] = [0x06, 0x03, 0x55, 0x04, 0x03];
 /// What the public key info of an Ed25519 key says before its 32 bytes (RFC 8410).
 const ED25519: [u8; 10] = [0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
 
-/// Why nobody is reached where what answers speaks no TLS.
-const OTHER_VERSION: &str = "what it answers does not read, as of a Locus of another version. \
-                             Update the Locus first, and then this home";
+/// Why nobody is reached where what answers speaks no TLS, or not this protocol.
+const OTHER_RELEASE: &str = "it answers as a Locus of another release does. \
+                             Bring both to the same one, the Locus first";
 
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::aws_lc_rs::default_provider())
@@ -273,12 +273,15 @@ impl Dial {
             let its = why.get_ref().and_then(|its| its.downcast_ref());
             match its {
                 Some(Error::InvalidCertificate(its)) => NoLocus::Another(unproved(its)),
-                Some(Error::InvalidMessage(_)) => unreached(&OTHER_VERSION),
+                Some(
+                    Error::InvalidMessage(_)
+                    | Error::AlertReceived(AlertDescription::NoApplicationProtocol),
+                ) => unreached(&OTHER_RELEASE),
                 _ => unreached(&why),
             }
         })?;
         if stream.get_ref().1.alpn_protocol() != Some(protocol) {
-            return Err(unreached(&"it speaks another protocol"));
+            return Err(unreached(&OTHER_RELEASE));
         }
         Ok(stream)
     }

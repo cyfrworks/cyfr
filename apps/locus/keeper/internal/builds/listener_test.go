@@ -323,7 +323,7 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 			if places, drops := r.k.dropped(t, placing); len(places) != placing || len(drops) != placing {
 				t.Fatalf("the keeper was asked %d places and %d drops, want %d", len(places), len(drops), placing)
 			}
-			health := []byte(`{"version":4}`)
+			health := []byte(`{"version":5}`)
 			c.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.HealthRoute, len(health), health)))
 			if status, answer, _ := c.answer(); status != 200 {
 				t.Fatalf("the health request after the case was answered %d %s", status, answer)
@@ -925,14 +925,13 @@ func TestAHeaderThatDidNotVerifyKeepsNoNonce(t *testing.T) {
 }
 
 // A refused request's log line names its operation and its class, and
-// nothing the request carried: no athanor, nonce, path or body
-// (plan 17.1, stated difference S4).
+// nothing the request carried: no athanor, nonce, path or body.
 func TestARefusedRequestsLogLineNamesItsClassAndNothingItCarried(t *testing.T) {
 	r := startService(t, nil, nil)
 	body := rustBody("ath_carried", time.Minute)
 	_, _ = post(t, r.addr, builderprotocol.BuildRoute, body, r.header(body, "n_carried")+"x")
 	_, _ = post(t, r.addr, "/locus/v1/carried?x=carried", body)
-	_, _ = post(t, r.addr, builderprotocol.HealthRoute, []byte(`{"version":4,"carried":1}`))
+	_, _ = post(t, r.addr, builderprotocol.HealthRoute, []byte(`{"version":5,"carried":1}`))
 	want := []string{"warn a build request refused: unauthorized", "warn a request on no route refused: malformed",
 		"warn a health request refused: malformed"}
 	got := r.log.all()

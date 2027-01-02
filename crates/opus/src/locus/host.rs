@@ -438,7 +438,7 @@ async fn report(
 ) -> Result<(), Untold> {
     let body = body(exchange).await?;
     let reported = match read_call(callback, &body) {
-        Ok(args) => opus.host_report(locus, callback, &args).await,
+        Ok(args) => opus.host_report(locus, &args).await,
         Err(why) => Err(why.name()),
     };
     let told = match reported {

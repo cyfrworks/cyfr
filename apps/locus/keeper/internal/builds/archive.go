@@ -282,16 +282,15 @@ func checksummed(h []byte) bool {
 	return ok && v == sum
 }
 
-// octal reads a numeric field: the field up to its first NUL, trimmed of the
-// whitespace Elixir's String.trim/1 trims, then Integer.parse/2 in base 8,
-// which takes one optional sign and at least one octal digit and must take
-// the whole, its value at least 0. A field in base 256 is none.
+// octal reads a numeric field: the field up to its first NUL, the white space
+// around it aside, as one optional sign and at least one octal digit and nothing
+// else, its value at least 0. A field in base 256 is none.
 func octal(field []byte) (uint64, bool) {
 	digits := string(field)
 	if i := strings.IndexByte(digits, 0); i >= 0 {
 		digits = digits[:i]
 	}
-	digits = trimElixir(digits)
+	digits = strings.TrimSpace(digits)
 	negative := false
 	if digits != "" && (digits[0] == '+' || digits[0] == '-') {
 		negative = digits[0] == '-'
@@ -313,38 +312,6 @@ func octal(field []byte) (uint64, bool) {
 		return 0, false
 	}
 	return v, true
-}
-
-// elixirSpace is the whitespace Elixir's String.trim/1 trims, as Elixir
-// 1.20 answers it, code point by code point: Unicode's White_Space, the
-// set Go's unicode.IsSpace answers too. It is written out so the reader
-// rests on no other package's set, and a test holds it to Elixir's
-// answer.
-var elixirSpace = []rune{
-	'\t', '\n', '\v', '\f', '\r', ' ', 0x85, 0xA0, 0x1680,
-	0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A,
-	0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
-}
-
-// trimElixir is s with the leading and trailing whitespace Elixir trims
-// removed, each a whole UTF-8 character: a byte that begins none stops the
-// trim, as it stops Elixir's.
-func trimElixir(s string) string {
-	for s != "" {
-		r, n := utf8.DecodeRuneInString(s)
-		if r == utf8.RuneError && n <= 1 || !slices.Contains(elixirSpace, r) {
-			break
-		}
-		s = s[n:]
-	}
-	for s != "" {
-		r, n := utf8.DecodeLastRuneInString(s)
-		if r == utf8.RuneError && n <= 1 || !slices.Contains(elixirSpace, r) {
-			break
-		}
-		s = s[:len(s)-n]
-	}
-	return s
 }
 
 // nameOf is an entry's name: ustar names a file as its prefix, a slash and

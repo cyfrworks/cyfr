@@ -32,7 +32,7 @@ exactly its members.
   itself is the next work's.
 - A post while a prompt runs is `later`, and a close cancels the turn, which
   the program is told, and ends the program.
-- A session not there is `gone`; a forget deletes that session alone.
+- A session not there is `gone`.
 - Nothing of the program's standard error, its folder or its sign-in reaches
   a line of the driver's, and on a terminal the program runs unchanged.
 - The image holds cyfr-grok as cyfr-acp under its name.
@@ -215,7 +215,7 @@ def main():
 
         # ————— CYFR's tool, in two sessions at once —————
         b = Driver(c, "brain-beside")
-        second = started(b)["session"]
+        started(b)
         work(b, "trn_b")
         asks = [(driver, post(driver, name, "read notes", until="ask")) for driver, name in ((d, "trn_1"), (b, "trn_b"))]
         for driver, got in asks:
@@ -284,19 +284,13 @@ def main():
                "it keeps the instructions it began with, and the start's own lead the prompt in their place", words)
         expect("led by []" in said(post(d, "trn_3", "hello")), "they are handed once")
 
-        # ————— gone, and forget —————
+        # ————— a session that is not there —————
         g = Driver(c, "brain-gone")
         g.expect("hello", "another process says hello")
         g.send({"t": "start", "gen": 7, "session": str(uuid.uuid4()), "config": {}})
         g.expect("gone", "a session that is not there is gone")
         seen += g.lines
         g.close()
-        expect({first, second} <= kept(c), "both sessions are kept (a positive control)")
-        d.send({"t": "forget", "id": "obx_1", "session": first})
-        expect(d.expect("refused", "the running session is not forgotten")["id"] == "obx_1", "by its id")
-        d.send({"t": "forget", "id": "obx_2", "session": second})
-        expect(d.expect("forgot", "forget is answered") == {"t": "forgot", "id": "obx_2", "session": second}, "by its id and the session")
-        expect(kept(c) == {first}, "the program deleted that session alone")
         seen += d.lines
         d.close()
 

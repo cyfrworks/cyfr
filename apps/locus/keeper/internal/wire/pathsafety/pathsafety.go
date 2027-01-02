@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package pathsafety is Prima.PathSafety's relative-path contract in Go
-// (Prima.PathSafety.validate_relative_path/1), which the builds wire holds
-// every source and output path to. Prima's module is the one definition;
-// contracts/vectors/locus_builds.json's paths hold this package to it.
+// Package pathsafety is what the builds wire holds every source and output
+// path to. contracts/vectors/locus_builds.json's paths hold this package to
+// it.
 //
 // A path is refused, in this order:
 //   - AbsolutePath: it begins with "/";
@@ -32,8 +31,7 @@ const (
 	MaxPathBytes = 1024
 )
 
-// Refusal is why a path is refused: Prima.PathSafety's refusal, by its
-// atom's name.
+// Refusal is why a path is refused, as the vectors name it.
 type Refusal string
 
 const (
@@ -96,10 +94,9 @@ func segment(s string) Refusal {
 	return ""
 }
 
-// decoded is s percent-decoded again and again until a pass changes
-// nothing, as Prima decodes it with URI.decode/1: "%" and two hexadecimal
-// digits, in either case, is that byte, and a "%" without them is kept as
-// it is and the scan goes on after it.
+// decoded is s percent-decoded again and again until a pass changes nothing:
+// "%" and two hexadecimal digits, in either case, is that byte, and a "%"
+// without them is kept as it is and the scan goes on after it.
 func decoded(s string) string {
 	for {
 		d := decodeOnce(s)

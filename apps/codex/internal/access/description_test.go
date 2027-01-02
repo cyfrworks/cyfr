@@ -675,29 +675,6 @@ func TestTheStatusesCyfrdEndsWithAreItsOwn(t *testing.T) {
 	}
 }
 
-// A home dials Locus's roles where its image has them.
-func TestLocusIsDialedAtItsOwnPorts(t *testing.T) {
-	var vector struct {
-		Roles []struct {
-			Name string
-			Port int
-		}
-	}
-	if err := json.Unmarshal(repotest.Vector(t, "locus_roles.json"), &vector); err != nil {
-		t.Fatal(err)
-	}
-	here := map[string]int{"runtime": runtimePort, "builds": buildsPort, "backends": backendsPort}
-	for _, role := range vector.Roles {
-		if here[role.Name] != role.Port {
-			t.Errorf("the %s is at %d, and dialed at %d", role.Name, role.Port, here[role.Name])
-		}
-		delete(here, role.Name)
-	}
-	if len(here) != 0 {
-		t.Errorf("no role is at %v", here)
-	}
-}
-
 // Every step at which cyfrd may find a database unread is one that is read here,
 // by its own source, so that none it says is taken for a fault of another kind.
 func TestEveryStepCyfrdNamesIsRead(t *testing.T) {

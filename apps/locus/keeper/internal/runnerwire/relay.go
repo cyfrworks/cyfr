@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -38,19 +39,17 @@ const (
 	// margin.
 	MaxFrameBytes = 8 << 20
 	// InitialCredit is the credit a fetch starts with, 1 MiB, the most of a
-	// fetch's body its runner holds unread beside its head
-	// (Prima.RunnerRelay.initial_credit/0).
+	// fetch's body its runner holds unread beside its head.
 	InitialCredit = 1 << 20
-	// MaxHeaders, MaxHeaderNameBytes and MaxHeaderValueBytes bound a
-	// fetch's head, its request's and its answer's: Prima.AttachedRequest's
-	// bounds, wherever a head travels.
+	// MaxHeaders, MaxHeaderNameBytes and MaxHeaderValueBytes bound a fetch's
+	// head, its request's and its answer's: an attached request's bounds,
+	// wherever a head travels.
 	MaxHeaders          = 128
 	MaxHeaderNameBytes  = 256
 	MaxHeaderValueBytes = 8192
 	// MaxPathBytes is the longest path and query a pinned fetch names.
 	MaxPathBytes = 8192
-	// MaxURLBytes is the longest URL an attached fetch names
-	// (Prima.AttachedRequest.max_url_bytes/0).
+	// MaxURLBytes is the longest URL an attached fetch names.
 	MaxURLBytes = 8192
 	// MaxCalls is the most host calls of a runner a service carries
 	// unanswered at once, and MaxFetches the most fetches open, each until
@@ -109,8 +108,7 @@ const (
 	KindAttachedRefusal Kind = "attached_refusal"
 )
 
-// Kinds are the frame kinds in the order Prima.RunnerRelay documents
-// them, a fresh list each call.
+// Kinds are the frame kinds, a fresh list each call.
 func Kinds() []Kind {
 	return []Kind{KindHostCall, KindHostAnswer, KindFetch, KindFetchChunk, KindFetchEnd, KindCredit, KindClose,
 		KindAttachedFrame, KindAttachedRefusal, KindFetchMore, KindFetchBody}
@@ -120,18 +118,16 @@ func Kinds() []Kind {
 // "" for no kind.
 func (k Kind) Sender() Side { return kinds[k].sender }
 
-// Ops are the host API callbacks a host_call names
-// (Prima.RunnerRelay.ops/0): every callback but attached_fetch, which a
-// service posts for an attached fetch, and the service's own reports,
-// runner_exited and report_events; a fresh list each call.
+// Ops are the host API callbacks a host_call names: every callback but
+// attached_fetch, which a service posts for an attached fetch, and the
+// service's own report, runner_exited; a fresh list each call.
 func Ops() []string {
 	return []string{"attach", "renew", "complete", "fail", "push_deltas", "oauth_token", "take_rate",
 		"fetch_artifact", "storage", "admit_child", "tool_call", "record_denial", "release_child", "egress_pin",
 		"question_ask", "question_wait", "secret_get"}
 }
 
-// Purposes are the purposes an attached fetch names
-// (Prima.AttachedRequest.purposes/0), a fresh list each call.
+// Purposes are the purposes an attached fetch names, a fresh list each call.
 func Purposes() []string { return []string{"fetch", "stream"} }
 
 // Frame is one relay frame: its Kind, the Attempt it acts for, its Seq,
@@ -208,8 +204,7 @@ func (f Frame) String() string {
 // Format writes String under every verb.
 func (f Frame) Format(s fmt.State, _ rune) { io.WriteString(s, f.String()) }
 
-// relayValue is the type of a frame's member, as Prima.RunnerRelay's
-// member types name them.
+// relayValue is the type of a frame's member.
 type relayValue int
 
 const (
@@ -447,9 +442,8 @@ var ErrSide = errors.New("a channel's side is runner or service")
 // fetch open.
 var ErrOpen = errors.New("a call or a fetch is open on the channel")
 
-// NewChannel is the channel as side opens it, carrying the assigned
-// attempt (Prima.RunnerRelay.new/2); an attempt that is no id is
-// invalid_field attempt.
+// NewChannel is the channel as side opens it, carrying the assigned attempt;
+// an attempt that is no id is invalid_field attempt.
 func NewChannel(side Side, attempt string) (*Channel, error) {
 	if side != Runner && side != Service {
 		return nil, ErrSide
@@ -461,8 +455,8 @@ func NewChannel(side Side, attempt string) (*Channel, error) {
 		fetches: map[uint64]fetchState{}}, nil
 }
 
-// Admit has the channel carry attempt too: another attempt of the
-// runner's subtree (Prima.RunnerRelay.admit/2).
+// Admit has the channel carry attempt too: another attempt of the runner's
+// subtree.
 func (c *Channel) Admit(attempt string) error {
 	if !macenvelope.Text(attempt) {
 		return refuse(InvalidField, "attempt")
@@ -486,24 +480,23 @@ func (c *Channel) Rebind(attempt string) error {
 	return nil
 }
 
-// Credit is what the service may still send of the fetch re's answer,
-// and false for a fetch that is not open (Prima.RunnerRelay.credit/2).
+// Credit is what the service may still send of the fetch re's answer, and
+// false for a fetch that is not open.
 func (c *Channel) Credit(re uint64) (uint64, bool) {
 	fetch, open := c.fetches[re]
 	return fetch.credit, open
 }
 
-// Encode is f's bytes as the next frame this side sends, its length and
-// its JSON, numbered with the side's next seq (Prima.RunnerRelay.encode/2).
-// Its refusal changes nothing: of a kind, unknown_kind or, for one this
-// side does not send, wrong_direction; of a member another kind carries,
-// unknown_field; of a member outside its type or bound, its attempt
-// first, invalid_field; of a frame whose JSON passes MaxFrameBytes,
-// frame_too_large. All of those are the caller's own data. A frame the
-// channel's state does not take is refused as Decode refuses it:
-// unknown_attempt, unknown_reference, wrong_answer, or credit_exceeded
-// for a chunk or an attached frame past the fetch's credit, which a
-// service sends once the runner grants more.
+// Encode is f's bytes as the next frame this side sends, its length and its
+// JSON, numbered with the side's next seq. Its refusal changes nothing: of a
+// kind, unknown_kind or, for one this side does not send, wrong_direction; of
+// a member another kind carries, unknown_field; of a member outside its type
+// or bound, its attempt first, invalid_field; of a frame whose JSON passes
+// MaxFrameBytes, frame_too_large. All of those are the caller's own data. A
+// frame the channel's state does not take is refused as Decode refuses it:
+// unknown_attempt, unknown_reference, wrong_answer, or credit_exceeded for a
+// chunk or an attached frame past the fetch's credit, which a service sends
+// once the runner grants more.
 func (c *Channel) Encode(f Frame) ([]byte, error) {
 	spec, known := kinds[f.Kind]
 	if !known {
@@ -559,21 +552,19 @@ func carries(members []relayMember, name string) bool {
 	return false
 }
 
-// Decode is the complete frames at the head of buffer, in order, and the
-// bytes after them, which wait for more and are buffer's own; or the
-// first reason the channel closes (Prima.RunnerRelay.decode/2), in this
-// order: frame_too_large, as soon as a length is in; malformed;
-// bad_version; unknown_kind; wrong_direction; the first unknown member by
-// name; per member, attempt, seq, then the kind's in order, missing_field,
-// wrong_type, invalid_field, or body_too_large for a body past
+// Decode is the complete frames at the head of buffer, in order, and the bytes
+// after them, which wait for more and are buffer's own; or the first reason
+// the channel closes, in this order: frame_too_large, as soon as a length is
+// in; malformed; bad_version; unknown_kind; wrong_direction; the first unknown
+// member by name; per member, attempt, seq, then the kind's in order,
+// missing_field, wrong_type, invalid_field, or body_too_large for a body past
 // MaxBodyBytes; out_of_order; then what the channel's state takes:
-// unknown_attempt, unknown_reference, wrong_answer, invalid_field status
-// for a chunk's head out of place, and credit_exceeded. A fetch naming a
-// connection is an attached fetch, so a pin beside it is an unknown
-// member; any other is a pinned fetch, so one without its pin misses it.
-// The channel is at fault on a refusal, and nothing after it is read:
-// the channel is closed, its state after the frames before the refused
-// one not to be read.
+// unknown_attempt, unknown_reference, wrong_answer, invalid_field status for a
+// chunk's head out of place, and credit_exceeded. A fetch naming a connection
+// is an attached fetch, so a pin beside it is an unknown member; any other is
+// a pinned fetch, so one without its pin misses it. The channel is at fault on
+// a refusal, and nothing after it is read: the channel is closed, its state
+// after the frames before the refused one not to be read.
 func (c *Channel) Decode(buffer []byte) ([]Frame, []byte, error) {
 	var frames []Frame
 	for len(buffer) >= 4 {
@@ -796,13 +787,13 @@ func valid(t relayValue, s string) bool {
 	case attemptValue:
 		return macenvelope.Text(s)
 	case opValue:
-		return word(Ops(), s)
+		return slices.Contains(Ops(), s)
 	case signedHeaderValue:
 		return len(s) <= workerauth.MaxCallHeaderBytes && printable(s, 0x20, 0x7e)
 	case pinValue:
 		return pinned.ValidID(s)
 	case methodValue:
-		return word(network.Methods(), s)
+		return slices.Contains(network.Methods(), s)
 	case pathValue:
 		return len(s) <= MaxPathBytes && strings.HasPrefix(s, "/") && (s == "/" || printable(s[1:], 0x21, 0x7e))
 	case callIDValue:
@@ -810,7 +801,7 @@ func valid(t relayValue, s string) bool {
 	case connectionValue:
 		return codeLike(s, 31, "-_")
 	case purposeValue:
-		return word(Purposes(), s)
+		return slices.Contains(Purposes(), s)
 	case urlValue:
 		if len(s) > MaxURLBytes || !printable(s, 0x21, 0x7e) {
 			return false
@@ -839,9 +830,8 @@ func codeLike(s string, most int, also string) bool {
 	return true
 }
 
-// validCallID is whether s is a call id (Prima.AttachedRequest's
-// valid_call_id?/1): 16 bytes as unpadded base64url, spelled exactly as
-// encoding those bytes spells them.
+// validCallID is whether s is a call id: 16 bytes as unpadded base64url,
+// spelled exactly as encoding those bytes spells them.
 func validCallID(s string) bool {
 	if len(s) != 22 {
 		return false
@@ -1037,11 +1027,11 @@ func (c *Channel) open(f *Frame) (fetchState, error) {
 // Code is a code a fetch_end or a close names, with what it means.
 type Code struct{ Code, Why string }
 
-// FetchEndCodes are every code a service ends a fetch with, in order,
-// each with what it means (Prima.RunnerRelay.fetch_end_codes/0): a fetch
-// naming another code ended for the transport's own failure, which that code
-// names: of a connection that was never made (econnrefused, ehostunreach,
-// enetunreach), or after the request was sent. A fresh list each call.
+// FetchEndCodes are every code a service ends a fetch with, in order, each
+// with what it means: a fetch naming another code ended for the transport's
+// own failure, which that code names: of a connection that was never made
+// (econnrefused, ehostunreach, enetunreach), or after the request was sent. A
+// fresh list each call.
 func FetchEndCodes() []Code {
 	codes := []Code{
 		{"timeout", "the attempt's deadline or the node's timeout passed before the answer ended"},
@@ -1074,10 +1064,9 @@ func pinWhys() []string {
 	return append(pinned.Refusals(), "unavailable", "lost", "elsewhere", "expired")
 }
 
-// CloseCodes are every code a channel closes with, in order, each with
-// what it means (Prima.RunnerRelay.close_codes/0): the decoder's
-// refusals, the end of the channel's work, and a service's own refusals
-// of a runner's frame. A fresh list each call.
+// CloseCodes are every code a channel closes with, in order, each with what it
+// means: the decoder's refusals, the end of the channel's work, and a
+// service's own refusals of a runner's frame. A fresh list each call.
 func CloseCodes() []Code {
 	return []Code{
 		{string(FrameTooLarge), "a frame's length is past max_frame_bytes"},
@@ -1108,9 +1097,9 @@ func CloseCodes() []Code {
 	}
 }
 
-// CloseCode is the code a close carries for r (Prima.RunnerRelay's
-// close_code/1): its reason's own name, or malformed for a refusal of a
-// member; false for a reason no channel closes with.
+// CloseCode is the code a close carries for r: its reason's own name, or
+// malformed for a refusal of a member; false for a reason no channel closes
+// with.
 func CloseCode(r Refusal) (string, bool) {
 	if r.Reason.names() {
 		return string(Malformed), true
@@ -1123,14 +1112,13 @@ func CloseCode(r Refusal) (string, bool) {
 	return "", false
 }
 
-// PinCode is the code a service ends a fetch with when its own ask for
-// the fetch's pin got none, for why (Prima.RunnerRelay.pin_code/1): a
-// refusal pinned.Refusals names, unavailable or lost (CYFR's answer),
-// elsewhere (a pin naming another target than the request's) or expired
-// (the runner's pin past its expires_at when its fetch arrived). Any
-// other why is a lost answer, pin_lost.
+// PinCode is the code a service ends a fetch with when its own ask for the
+// fetch's pin got none, for why: a refusal pinned.Refusals names, unavailable
+// or lost (CYFR's answer), elsewhere (a pin naming another target than the
+// request's) or expired (the runner's pin past its expires_at when its fetch
+// arrived). Any other why is a lost answer, pin_lost.
 func PinCode(why string) string {
-	if word(pinWhys(), why) {
+	if slices.Contains(pinWhys(), why) {
 		return "pin_" + why
 	}
 	return "pin_lost"
@@ -1139,5 +1127,5 @@ func PinCode(why string) string {
 // PinWhy is the why PinCode names code for, and false for another code.
 func PinWhy(code string) (string, bool) {
 	why, isPin := strings.CutPrefix(code, "pin_")
-	return why, isPin && word(pinWhys(), why)
+	return why, isPin && slices.Contains(pinWhys(), why)
 }

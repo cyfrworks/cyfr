@@ -102,7 +102,6 @@ type fields struct {
 	AthanorID     string            `json:"athanor_id"`
 	Language      string            `json:"language"`
 	TargetType    string            `json:"target_type"`
-	Resolve       bool              `json:"resolve"`
 	Deadline      json.Number       `json:"deadline"`
 	Sources       map[string]string `json:"sources" wire:"optional"`
 	SourcesCount  *int              `json:"sources_count"`
@@ -224,9 +223,8 @@ func load(t *testing.T) vectors {
 	return v
 }
 
-// Every synthesis in the vector makes its digest's text, so Go makes the
-// bytes Elixir made from the same grammar, the listener's, the client's
-// and the log's among them.
+// Every synthesis in the vector makes its digest's text, the listener's, the
+// client's and the log's among them.
 func TestEverySynthesisMakesItsDigest(t *testing.T) {
 	var v struct {
 		InvalidRequests json.RawMessage `json:"invalid_requests"`
@@ -478,7 +476,6 @@ func TestEveryAcceptedHeaderVerifies(t *testing.T) {
 // their count and digest.
 type read struct {
 	AthanorID, Language, TargetType string
-	Resolve                         bool
 	Deadline                        string
 	Count                           int
 	Sources                         map[string]string
@@ -488,8 +485,8 @@ type read struct {
 
 func compareRead(t *testing.T, name string, got Request, f fields) {
 	t.Helper()
-	want := read{AthanorID: f.AthanorID, Language: f.Language, TargetType: f.TargetType, Resolve: f.Resolve, Deadline: f.Deadline.String(), Libraries: f.Libraries}
-	have := read{AthanorID: got.AthanorID, Language: got.Language, TargetType: got.TargetType, Resolve: got.Resolve, Deadline: got.Deadline, Count: len(got.Sources)}
+	want := read{AthanorID: f.AthanorID, Language: f.Language, TargetType: f.TargetType, Deadline: f.Deadline.String(), Libraries: f.Libraries}
+	have := read{AthanorID: got.AthanorID, Language: got.Language, TargetType: got.TargetType, Deadline: got.Deadline, Count: len(got.Sources)}
 	for _, l := range got.Libraries {
 		h := sha256.Sum256(l.Wasm)
 		if "sha256:"+hex.EncodeToString(h[:]) != l.Digest {
@@ -926,7 +923,7 @@ func TestEverySentenceIsTheVectors(t *testing.T) {
 }
 
 // Each maximal subpart of an ill-formed sequence is one U+FFFD, as
-// Unicode's practice and Elixir's String.replace_invalid/1 replace them.
+// Unicode's practice has it.
 func TestReplaceInvalidReplacesEachMaximalSubpart(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
 		{"a cut sequence, a letter and two lone bytes", "\xE2\x82\x41\xFF\xFF", "�A��"},

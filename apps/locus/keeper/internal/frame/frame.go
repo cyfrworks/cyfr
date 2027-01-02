@@ -31,7 +31,7 @@ const (
 	// client closes the backend's reading side.
 	StreamControl byte = 4
 	// StreamRelay carries the bytes of a relay space's relay, the
-	// socket on the backend's file descriptor 4 (Prima.RunnerRelay frames),
+	// socket on the backend's file descriptor 4 (package runnerwire's frames),
 	// in both directions; only a spawn of a relay pool has this
 	// stream. The relay sends nothing on it, its end frame included, until
 	// the client has sent on it first, so a client that never uses the

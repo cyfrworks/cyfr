@@ -5,10 +5,11 @@
 //! guarded call is asked about, the answers that stand, and who has them.
 
 use prima::confirm::Reference;
+use prima::file::MAX_PATH_BYTES;
 use prima::identity::grammar::Home as Address;
 use prima::teller::CredentialKind;
 use sanctum::authority::StandingKind;
-use sanctum::cards::{MAX_PATH_BYTES, StorageAction, WRITE_NOT_SHOWN, Withdrawal};
+use sanctum::cards::{StorageAction, WRITE_NOT_SHOWN, Withdrawal};
 use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
 use sanctum::testing::{
@@ -2905,15 +2906,30 @@ async fn an_answer_ends_with_the_credential_it_was_given_for() {
     let mut narrowed = a_key("Key", "api_key", KEY, 2);
     narrowed["destination"]["paths"] = json!(["/v1"]);
     home.stores(&me, narrowed.clone()).await;
-    assert_eq!(answers_kept(&home.sanctum, person).await, 1);
+    // Nobody reads that something is always allowed which isn't.
+    assert!(home.stands(&me).await.is_empty());
     home.asked_and(&me, line(), "allow_always").await;
     assert!(is_allowed(&home.checks(line()).await));
     assert_eq!(home.stands(&me).await.len(), 1);
     // Replaced, for the same requests.
     narrowed["revision"] = json!(3);
     home.stores(&me, narrowed).await;
-    let card = asked_card(home.checks(line()).await);
     assert_eq!(answers_kept(&home.sanctum, person).await, 0);
+    home.asked_and(&me, line(), "allow_always").await;
+    // Called something else it is the same, and narrowed where it stands it
+    // isn't.
+    answer(
+        home.update(&me, json!({ "entry": KEY, "name": "Mine" }))
+            .await,
+    );
+    assert!(is_allowed(&home.checks(line()).await));
+    let mut narrower = a_key("Key", "api_key", KEY, 4)["destination"].take();
+    narrower["paths"] = json!(["/v1/chat"]);
+    home.seals();
+    let narrower = json!({ "entry": KEY, "destination": narrower });
+    answer(home.update(&me, narrower).await);
+    assert!(home.stands(&me).await.is_empty());
+    let card = asked_card(home.checks(line()).await);
     answer(home.says(&me, card, "deny").await);
 
     // Another that fits is another question while this one is answered for:
@@ -3021,6 +3037,53 @@ async fn leave_for_one_use_of_what_is_shared_is_for_the_credential_it_was() {
     assert!(home.offered(person_of(&him), share).await.is_some());
     home.asked_and(&him, line(4), "allow_once").await;
     assert!(is_allowed(&home.checks(line(4)).await));
+}
+
+/// What is always allowed with a credential that is shared ends as its owner
+/// narrows or replaces it, for whoever they share it with too: nobody reads that
+/// something is always allowed which isn't. An *Always allow* on a card that asked
+/// about it as it was leaves nothing either, and the next is asked about anew.
+#[tokio::test]
+async fn what_is_always_allowed_ends_for_whoever_it_is_shared_with_too() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let key = |revision| {
+        let mut key = a_key("Key", "api_key", KEY, revision);
+        key["destination"]["paths"] = json!(["/v1"]);
+        key
+    };
+    home.stores(&me, key(1)).await;
+    home.lends_key(person_of(&me), KEY, json!({ "everyone": {} }))
+        .await;
+    let line = |of: &Caller, number| asks(of, number, "code", credential("openai"));
+    for of in [&me, &him] {
+        home.asked_and(of, line(of, 1), "allow_always").await;
+        assert!(is_allowed(&home.checks(line(of, 2)).await));
+        assert_eq!(home.stands(of).await.len(), 1);
+    }
+    home.stores(&me, key(2)).await;
+    for of in [&me, &him] {
+        assert!(home.stands(of).await.is_empty());
+    }
+
+    let mut waiting = Vec::new();
+    for of in [&me, &him] {
+        waiting.push((of, asked_card(home.checks(line(of, 3)).await)));
+    }
+    let mut narrower = key(3)["destination"].take();
+    narrower["paths"] = json!(["/v1/chat"]);
+    home.seals();
+    let narrower = json!({ "entry": KEY, "destination": narrower });
+    answer(home.update(&me, narrower).await);
+    for (of, card) in waiting {
+        answer(home.says(of, card, "allow_always").await);
+        assert!(home.stands(of).await.is_empty());
+        home.asked_and(of, line(of, 4), "allow_always").await;
+        assert!(is_allowed(&home.checks(line(of, 5)).await));
+        assert_eq!(home.stands(of).await.len(), 1);
+    }
 }
 
 /// A card that waits for leave to use a credential ends with it, whether it is

@@ -91,7 +91,7 @@ func available(ctx context.Context, language string) (bool, error) {
 			}
 			return false, err
 		}
-		info, err := os.Stat(trimElixir(string(out)))
+		info, err := os.Stat(strings.TrimSpace(string(out)))
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}

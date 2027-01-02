@@ -45,6 +45,7 @@ pub enum Why {
 }
 
 impl Why {
+    #[cfg(feature = "testkit")]
     pub const fn name(self) -> &'static str {
         match self {
             Self::NotJson => "not_json",
@@ -308,16 +309,6 @@ named! {
         Run = "run",
         /// In bytes, at a terminal of its own.
         Terminal = "terminal",
-    }
-}
-
-named! {
-    /// What becomes of a kept home.
-    HomeChange {
-        /// It is empty again.
-        Reset = "reset",
-        /// It is gone.
-        Retire = "retire",
     }
 }
 
@@ -650,9 +641,6 @@ impl fmt::Debug for Environment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sync {
     pub of: OwnerEpoch,
-    /// The most memory its athanor's processes hold together, or none but
-    /// what there is.
-    pub athanor_memory_bytes: Option<u64>,
     pub lease_ms: u64,
     /// How long a process nobody speaks to is left running.
     pub idle_ms: u64,
@@ -668,10 +656,8 @@ pub enum Control {
         generation: u64,
         opening: String,
     },
-    /// Every owner but these is let go.
-    Reconcile {
-        keep: Vec<OwnerEpoch>,
-    },
+    /// Every owner of the home is let go.
+    Reconcile,
     Sync(Sync),
     Renew {
         lease_ms: u64,
@@ -685,15 +671,13 @@ pub enum Control {
         /// What the home drew for this question alone.
         nonce: DrawnId,
     },
-    /// Changes one kept home, ending what runs in it.
-    Home {
-        change: HomeChange,
+    /// Takes one kept home away, ending what runs in it.
+    RetireHome {
         athanor: String,
         home_id: String,
-        athanor_memory_bytes: Option<u64>,
     },
-    /// Asks for every kept home there is.
-    Homes,
+    /// Asks for every disk there is, and the kept homes on it.
+    Disks,
     /// Removes a person's disk, and every home on it.
     RemoveDisk {
         athanor: String,
@@ -709,13 +693,13 @@ impl Control {
     pub const fn operation(&self) -> Operation {
         match self {
             Self::Hello { .. } => Operation::Hello,
-            Self::Reconcile { .. } => Operation::Reconcile,
+            Self::Reconcile => Operation::Reconcile,
             Self::Sync(_) => Operation::Sync,
             Self::Renew { .. } => Operation::Renew,
             Self::Release { .. } => Operation::Release,
             Self::Status { .. } => Operation::Status,
-            Self::Home { .. } => Operation::Home,
-            Self::Homes => Operation::Homes,
+            Self::RetireHome { .. } => Operation::RetireHome,
+            Self::Disks => Operation::Disks,
             Self::RemoveDisk { .. } => Operation::RemoveDisk,
         }
     }
@@ -730,13 +714,11 @@ impl Control {
                 written.put("g", (*generation).into());
                 written.put("cyfr_boot", opening.as_str().into());
             }
-            Self::Reconcile { keep } => written.put("keep", owners(keep)),
+            Self::Reconcile | Self::Disks => {}
             Self::Sync(sync) => {
                 let programs = sync.programs.iter().map(Program::to_json);
                 written.put("owner", Value::Object(sync.of.owner.members()));
                 written.put("e", sync.of.epoch.into());
-                let ceiling = sync.athanor_memory_bytes.map(Value::from);
-                written.may("athanor_memory_bytes", ceiling);
                 written.put("lease_ms", sync.lease_ms.into());
                 written.put("idle_ms", sync.idle_ms.into());
                 written.put("programs", Value::List(programs.collect()));
@@ -753,19 +735,10 @@ impl Control {
                 let owners = owners.iter().map(|it| Value::Object(it.members()));
                 written.put("owners", Value::List(owners.collect()));
             }
-            Self::Home {
-                change,
-                athanor,
-                home_id,
-                athanor_memory_bytes,
-            } => {
-                written.put("op", change.name().into());
+            Self::RetireHome { athanor, home_id } => {
                 written.put("athanor", athanor.as_str().into());
                 written.put("home_id", home_id.as_str().into());
-                let ceiling = athanor_memory_bytes.map(Value::from);
-                written.may("athanor_memory_bytes", ceiling);
             }
-            Self::Homes => {}
             Self::RemoveDisk { athanor } => written.put("athanor", athanor.as_str().into()),
         }
         written.end()
@@ -776,6 +749,7 @@ impl Control {
         written(self.to_json(), MAX_CONTROL_BYTES, CONTROL, Self::of)
     }
 
+    #[cfg(feature = "testkit")]
     pub fn read(body: &[u8]) -> Read<Self> {
         Self::of(&document(body, MAX_CONTROL_BYTES, CONTROL)?)
     }
@@ -785,7 +759,6 @@ impl Control {
         let exactly = |names: &[&'static str], optional: &[&'static str]| {
             fields.exactly(&[&["version", "type"], names].concat(), optional)
         };
-        let ceiling = |fields: Fields<'_>| fields.may("athanor_memory_bytes", positive);
         Ok(match operation {
             Operation::Hello => {
                 exactly(&["g", "cyfr_boot"], &[])?;
@@ -795,20 +768,16 @@ impl Control {
                 }
             }
             Operation::Reconcile => {
-                exactly(&["keep"], &[])?;
-                Self::Reconcile {
-                    keep: each(fields.list("keep")?, OwnerEpoch::of)?,
-                }
+                exactly(&[], &[])?;
+                Self::Reconcile
             }
             Operation::Sync => {
                 let names = ["owner", "e", "lease_ms", "idle_ms", "programs"];
-                exactly(&names, &["athanor_memory_bytes", ENVIRONMENT, SEALED])?;
+                exactly(&names, &[ENVIRONMENT, SEALED])?;
                 let owner = fields.field("owner", Some).and_then(Owner::of)?;
-                let athanor_memory_bytes = ceiling(fields)?;
                 let epoch = fields.field("e", positive)?;
                 Self::Sync(Sync {
                     of: OwnerEpoch { owner, epoch },
-                    athanor_memory_bytes,
                     lease_ms: fields.period("lease_ms", MAX_LEASE_MS)?,
                     idle_ms: fields.period("idle_ms", MAX_IDLE_MS)?,
                     programs: programs(fields.list("programs")?)?,
@@ -839,18 +808,16 @@ impl Control {
                     nonce: fields.field("nonce", drawn)?,
                 }
             }
-            Operation::Home => {
-                exactly(&["op", "athanor", "home_id"], &["athanor_memory_bytes"])?;
-                Self::Home {
-                    change: fields.field("op", HomeChange::read)?,
+            Operation::RetireHome => {
+                exactly(&["athanor", "home_id"], &[])?;
+                Self::RetireHome {
                     athanor: fields.field("athanor", signed)?,
                     home_id: fields.field("home_id", home_id)?,
-                    athanor_memory_bytes: ceiling(fields)?,
                 }
             }
-            Operation::Homes => {
+            Operation::Disks => {
                 exactly(&[], &[])?;
-                Self::Homes
+                Self::Disks
             }
             _ => {
                 exactly(&["athanor"], &[])?;
@@ -1160,6 +1127,7 @@ impl Session {
         written(self.to_json(), MAX_SESSION_BYTES, SESSION, Self::of)
     }
 
+    #[cfg(feature = "testkit")]
     pub fn read(body: &[u8]) -> Read<Self> {
         Self::of(&document(body, MAX_SESSION_BYTES, SESSION)?)
     }
@@ -1339,6 +1307,7 @@ impl Close {
         written(self.to_json(), MAX_CONTROL_BYTES, CONTROL, Self::of)
     }
 
+    #[cfg(feature = "testkit")]
     pub fn read(body: &[u8]) -> Read<Self> {
         Self::of(&document(body, MAX_CONTROL_BYTES, CONTROL)?)
     }
@@ -1356,12 +1325,8 @@ impl Close {
     }
 }
 
-/// What asks the service whether it is there, and what it answers so: its
-/// version and nothing else.
-pub fn health_body() -> String {
-    json::write(&Written::of([("version", VERSION.into())]).end())
-}
-
+/// What asks the service whether it is there: its version and nothing else.
+#[cfg(feature = "testkit")]
 pub fn read_health(body: &[u8]) -> Read<()> {
     let value = document(body, super::MAX_HEALTH_BYTES, "health")?;
     Fields::of_body(&value)?

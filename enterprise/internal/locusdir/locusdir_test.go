@@ -492,30 +492,3 @@ func TestAHostIsAnAddressOrAName(t *testing.T) {
 		}
 	}
 }
-
-// Every home dials the Locus's roles where its image has them.
-func TestTheLocusIsDialedAtItsOwnPorts(t *testing.T) {
-	text, err := os.ReadFile("../../../contracts/vectors/locus_roles.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var vectors struct {
-		Roles []struct {
-			Name string
-			Port int
-		}
-	}
-	if err := json.Unmarshal(text, &vectors); err != nil {
-		t.Fatal(err)
-	}
-	here := map[string]int{"runtime": runtimePort, "builds": buildsPort, "backends": backendsPort}
-	for _, role := range vectors.Roles {
-		if here[role.Name] != role.Port {
-			t.Errorf("the %s is at %d, and dialed at %d", role.Name, role.Port, here[role.Name])
-		}
-		delete(here, role.Name)
-	}
-	if len(here) != 0 {
-		t.Errorf("no role is at %v", here)
-	}
-}
