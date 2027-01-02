@@ -2,6 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 use super::*;
+use crate::locus::host_api;
 use crate::testkit::{hex, integer, text, unhex, vectors};
 
 type Json = serde_json::Value;
