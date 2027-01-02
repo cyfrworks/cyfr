@@ -535,11 +535,11 @@ fn it_shows_how_files_are_looked_through_and_changed() {
         ]
     );
     for (entry, function, input) in &shown {
-        assert_eq!(entry, "r:local.files:1.1.0");
+        assert_eq!(entry, "r:local.files:1.1.1");
         assert_eq!(misfit(entry, function, input), None);
     }
     // The control: another name, and one that is left out.
-    let files = "r:local.files:1.1.0";
+    let files = "r:local.files:1.1.1";
     for input in [
         serde_json::json!({ "path": "data/" }),
         serde_json::json!({ "pattern": "Ana", "base-path": "data/" }),
