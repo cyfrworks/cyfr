@@ -491,7 +491,14 @@ async function freeName({ kernel }: Pick<Ground, "kernel">, title: string, taken
  * one is added, called `called`, who has the role by themselves where they are the first. Resolves to whether it is so.
  */
 export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain, called: string): Promise<boolean> {
-  const { members, aqua } = (await kernel.call("crew.list", {})).crew;
+  const { aqua, ...first } = (await kernel.call("crew.list", {})).crew;
+  // Whoever uses it may stand on any page of the crew.
+  const members = [...first.members];
+  for (let after = first.next; after !== undefined; ) {
+    const { crew } = await kernel.call("crew.list", { after });
+    members.push(...crew.members);
+    after = crew.next;
+  }
   const makes = async (name: string) => "made" in (await kernel.call("crew.make_aqua", { name, ...(aqua.is !== undefined && { was: aqua.is }) }));
   const there = members.find((one) => !one.retired && JSON.stringify(one.brain) === JSON.stringify(brain));
   if (there) return there.name === aqua.is || makes(there.name);
