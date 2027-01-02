@@ -515,8 +515,14 @@ fn a_first_admission_is_said_as_the_contract_has_it() {
     };
     let home_key = HomeKey::parse(word(7)["home_key"].as_str().unwrap()).unwrap();
 
-    // Up to the press, by whatever the home asks then.
-    let begun = |asks: &Case| {
+    // All of it, or as far as the word that stands in the place of one of the home's, with
+    // what comes of that.
+    let walks = |other: Option<&Case>| -> Vec<Out> {
+        let is_other = |nth: usize| other.is_some_and(|it| it["step"] == nth);
+        let heard = |nth: usize| match other.filter(|_| is_other(nth)) {
+            Some(other) => other["message"].to_string(),
+            None => word(nth).to_string(),
+        };
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::new(bytes(&own["seed"]), watch.clone()));
         let known = Known {
@@ -527,12 +533,12 @@ fn a_first_admission_is_said_as_the_contract_has_it() {
         let mut channel = Channel::new(Some(known), draw);
         let keys = signed_in(&holder, &watch);
         let (home, directory, first) = (home(), directory(), first());
-        let device = Device {
+        let mut device = Device {
             keys: &keys,
             home: &home,
             directory: &directory,
             name: &first.display_name,
-            is_somebodys: true,
+            is_somebodys: false,
         };
         let says = |out: Vec<Out>, nth: usize| {
             let [Out::Send(Text(said))] = &out[..] else {
@@ -547,34 +553,47 @@ fn a_first_admission_is_said_as_the_contract_has_it() {
             assert_eq!(said, wanted);
         };
         let met = FakeHome::new(home.clone(), holder.key()).met(0);
-        let hears = |it: &Case| it.to_string();
         assert_eq!(channel.start(first.admission, &device, 0), [Out::Look]);
         channel.looked(Some(Ok(directory.clone())), &device, 0);
         says(channel.opened(met, &device, 0), 0);
-        says(channel.text(&hears(word(1)), &device, 0), 2);
-        let waits = channel.text(&hears(word(3)), &device, 0);
+        says(channel.text(&heard(1), &device, 0), 2);
+        let waits = channel.text(&heard(3), &device, 0);
+        if is_other(3) {
+            return waits;
+        }
         assert!(
             matches!(waits[..], [Out::Door(Door::Waits(_))]),
             "{waits:?}"
         );
         says(channel.asks_to_confirm(&device, 0), 4);
-        let out = channel.text(&hears(asks), &device, 0);
-        let is_asked = matches!(out[..], [Out::Confirm(_)]);
-        if is_asked {
-            says(channel.confirmed((*answer).clone(), &device, 0), 6);
-            let out = channel.text(&hears(word(7)), &device, 0);
-            let is_in = |it: &Out| matches!(it, Out::Door(Door::Admitted(_)));
-            assert!(out.iter().any(is_in), "{out:?}");
+        let asked = channel.text(&heard(5), &device, 0);
+        if is_other(5) {
+            return asked;
         }
-        is_asked
+        assert!(matches!(asked[..], [Out::Confirm(_)]), "{asked:?}");
+        // What they signed says who they are, before the home hears of it.
+        device.is_somebodys = true;
+        says(channel.confirmed((*answer).clone(), &device, 0), 6);
+        channel.text(&heard(7), &device, 0)
     };
-    assert!(begun(word(5)));
+    let all = walks(None);
+    let is_in = |it: &Out| matches!(it, Out::Door(Door::Admitted(_)));
+    assert!(all.iter().any(is_in), "{all:?}");
     let others = refused.iter().filter(|it| it["by"] == "glass");
-    let others: Vec<&Case> = others.collect();
-    assert_eq!(others.len(), 3);
+    let mut words = 0;
     for other in others {
-        assert!(!begun(&other["message"]), "{}", other["name"]);
+        let (out, name) = (walks(Some(other)), &other["name"]);
+        let is_asked = out.iter().any(|it| matches!(it, Out::Confirm(_)));
+        assert!(!is_asked && !out.iter().any(is_in), "{name}: {out:?}");
+        let is_left = out == [Out::Leave, Out::Door(Door::Unusable)];
+        assert_eq!(
+            is_left,
+            other["error"] == "unknown_person",
+            "{name}: {out:?}"
+        );
+        words += 1;
     }
+    assert_eq!(words, 5);
 }
 
 /// What lets a new person in is used up by their passkey's word alone, so every hello

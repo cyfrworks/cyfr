@@ -713,20 +713,25 @@ fn a_request_that_is_over_is_waited_for_no_more() {
     }
 }
 
-/// It is over when it is, with nothing else going on.
+/// It is over when it is, with nothing else going on: as it says itself, and where the
+/// home's clock is ahead no later than a request lasts.
 #[test]
 fn a_request_is_over_when_its_time_is() {
-    let mut app = App::waits_for_carol();
-    app.presses_confirm();
-    app.page_opened();
-    let over = app.now().steady + LIFETIME_MS;
-    while app.now().steady < over {
-        assert_eq!(app.passkey(), json!({"opened": {}}));
-        let due = app.homes.due(app.now()).expect("it ends");
-        assert!(due <= over, "{due} and not {over}");
-        app.pass(due.saturating_sub(app.now().steady).max(1));
+    for (says, lasts) in [(1_000, 1_000), (2 * LIFETIME_MS, LIFETIME_MS)] {
+        let mut app = App::waits_for_carol();
+        app.carol().is_mute = true;
+        app.presses_confirm();
+        app.has_them_sign("carol", says);
+        app.page_opened();
+        let over = app.now().steady + lasts;
+        while app.now().steady < over {
+            assert_eq!(app.passkey(), json!({"opened": {}}));
+            let due = app.homes.due(app.now()).expect("it ends");
+            assert!(due <= over, "{due} and not {over}");
+            app.pass(due.saturating_sub(app.now().steady).max(1));
+        }
+        assert_eq!(app.passkey(), json!({"over": {}}));
     }
-    assert_eq!(app.passkey(), json!({"over": {}}));
 }
 
 /// A home may let the device in while its person is at the browser still: what

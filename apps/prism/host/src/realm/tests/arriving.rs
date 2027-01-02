@@ -106,6 +106,20 @@ fn a_home_that_says_who_is_here_is_left() {
     }
 }
 
+/// Whoever goes on without the home that they gave is before none: what was shown goes
+/// with the list, whatever had shown it.
+#[test]
+fn what_is_shown_goes_with_the_first_home() {
+    let mut app = new(false);
+    app.adds(CAROL);
+    let (now, mut acts) = (app.now(), Vec::new());
+    app.homes.switch(&origin("carol"), now, &mut acts);
+    app.done(acts);
+    assert_eq!(app.homes.shown(), Some(&origin("carol")));
+    act(&mut app, "sign_in");
+    assert!(app.homes.homes.is_empty() && app.homes.shown().is_none());
+}
+
 fn act_of_sign_in(app: &mut App, name: &str) {
     app.submits(&json!({"page": "sign_in", "act": {name: {}}}));
 }
