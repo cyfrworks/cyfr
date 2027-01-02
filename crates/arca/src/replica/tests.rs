@@ -688,6 +688,17 @@ fn history(seed: u64, waits: u64) -> (u32, u32, bool) {
     (had, taken, both)
 }
 
+/// Whoever takes a home over waits for longer than this opening goes on, and
+/// whoever opens it on the same machine for as long as its lease stands.
+#[test]
+fn an_opening_stops_when_the_vector_says() {
+    let vector = Vector::read();
+    let bounds = vector.0.get("bounds").unwrap();
+    let ms = |name| bounds.get(name).and_then(Value::as_integer);
+    assert_eq!(ms("stops_ms"), Some(DEADLINE_MS));
+    assert_eq!(ms("lease_ms"), Some(crate::lease::LEASE_MS));
+}
+
 /// Whatever is lost, unheard of or late, there is no moment at which two nodes
 /// have one home.
 #[cfg(feature = "testkit")]

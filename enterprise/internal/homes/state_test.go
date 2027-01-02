@@ -248,6 +248,28 @@ func TestAHomesUsersAreNumbersThatAreUsers(t *testing.T) {
 	}
 }
 
+// What a home and its teller hold to by themselves, the node counts on.
+func TestTheBoundsOfAHomeAreItsOwn(t *testing.T) {
+	of := func(vector, section, name string) int64 {
+		text, err := os.ReadFile("../../../contracts/vectors/" + vector)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var whole map[string]json.RawMessage
+		var bounds map[string]int64
+		if err := errors.Join(json.Unmarshal(text, &whole), json.Unmarshal(whole[section], &bounds)); err != nil {
+			t.Fatal(err)
+		}
+		return bounds[name]
+	}
+	if is := of("replica_wire.json", "bounds", "lease_ms"); is != leaseFor.Milliseconds() {
+		t.Errorf("a home's lease stands for %d ms, and %s here", is, leaseFor)
+	}
+	if is := of("teller_transfer.json", "limits", "bundle_bytes"); is != mostBundle {
+		t.Errorf("a teller's bundle spans %d bytes at the most, and %d here", is, mostBundle)
+	}
+}
+
 // Whatever a Locus runs is a user of this machine's too, by the same number.
 func TestNoHomesUserIsOneThatALocusGives(t *testing.T) {
 	text, err := os.ReadFile("../../../contracts/vectors/locus_roles.json")

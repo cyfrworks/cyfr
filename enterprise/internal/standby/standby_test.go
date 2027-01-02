@@ -166,12 +166,12 @@ func TestAHomeIsTakenOverByTheNodeThatStoodBy(t *testing.T) {
 	}
 }
 
-// The usual time is the 15 seconds that a home goes on for without its claim, and
-// 5 more, where nobody says otherwise.
-func TestAClaimHasToStandForTwentySeconds(t *testing.T) {
+// Where nobody says otherwise, a claim has to stand for as long as everybody waits who takes
+// a home over.
+func TestAClaimHasToStandForTheTimeOfAll(t *testing.T) {
 	t.Parallel()
 	_, a, _, _ := two(t)
-	if replica.SilentFor != 20*time.Second || a.Silent != replica.SilentFor {
+	if a.Silent != replica.SilentFor {
 		t.Errorf("it has to stand for %s, and for %s", replica.SilentFor, a.Silent)
 	}
 }

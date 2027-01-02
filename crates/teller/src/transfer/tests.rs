@@ -429,6 +429,8 @@ fn no_more_is_sealed_or_opened_than_the_limit() {
     let vectors = vectors();
     let limits = vectors.section("limits");
     assert_eq!(integer(&limits["plaintext_bytes"]), 2 * 1024 * 1024);
+    let carried = usize::try_from(integer(&limits["bundle_bytes"])).unwrap();
+    assert_eq!(carried, bundle::MAX_BYTES);
     let limit = usize::try_from(integer(&limits["plaintext_bytes"])).unwrap();
     let one = usize::try_from(MAX_FILE_BYTES).unwrap();
     let to = vectors.section("import_key")["key"].clone();
