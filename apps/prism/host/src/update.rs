@@ -21,7 +21,7 @@ use semver::Version;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::release::is_one;
+use crate::release::{is_one, named};
 
 const RELEASES: &str = "https://api.github.com/repos/cyfrworks/cyfr/releases";
 /// Where a person finds each release of the app.
@@ -175,9 +175,9 @@ impl Listing {
     /// Each release that is out, with whether it is no pre-release.
     fn releases(&self) -> impl Iterator<Item = (bool, Version, &Listed)> {
         self.listed.iter().filter_map(|it| {
-            let version = Version::parse(&it.tag_name).ok()?;
+            let version = named(&it.tag_name)?;
             let is_whole = !it.prerelease && version.pre.is_empty();
-            (is_one(&version) && !it.draft).then_some((is_whole, version, it))
+            (!it.draft).then_some((is_whole, version, it))
         })
     }
 

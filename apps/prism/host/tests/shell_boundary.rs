@@ -408,7 +408,11 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "shell",
             "build-dependencies",
             "",
-            &["prism-host +default", "tauri-build"],
+            &[
+                "prism-host +default",
+                "tauri-build",
+                "toml +parse +serde +std",
+            ],
         ),
     ];
     let manifest = workspace("Cargo.toml");
@@ -817,6 +821,7 @@ fn the_shell_carries_out_what_the_host_decides() {
         assert!(!source.contains("tauri_plugin_opener::Builder"), "{file}");
         assert!(!source.contains("plugin(tauri_plugin_dialog"), "{file}");
     }
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.toml");
-    assert!(prism_host::release::declared(&text(&tree)).is_some());
+    let tree = toml_of(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.toml"));
+    let version = tree["workspace"]["package"]["version"].as_str().unwrap();
+    assert!(prism_host::release::named(version).is_some());
 }
