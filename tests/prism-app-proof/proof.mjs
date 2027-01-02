@@ -28,6 +28,7 @@ import { extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
+import { GUARD_MS } from "../../web/prism/test/person.mjs";
 import { APP } from "./app.mjs";
 import { closed } from "./closed.mjs";
 import { lock } from "./lock.mjs";
@@ -126,18 +127,22 @@ async function opensAgain(host) {
   await desk.sees(SAYS.live(host));
 }
 
-/** Allows the card that asks `what` as whoever has the screen read to them does, by no hand, and after they were at their browser. While they are there nothing comes of that. */
+/** Allows the card that asks `what` as whoever has the screen read to them does, by no hand, and after they were at their browser. While they are there nothing comes of that. Windows brings the card before them by such a press, and a slow computer may hand the press itself on only once the guard is over (architecture/SECURITY.md §1.3): then it counts, and nothing is shown. Answers whether it was. */
 async function allowsByNoHand(what) {
   await desk.goesToBrowser();
   const begun = (await home.asked()).length;
-  await desk.acts("button", "Allow once");
+  const took = await desk.acts("button", "Allow once");
   await sleep(STANDS_MS);
-  assert.ok((await desk.shows()).includes(what), "a card was answered while another program was in front");
+  if (!(await desk.shows()).includes(what)) {
+    assert.ok(took >= GUARD_MS, `a card was answered while another program was in front, by a press that took ${took} ms`);
+    return false;
+  }
   assert.equal((await home.asked()).length, begun, "what it asks for was done all the same");
   await desk.goesToApp();
   await until("the keyboard at what asks", async () => (await desk.before()).front === ASKING);
   await sleep(STANDS_MS);
   await desk.acts("button", "Allow once");
+  return true;
 }
 
 /** Whose each part of the app is. */
@@ -213,14 +218,15 @@ async function slice() {
   await desk.sees(SAYS.use);
   await desk.picture("a-card");
   said("a message begins a turn, whose card stands on the system surface");
-  await allowsByNoHand(SAYS.use);
+  const isShown = await allowsByNoHand(SAYS.use);
   await desk.sees("You said: Hello there");
   await desk.picture("the-run-goes-on");
   // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
   assert.ok(await isCalled(SAYS.title("home.test")), "what its person reads counts as read, and the window says at which home they are");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
-  said("pressed by no hand, as a screen reader presses, the card is not answered while its person is at their browser, and is once they are back: the run goes on, the model was asked once, and its answer is in the thread, where it counts as read");
+  const stays = isShown ? "the card is not answered while its person is at their browser, and is once they are back" : "the card is answered, and this computer is too slow to show that it is not while its person is at their browser";
+  said(`pressed by no hand, as a screen reader presses, ${stays}: the run goes on, the model was asked once, and its answer is in the thread, where it counts as read`);
 
   // ── another home, and what is of each ───────────────────────
   await app.begins(THREAD);

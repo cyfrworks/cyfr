@@ -14,6 +14,7 @@ import { appendFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { until } from "./waits.mjs";
 import { run } from "../slice-proof/stack.mjs";
 import * as beside from "./beside.mjs";
@@ -107,10 +108,10 @@ const WINDOWS = {
     const program = join(scratch, "hand", "hand.exe");
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
     const isRunning = async () => (await text(run("tasklist", ["/fi", "imagename eq prism.exe", "/nh"]))).includes("prism.exe");
-    /** They go to the window of `program`, which they were at before the one that is in front, as the keyboard goes there. */
-    const goesTo = (program) => until(`${program} in front`, async () => {
+    /** They go to the window of `program` by Alt and Tab, one window further each time: a single Tab goes back and forth between the last two. */
+    const goesTo = (program, tabs = 0) => until(`${program} in front`, async () => {
       if ((await desk.before()).front.startsWith(`${program}:`)) return true;
-      await desk.keys("alt+Tab");
+      await desk.keys(`alt${"+Tab".repeat(++tabs)}`);
       await wait(500);
       return false;
     });
@@ -157,7 +158,7 @@ const WINDOWS = {
         await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator\\NarratorHome", "/v", "AutoStart", "/t", "REG_DWORD", "/d", 0, "/f"]);
         await run("cmd", ["/c", "start", "", join(process.env.SystemRoot, "System32", "Narrator.exe")], { stdio: "ignore" });
         try {
-          await until("Narrator", () => hand("is read"));
+          await until("Narrator", () => hand("is read"), OPEN_MS);
           // It takes the keys a while after it says that it is there, and what is new of it may be said before them first.
           await wait(NARRATOR_MS);
           if ((await hand("shows", "ShellHost")).includes("Narrator updates")) await hand("presses", "ShellHost", "button", "Close");
