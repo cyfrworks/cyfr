@@ -55,6 +55,15 @@ pub(super) async fn puts_by(
     standing: Option<StandingId>,
     (thread, tiles, read): (impl Into<Named>, Value, ScopeSet),
 ) -> Result<Vec<(TileId, String, u64)>, String> {
+    puts_told(home, standing, (thread, tiles, read)).await.0
+}
+
+/// The same, and what the turn that is told of it has read by that.
+async fn puts_told(
+    home: &Home,
+    standing: Option<StandingId>,
+    (thread, tiles, read): (impl Into<Named>, Value, ScopeSet),
+) -> (Result<Vec<(TileId, String, u64)>, String>, ScopeSet) {
     let (thread, args) = (thread.into().0, json!({ "tiles": tiles }).to_string());
     let by = (me(), TurnId::mint(1, [3; 10]), standing);
     let put = home
@@ -535,6 +544,61 @@ async fn whoever_lists_tiles_has_read_what_they_were_written_from() {
     );
     let refused = refused.await.map(drop).unwrap_err();
     assert!(refused.read().contains(&ScopeId::Shared(shared)));
+}
+
+/// Whatever putting tiles comes to says something of the thread, and of each tile
+/// that was named or that one is inside of: whoever is told has read what those
+/// were written from, whether it was done, refused or stale.
+#[tokio::test]
+async fn whoever_puts_tiles_has_read_what_those_it_names_were_written_from() {
+    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let home = home(Scripted::default());
+    let (thread, shared) = (home.say("k1", "Hi").await, people().thread);
+    let note = json!([{ "tile_kind": "note", "title": "A" }]);
+    let from = || ScopeSet::from_iter([lent]);
+    let a = puts_from(&home, thread, note.clone(), from())
+        .await
+        .unwrap()[0]
+        .0;
+    let puts = async |thread: ThreadRef, tiles: Value| {
+        puts_told(&home, None, (thread, tiles, ScopeSet::new())).await
+    };
+    let new = |named: &str, inside: Value| json!({ "as": named, "tile_kind": "note", "title": "New", "inside": inside });
+    let here = ThreadRef::Own(thread);
+    let both = ScopeSet::from_iter([own, lent]);
+    let (put, read) = puts(here, note.clone()).await;
+    assert!(put.is_ok());
+    assert_eq!(read, ScopeSet::from_iter([own]));
+    for (tiles, came) in [
+        (
+            json!([{ "tile": a, "base": 7, "title": "Z" }]),
+            Err("0: stale at 1"),
+        ),
+        (json!([{ "tile": a, "base": 1, "title": "Z" }]), Ok(())),
+        (json!([new("x", json!(a))]), Ok(())),
+        (
+            json!([{ "tile": a, "base": 2, "inside": a }]),
+            Err("0: tile_loops"),
+        ),
+    ] {
+        let (put, read) = puts(here, tiles.clone()).await;
+        assert_eq!(put.map(drop), came.map_err(ToOwned::to_owned), "{tiles}");
+        assert_eq!(read, both, "{tiles}");
+    }
+    // One that is new is between them.
+    let gone = json!([dismissal(&home, thread, a).await]);
+    revisions(acts(&home, me(), thread, gone).await);
+    let chain = json!([new("x", json!("y")), new("y", json!(a))]);
+    let (put, read) = puts(here, chain).await;
+    assert_eq!(put.unwrap_err(), "0: tile_dismissed");
+    assert_eq!(read, both);
+
+    // In a shared thread, that there is no such tile is said of that.
+    let unknown = json!([{ "tile": a, "base": 1, "title": "Z" }]);
+    let (put, read) = puts(ThreadRef::Shared(shared), unknown).await;
+    assert_eq!(put.unwrap_err(), "0: tile_not_found");
+    assert_eq!(read, ScopeSet::from_iter([ScopeId::Shared(shared)]));
 }
 
 /// A page says that there is more: whoever is told that has read what the next

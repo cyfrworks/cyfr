@@ -1561,7 +1561,7 @@ fn found<const N: usize>(
 }
 
 /// What a brain is told of the tiles it put.
-fn put_down(call: &CallId, put: Put) -> TurnEvent {
+fn put_down(call: &CallId, (put, read): (Put, ScopeSet)) -> TurnEvent {
     let at = |at: usize| Value::from(at as u64);
     match put {
         Put::Done(tiles) => {
@@ -1572,13 +1572,13 @@ fn put_down(call: &CallId, put: Put) -> TurnEvent {
                     ("revision", it.revision.into()),
                 ])
             });
-            done(call, "put", [("tiles", Value::List(tiles.collect()))])
+            let tiles = Value::List(tiles.collect());
+            found(call, read, "put", [("tiles", tiles)])
         }
         Put::Stale {
             at: entry,
             tile,
             revision,
-            read,
         } => found(
             call,
             read,
@@ -1589,11 +1589,7 @@ fn put_down(call: &CallId, put: Put) -> TurnEvent {
                 ("revision", revision.into()),
             ],
         ),
-        Put::Refused {
-            at: entry,
-            why,
-            read,
-        } => found(
+        Put::Refused { at: entry, why } => found(
             call,
             read,
             "refused",
