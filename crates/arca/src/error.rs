@@ -11,7 +11,8 @@ use prima::{Class, Reason, Refusal};
 pub enum StoreError {
     /// This opening no longer holds the home's lease.
     NotOwner,
-    /// The transaction ran past its time and was rolled back.
+    /// A statement of the transaction was stopped for its time, or it was not
+    /// at its end by the longest time one may take. It was rolled back.
     Timeout,
     /// The disk is full, or the file could not be written.
     Unavailable,
@@ -45,11 +46,13 @@ impl fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-/// What a transaction that ran past its time is refused for.
+/// What a transaction is refused for whose time ran out.
 const RAN_OVER: Reason = Reason::new("store_timeout");
 
-/// Whether `why` is of a transaction that ran past its time. It was undone, and
-/// so the same may be asked for again.
+/// Whether `why` is of a transaction that was refused for its time: a
+/// statement of it still ran when that statement's time was up, or it was not
+/// at its end by the longest time one may take. One that only came to its end
+/// late is not refused. It was undone, and so the same may be asked for again.
 pub fn ran_over(why: &Refusal) -> bool {
     why.reason == RAN_OVER
 }

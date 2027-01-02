@@ -157,7 +157,7 @@ fn stays_open(turn: &Turn<'_>, shell: &Shell, label: &str) -> bool {
         return true;
     }
     match shell.closes(label == SYSTEM, crate::tray::seen(app)) {
-        Closes::Ends => shell.quits(By::Desktop(None)),
+        Closes::Ends => false,
         // What is said first comes before them by that press, and is no news to them.
         Closes::Held => true,
         // The application's is only out of sight, with its page as it is.

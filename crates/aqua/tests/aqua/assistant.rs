@@ -15,6 +15,7 @@ use aqua::ops::{
     ThreadUpdateAnswer, TileAct, TileActAnswer, TileHandlers,
 };
 use aqua::ports::{Capture, Fences};
+use aqua::testkit::FIRST;
 use aqua::testkit::{delivers, recovers};
 use arca::{AthanorRead, Delivery, Lane, OutboxRecord, ScopedTx as _};
 use opus::RunState;
@@ -150,10 +151,10 @@ async fn a_person_keeps_threads_for_work_and_with_their_crew() {
     assert_eq!(refused, Class::NotFound);
 }
 
-async fn crew(home: &Home) -> Vec<aqua::ops::crew::Member> {
-    let CrewListAnswer::Crew { members, .. } =
+async fn crew(home: &Home) -> (aqua::ops::crew::Aqua, Vec<aqua::ops::crew::Member>) {
+    let CrewListAnswer::Crew { aqua, members, .. } =
         op!(home, CrewHandlers::list, CrewList, "c", json!({}));
-    members
+    (aqua, members)
 }
 
 #[tokio::test]
@@ -161,42 +162,52 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
     let script = Scripted::default().then(ended(&says("Ahoy.")));
     let home = home(script);
     // Before anything is written, their Aqua is as it ships.
-    let aqua = &crew(&home).await[0];
+    let (aqua, _) = crew(&home).await;
     assert_eq!(
-        (aqua.name.as_str(), aqua.revision, aqua.shipped),
-        ("aqua", 0, true)
+        (aqua.is.as_deref(), aqua.revision, aqua.shipped),
+        (Some(FIRST), 0, true)
     );
 
     let model = json!({ "model": { "reagent": "r:local.openrouter", "model": "m-1" } });
     let ada = json!({
-        "name": "ada", "seen": 0, "text": "You are Ada. You count.", "tools": ["note.add"],
+        "name": "ada", "title": "Ada", "seen": 0, "text": "You count.", "tools": ["note.add"],
         "brain": model.clone(),
     });
     let set = op!(&home, CrewHandlers::set, CrewSet, "s1", ada.clone());
     assert_eq!(set, CrewSetAnswer::Set { revision: 1 });
-    assert_eq!(crew(&home).await[1].tools, ["note.add"]);
+    assert_eq!(crew(&home).await.1[0].tools, ["note.add"]);
     // Whoever changes what another changed first is told so.
     let stale = op!(&home, CrewHandlers::set, CrewSet, "s2", ada);
     assert!(matches!(stale, CrewSetAnswer::Changed { revision: 1 }));
     // She is changed whole: what is left out is chosen by nobody any more.
     let told = json!({
-        "name": "ada", "seen": 1, "text": "You are Ada. You count twice.", "brain": model,
+        "name": "ada", "title": "Ada", "seen": 1, "text": "You count twice.", "brain": model.clone(),
     });
     let set = op!(&home, CrewHandlers::set, CrewSet, "s3", told.clone());
     assert_eq!(set, CrewSetAnswer::Set { revision: 2 });
-    assert!(crew(&home).await[1].tools.len() > 1);
+    assert!(crew(&home).await.1[0].tools.len() > 1);
     let mut hers = told;
     (hers["seen"], hers["tools"]) = (json!(2), json!(["note.add"]));
     let set = op!(&home, CrewHandlers::set, CrewSet, "s4", hers);
     assert_eq!(set, CrewSetAnswer::Set { revision: 3 });
-    let names: Vec<_> = crew(&home).await.into_iter().map(|it| it.name).collect();
-    assert_eq!(names, ["aqua", "ada"]);
+    let (aqua, members) = crew(&home).await;
+    let names: Vec<_> = members.into_iter().map(|it| it.name).collect();
+    assert_eq!(
+        (aqua.is.as_deref(), names),
+        (Some(FIRST), vec!["ada".to_owned(), FIRST.to_owned()])
+    );
     for bad in [
-        json!({ "name": "Ada B", "seen": 0, "text": "x" }),
+        json!({ "name": "Ada B", "title": "Ada B", "seen": 0, "text": "x", "brain": model }),
         json!({ "name": "rules", "seen": 0, "text": "x", "tools": [] }),
-        json!({ "name": "bob", "seen": 0 }),
+        json!({ "name": "rules", "seen": 0, "text": "x", "brain": model }),
+        json!({ "name": "bob", "title": "Bob", "seen": 0, "text": "x" }),
+        json!({ "name": "bob", "seen": 0, "text": "x", "brain": model }),
+        json!({ "name": "bob", "title": " \u{200b}\n", "seen": 0, "brain": model }),
+        json!({ "name": "aqua", "title": "Tom", "seen": 0 }),
+        json!({ "name": "rules", "title": "Tom", "seen": 0, "text": "x" }),
         json!({ "name": "aqua", "seen": 0, "retired": true }),
-        json!({ "name": "bob", "seen": 0, "text": "x", "brain": { "model": { "reagent": "nope", "model": "m" } } }),
+        json!({ "name": "aqua", "seen": 0, "brain": model }),
+        json!({ "name": "bob", "title": "Bob", "seen": 0, "brain": { "model": { "reagent": "nope", "model": "m" } } }),
     ] {
         let refused = refused!(&home, me(), CrewHandlers::set, CrewSet, bad);
         assert_eq!(refused, Class::InvalidArgument, "{bad}");
@@ -214,6 +225,13 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
     let told = prima::json::write(&asked.input);
     assert!(
         told.contains("You count twice.") && told.contains(r#""model":"m-1""#),
+        "{told}"
+    );
+    // She knows that she is not their Aqua, whose words she is told before her own.
+    assert!(
+        told.contains("You are “Ada”, one of this person's crew")
+            && told.contains("You are not their Aqua here.")
+            && told.contains("You are the Aqua of one person"),
         "{told}"
     );
     // And by what she may use: a note, and what a turn does itself.
@@ -255,18 +273,20 @@ async fn one_goes_by_the_version_in_use_only_while_that_is_the_one_that_was_seen
     let home = home_with(Scripted::default(), parts, None);
     let by = |reagent: &str| json!({ "model": { "reagent": reagent, "model": "m-1" } });
     let pinned = by("r:local.openai:2.0.3");
-    let ada = json!({ "name": "ada", "seen": 0, "text": "You count.", "brain": pinned });
+    let ada =
+        json!({ "name": "ada", "title": "Ada", "seen": 0, "text": "You count.", "brain": pinned });
     let set = op!(&home, CrewHandlers::set, CrewSet, "s1", ada);
     assert!(matches!(set, CrewSetAnswer::Set { revision: 1 }));
 
     let follows = |seen: u64, in_use: Digest| {
         json!({
-            "name": "ada", "seen": seen, "text": "You count.", "brain": by("r:local.openai"),
+            "name": "ada", "title": "Ada", "seen": seen, "text": "You count.",
+            "brain": by("r:local.openai"),
             "in_use": in_use.to_string(),
         })
     };
     let brain = async || {
-        let crew = crew(&home).await;
+        let (_, crew) = crew(&home).await;
         let ada = crew.into_iter().find(|it| it.name == "ada").unwrap();
         (ada.revision, serde_json::to_value(ada.brain).unwrap())
     };
@@ -298,8 +318,7 @@ async fn one_goes_by_the_version_in_use_only_while_that_is_the_one_that_was_seen
     // From there on they go by whichever is in use, and what does not name
     // one is held to none.
     *uses.0.lock().unwrap() = None;
-    let told =
-        json!({ "name": "ada", "seen": 2, "text": "You write.", "brain": by("r:local.openai") });
+    let told = json!({ "name": "ada", "title": "Ada", "seen": 2, "text": "You write.", "brain": by("r:local.openai") });
     let set = op!(&home, CrewHandlers::set, CrewSet, "s5", told);
     assert!(matches!(set, CrewSetAnswer::Set { revision: 3 }));
 }
@@ -514,7 +533,7 @@ const LARGEST: usize = 458_752 / 4 * 3;
 const PIECE: usize = 32 * 1024;
 
 /// A file of `size` bytes that are no text, as it is attached.
-fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
+pub(crate) fn attached(name: &str, size: usize) -> (Vec<u8>, Value) {
     let bytes: Vec<u8> = (0..size).map(|at| (at % 251) as u8 | 0x80).collect();
     let base64 = prima::b64::encode(&bytes);
     let file = json!({ "name": name, "media_type": "image/png", "base64": base64 });
@@ -539,11 +558,11 @@ async fn attaches(
     (thread, message)
 }
 
-type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
+pub(crate) type Piece = (Vec<u8>, Option<u64>, (String, String, u64));
 
 /// The piece from `from` of the file at `index` of a message, as `who` is
 /// answered it: its bytes, where the next begins, and what the file is.
-async fn piece(
+pub(crate) async fn piece(
     home: &Home,
     who: &Caller,
     (thread, message, index): (ThreadRef, MessageId, u64),
@@ -972,7 +991,7 @@ async fn everything_of_an_athanor_that_is_erased_is_deleted_and_nothing_of_anoth
         "n1",
         json!({ "body": "Milk" })
     );
-    let ada = json!({ "name": "ada", "seen": 0, "text": "You are Ada." });
+    let ada = json!({ "name": "ada", "title": "Ada", "seen": 0, "brain": { "model": { "reagent": "r:local.openrouter", "model": "m-1" } } });
     op!(&home, CrewHandlers::set, CrewSet, "s1", ada);
     // A turn of theirs goes on as they are erased.
     let thread = home.say("k2", "And?").await;
@@ -1008,7 +1027,8 @@ async fn everything_of_an_athanor_that_is_erased_is_deleted_and_nothing_of_anoth
     assert!(gone.await.unwrap());
     assert!(notes(&home).await.is_empty());
     assert!(threads(&home, json!({})).await.is_empty());
-    assert_eq!(crew(&home).await.len(), 1);
+    let (aqua, members) = crew(&home).await;
+    assert_eq!((aqua.is, members), (None, Vec::new()));
     // Nothing of them goes on, so nothing of them is taken over.
     recovers(&home.aqua).await;
     assert!(home.begun().is_none());
@@ -1720,7 +1740,7 @@ async fn an_athanor_stays_owed_what_ships_until_a_home_opens_that_brings_it() {
     let made = sanctum::AthanorMade { person: me() };
     owes(&home, sanctum::ATHANOR_MADE, me().to_string(), json!(made)).await;
     assert_eq!(delivers(&home.aqua, "aqua.fill").await, Ok(Delivery::Idle));
-    assert_eq!(crew(&home).await[0].revision, 0);
+    assert_eq!(crew(&home).await.0.revision, 0);
 
     let (sanctum, opus) = (home.sanctum.clone(), home.opus.clone());
     let canvas = aqua::testkit::canvas(&sanctum);
@@ -1729,7 +1749,7 @@ async fn an_athanor_stays_owed_what_ships_until_a_home_opens_that_brings_it() {
     let brings = brings.shipping(Some(shipped.clone()));
     let passed = delivers(&brings, "aqua.fill").await;
     assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");
-    let aqua = crew(&home).await.remove(0);
+    let (aqua, _) = crew(&home).await;
     assert_eq!((&*aqua.text, aqua.shipped), (shipped.soul(), true));
 }
 
@@ -1746,7 +1766,7 @@ async fn a_turn_goes_on_with_the_crew_it_began_with() {
     // Its person writes their Aqua anew while its call is being made.
     home.before_the_answer(Box::new(move || {
         Box::pin(async move {
-            let told = json!({ "name": "aqua", "seen": 0, "text": "You are Ada now." });
+            let told = json!({ "name": "aqua", "seen": 0, "text": "You are a pirate now." });
             let me = person(me());
             let call = sanctum.gate().admit::<CrewSet>(&me, raw(&told, "c1"));
             let set = CrewHandlers::set(&*aqua, call.await.unwrap()).await;
@@ -1763,8 +1783,8 @@ async fn a_turn_goes_on_with_the_crew_it_began_with() {
         .iter()
         .map(|it| prima::json::write(&it.input))
         .collect();
-    assert!(told[1].contains("You are Aqua, the assistant") && !told[1].contains("Ada"));
-    assert!(told[2].contains("You are Ada now."), "{}", told[2]);
+    assert!(told[1].contains("You are the Aqua of one person") && !told[1].contains("pirate"));
+    assert!(told[2].contains("You are a pirate now."), "{}", told[2]);
 }
 
 /// What the home says of a build that a turn nobody watched ordered is

@@ -246,9 +246,6 @@ pub fn main() {
         run(*tries);
     }
     make_hand();
-    if std::env::var_os("HANDONLY").is_some() {
-        exit(0);
-    }
     let this = std::env::current_exe().expect("this program");
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
@@ -809,17 +806,7 @@ fn by_a_press_from_behind(app: &AppHandle) {
     let (mut another, [x, y]) = side_by_side(app);
     let main = app.get_webview_window(MAIN).expect("it is open");
     // Now and then it lets this one come all the same, and they go once more.
-    let is_anew = std::env::var_os("ANEW").is_some();
-    if is_anew {
-        press_at("press", x, y);
-        sleep(NEVER / 2);
-        close(app, MAIN);
-        turn(app, |turn| made(turn, MAIN));
-        hears_presses(app, MAIN);
-    }
-    let main = match is_anew { true => app.get_webview_window(MAIN).expect("it is open"), false => main };
-    let is_behind = (0..5).any(|nth| {
-        eprintln!("NOTE K2 goes, {nth}");
+    let is_behind = (0..5).any(|_| {
         press_at("press", x, y);
         sleep(NEVER * 2);
         opens_again(app);
@@ -1323,15 +1310,9 @@ fn puts_away(app: &AppHandle) {
 /// What CYFR asks has the keyboard, and takes the next press.
 fn asks_in_front(app: &AppHandle) {
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
-    if !comes(|| asking.is_focused().unwrap_or(false)) {
-        let its = [MAIN, SYSTEM].map(|label| app.get_webview_window(label).map(|it| (it.is_visible().ok(), it.is_focused().ok(), it.is_minimized().ok())));
-        #[cfg(windows)]
-        eprintln!("NOTE THE KEYBOARD DID NOT COME: {its:?} {}", hand(&["order"]));
-        #[cfg(windows)]
-        eprintln!("NOTE main heard {:?}, what asks has the focus {:?}", asks(app, MAIN, "globalThis.heard"), asks(app, SYSTEM, "document.hasFocus()"));
-        let _ = its;
-        panic!("it did not come: the keyboard at what asks");
-    }
+    until("the keyboard at what asks", || {
+        asking.is_focused().unwrap_or(false)
+    });
     // An engine drops a press on a page that is not drawn yet.
     sleep(NEVER / 2);
     press(app, SYSTEM);

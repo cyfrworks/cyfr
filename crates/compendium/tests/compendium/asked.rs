@@ -1403,7 +1403,7 @@ async fn a_card_with_no_room_for_what_stays_is_put_without_it() {
     }
     home.does("entry.activate", sends("1.0.0", None)).await;
     // What was changed fills so many facts, whole.
-    for (pieces, stays) in [(23, 1), (24, 0)] {
+    for (pieces, stays) in [(22, 1), (23, 0)] {
         let memo = json!({ "memo": "a".repeat((pieces - 1) * 512 + 200) });
         let next = sends("2.0.0", Some(memo.clone()));
         let card = home.asked("entry.activate", &next).await;
@@ -1430,7 +1430,7 @@ async fn a_card_with_no_room_for_what_stays_is_put_without_it() {
         home.says(card, "deny").await.unwrap();
     }
     // Of all else nothing is left out.
-    let memo = json!({ "memo": "a".repeat(24 * 512 + 200) });
+    let memo = json!({ "memo": "a".repeat(23 * 512 + 200) });
     let longer = sends("2.0.0", Some(memo));
     let why = home.refused("entry.activate", &longer).await;
     assert_eq!(why, "line_not_shown");
@@ -2898,7 +2898,13 @@ async fn a_card_shows_what_would_be_done() {
             ],
         ),
     ];
-    for (named, args, title, facts) in cases {
+    for (named, args, title, mut facts) in cases {
+        if facts.iter().any(|(label, _)| *label == whole) {
+            facts.push((
+                "Always allow counts for",
+                "Your Aqua and everyone in your crew",
+            ));
+        }
         let home = Turned::new().await;
         let card = home.asked(named, &args).await;
         let (said, _, shown) = home.shown(card).await;

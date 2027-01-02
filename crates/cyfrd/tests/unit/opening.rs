@@ -810,21 +810,22 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
         }
     }
     assert!(kept > 50, "{kept}");
-    let told = store.write(arca::Lane::Normal, move |tx| {
-        let rows = tx.athanor(&arca::testkit::athanor(tx, mine));
-        let ada = json!({ "name": "ada", "seen": 0, "text": "You count twice." });
-        let seen = aqua::Crew::inspect(&rows, "rules")?.revision;
-        let rules = json!({ "name": "rules", "seen": seen, "text": "Be kind." });
-        for args in [ada, rules] {
-            aqua::Crew::set(&rows, &serde_json::from_value(args).unwrap(), None, |_| {
-                Ok(None)
-            })?;
-        }
-        Ok::<_, prima::Refusal>(())
-    });
-    told.await.unwrap();
     drop((compendium, blobs, store));
     opening.lease.release().await.unwrap();
+    // As a home of that time wrote them.
+    for (name, kind, text) in [
+        ("ada", "member", "You count twice."),
+        ("rules", "rules", "Be kind."),
+    ] {
+        let told = format!(
+            "INSERT INTO aqua_crew (athanor_id, name, kind, revision, retired, at)
+            VALUES ('{mine}', '{name}', '{kind}', 1, 0, 1);
+            INSERT INTO aqua_crew_revisions (athanor_id, name, revision, text, content, at)
+            VALUES ('{mine}', '{name}', 1, '{text}', '{}', 1);",
+            prima::digest::Digest::of(text.as_bytes())
+        );
+        arca::testkit::by_hand(&folder.0, &told);
+    }
     mine
 }
 

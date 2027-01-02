@@ -277,6 +277,8 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await hand("writes", "lovelace");
       await desk.presses("button", "Authenticate", "polkit");
     },
+    /** Calls the system's own question off. */
+    callsOff: () => desk.presses("button", "Cancel", "polkit"),
     /** Whether the system asks them whether it is them. */
     isAsked: async () => (await hand("shows", "polkit")).includes("To sign what CYFR shows you"),
 

@@ -33,7 +33,9 @@ use serde_json::{Value, json};
 use super::assistant::{admitted, read_by, workspace};
 use super::pressed::draws;
 use super::seed::{Place, Release};
-use super::turns::{Home, Named, calls, ended, home, home_of, me, says, turns_of, until_it_waits};
+use super::turns::{
+    Home, Named, calls, ended, has_first, home, home_of, me, says, turns_of, until_it_waits,
+};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 
@@ -981,7 +983,9 @@ async fn an_older_homes_thread_has_its_tiles_and_a_canvas_that_shows_them() {
             catalog: canvas::ops::declare(Catalog::default()),
             ..Parts::default()
         };
-        place.opens_of(parts, aqua::DOMAIN, &release)
+        let (home, lease) = place.opens_of(parts, aqua::DOMAIN, &release);
+        has_first(&home);
+        (home, lease)
     };
     let (home, lease) = opens();
     testing::resident(&home.sanctum, me()).await;
@@ -1002,7 +1006,7 @@ async fn an_older_homes_thread_has_its_tiles_and_a_canvas_that_shows_them() {
     let other = json!([{ "set": { "node": "plan", "to": { "box": { "shows": group } } } }]);
     draws(&home, own, 1, other).await;
     draws(&home, own, 2, json!([{ "remove": "ask" }])).await;
-    let args = json!({ "name": "ada", "seen": 0, "text": "You count.", "tools": ["tile.list"] });
+    let args = json!({ "name": "ada", "title": "Ada", "seen": 0, "text": "You count.", "tools": ["tile.list"], "brain": { "model": { "reagent": "r:local.openrouter", "model": "m-1" } } });
     let sets = home.sanctum.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
         let args: CrewSetArgs = serde_json::from_value(args).unwrap();

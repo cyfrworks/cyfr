@@ -31,6 +31,16 @@ pub(super) mod crew {
             });
         table
             .operation::<
+                ::aqua::ops::CrewMakeAqua,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.make_aqua(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::aqua::ops::CrewSet,
             >({
                 let owner = owner.clone();
@@ -44,6 +54,7 @@ pub(super) mod crew {
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::aqua::ops::CrewInspect>().await;
         held.operation::<::aqua::ops::CrewList>().await;
+        held.operation::<::aqua::ops::CrewMakeAqua>().await;
         held.operation::<::aqua::ops::CrewSet>().await;
     }
 }

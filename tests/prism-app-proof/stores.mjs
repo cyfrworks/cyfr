@@ -7,8 +7,9 @@ import { until } from "./waits.mjs";
 import { pages, SAYS } from "./pages.mjs";
 
 /**
- * Has it stored: asked for, signed for, and said to be done. A home gives each
- * change a quarter of a second, which one whose processors are emulated may
+ * Has it stored: asked for, signed for, and said to be done. The system's first
+ * question is called off, which signs nothing and leaves the card. A home gives
+ * each change a quarter of a second, which one whose processors are emulated may
  * not keep to the first time. There its person does it again, as they are told.
  */
 export async function stores(desk, name, secret, said) {
@@ -17,6 +18,11 @@ export async function stores(desk, name, secret, said) {
   for (let tries = 1; ; tries++) {
     await app.asksToStore(name, secret);
     await app.signs();
+    if (tries === 1) {
+      await desk.callsOff();
+      await desk.sees(SAYS.unanswered);
+      await app.signs();
+    }
     await desk.isThere();
     const [, how] = await until("how it ended", async () => ends.exec(await desk.shows()));
     const why = await desk.shows();

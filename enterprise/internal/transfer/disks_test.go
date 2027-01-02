@@ -207,7 +207,6 @@ func TestTheDisksOnTheNodeThatAHomeGoesToGoOnWithIt(t *testing.T) {
 	b.again()
 	b.comes(id, store.TransferPreparing)
 	b.placed("while it is open where it was", home, true)
-	free()
 	free = holds(bucket, puts(routed))
 	a.comes(id, store.TransferClaimed)
 	b.comes(id, store.TransferRouted)

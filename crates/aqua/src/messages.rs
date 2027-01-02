@@ -16,9 +16,10 @@ use prima::{
 use sanctum::{Admitted, CallKey};
 
 use crate::ops::MessageSend;
+use crate::ops::thread::Unanswered;
 use crate::tables::{
     ADD_ATTACHMENT, ADD_MESSAGE, ATTACHMENT, ATTACHMENTS, AttachmentRow, Author, EVENTS,
-    LAST_MESSAGES, LISTED, MESSAGE, MessageRow, SENT, Via, integer, json, maybe,
+    LAST_MESSAGES, LISTED, MESSAGE, MessageRow, SENT, Via, Who, integer, json, maybe,
 };
 use crate::threads::{self, NO_THREAD, Threads};
 
@@ -110,7 +111,10 @@ pub(crate) enum By<'a> {
         person: PersonId,
         turn: TurnId,
         via: Option<Via>,
-        member: Option<&'a str>,
+        /// Who of the crew says it, where that is their person's alone to read.
+        by: Option<&'a Who>,
+        /// Why no turn could begin, where that is what is said.
+        unbegun: Option<Unanswered>,
         read: &'a ScopeSet,
         key: Option<&'a str>,
     },
@@ -158,19 +162,15 @@ pub(crate) fn add(
         By::Aqua { person, read, .. } => (Author::Aqua, *person, *read),
         By::Home { person, read, .. } => (Author::Home, *person, *read),
     };
-    let (key, via, surface, turn, member, beside) = match by {
+    let (key, via, surface, turn, who, beside) = match by {
         By::Caller(call, beside, via) => {
             let surface = if via.is_some() { "chat" } else { "session" };
             let key = call.key().map(CallKey::key);
             (key, *via, surface, None, None, *beside)
         }
         By::Aqua {
-            turn,
-            via,
-            member,
-            key,
-            ..
-        } => (*key, *via, "turn", Some(*turn), *member, None),
+            turn, via, by, key, ..
+        } => (*key, *via, "turn", Some(*turn), *by, None),
         By::Home {
             via, surface, key, ..
         } => (Some(*key), *via, *surface, None, None, None),
@@ -178,6 +178,10 @@ pub(crate) fn add(
     let pointing = match by {
         By::Caller(call, ..) => call.args().pointing.as_ref().map(json).transpose()?,
         By::Aqua { .. } | By::Home { .. } => None,
+    };
+    let unbegun = match by {
+        By::Aqua { unbegun, .. } => unbegun.as_ref().map(json).transpose()?,
+        By::Caller(..) | By::Home { .. } => None,
     };
     // A person's clock is known of the page they are at, and of nothing that
     // speaks for them. It concerns their own Aqua, and nobody they sit with.
@@ -222,7 +226,13 @@ pub(crate) fn add(
         ("standing_id", maybe(standing.as_deref())),
         ("standing_rev", standing_rev),
         ("author", Value::Text(author.name())),
-        ("member", maybe(member)),
+        ("member", maybe(who.map(|who| who.name.as_str()))),
+        ("called", maybe(who.map(|who| who.title.as_str()))),
+        (
+            "as_aqua",
+            integer(who.is_some_and(|who| who.as_aqua).into()),
+        ),
+        ("unbegun", maybe(unbegun.as_deref())),
         ("body", Value::Text(&message.body)),
         ("turn_id", maybe(turn.as_deref())),
         ("source_scopes", Value::Text(&sources)),
