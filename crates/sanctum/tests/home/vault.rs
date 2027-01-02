@@ -168,7 +168,7 @@ async fn a_credential_is_signed_for_with_where_it_goes_in_a_request() {
     let sent_as = shown
         .facts
         .iter()
-        .find(|fact| fact.label == "Sent as, with {} for the secret");
+        .find(|fact| fact.label == "Sent as, with {} for the credential");
     let sent_as = sent_as.map(|fact| fact.value.as_str());
     assert_eq!(sent_as, Some("x-api-key: {}"));
     answer(home.signs(&me, &alice(), card).await);
@@ -610,12 +610,8 @@ async fn a_card_says_who_can_read_what_is_stored() {
         };
         (of("Who can read it").unwrap(), of("Who uses it"))
     };
-    let addresses = "Nobody. CYFR sends it to the addresses here and nowhere else.";
-    assert_eq!(says("api_key", false, true).await.0, addresses);
-    assert_eq!(
-        says("chat", false, true).await,
-        (addresses.to_owned(), None)
-    );
+    assert_eq!(says("api_key", false, true).await.0, read_by_nobody());
+    assert_eq!(says("chat", false, true).await, (read_by_nobody(), None));
     let seen = says("api_key", true, true).await.0;
     assert!(
         seen.contains("can send it anywhere they can connect to"),
@@ -625,6 +621,72 @@ async fn a_card_says_who_can_read_what_is_stored() {
     assert!(bundle.contains("CYFR itself sends it nowhere"), "{bundle}");
     let signs = says("signing", false, false).await.0;
     assert!(signs.contains("checks signatures"), "{signs}");
+}
+
+/// The card of somebody's first key says each thing once: where it goes, what it
+/// is and who can read it. How it goes there, and the digest of all of it, stand
+/// last, where nobody has to judge them, and a port that is not the usual one does
+/// not.
+#[tokio::test]
+async fn the_card_of_a_new_key_says_each_thing_once() {
+    let home = home();
+    let me = home.alice().await;
+    let says = async |args: Value| {
+        let card = home.card(&me, asked(home.put(&me, raw(args)).await)).await;
+        let of = |aside: bool| -> Vec<(String, String)> {
+            let facts = card.facts.iter().filter(|it| it.aside.is_some() == aside);
+            facts
+                .map(|it| (it.label.clone(), it.value.clone()))
+                .collect()
+        };
+        (of(false), of(true))
+    };
+    let (mut seen, asides) = says(a_key("OpenAI", "api_key", KEY, 1)).await;
+    let who = ("Who can read it".to_owned(), read_by_nobody());
+    assert_eq!(seen.pop(), Some(who));
+    let labels: Vec<_> = seen.iter().map(|it| &*it.0).collect();
+    let whither = [
+        "CYFR sends it only to",
+        "Request methods",
+        "Paths, and everything below them",
+    ];
+    assert_eq!(labels, [&whither[..], &["Kind", "Name"]].concat());
+    let labels: Vec<_> = asides.iter().map(|it| &*it.0).collect();
+    let how = ["Port", "Protocol", "Sent as, with {} for the credential"];
+    let bound = "Fingerprint of what this credential is limited to";
+    assert_eq!(labels, [&how[..], &[bound]].concat());
+
+    let mut elsewhere = a_key("OpenAI", "api_key", KEY, 1);
+    elsewhere["destination"]["port"] = json!(8443);
+    let (seen, _) = says(elsewhere).await;
+    assert!(
+        seen.contains(&("Port".to_owned(), "8443".to_owned())),
+        "{seen:?}"
+    );
+    // A port that is not the usual one brings its protocol with it. In an address a
+    // credential is read by more than who it is sent to.
+    let protocol = ("Protocol".to_owned(), "https".to_owned());
+    assert!(seen.contains(&protocol), "{seen:?}");
+    let mut in_address = a_key("OpenAI", "api_key", KEY, 1);
+    in_address["placement"] = json!("?key={}");
+    let (seen, _) = says(in_address).await;
+    let sent = "Sent as, with {} for the credential";
+    let sent = (sent.to_owned(), "?key={}".to_owned());
+    assert!(seen.contains(&sent), "{seen:?}");
+    // What is sent in another way than until now says both.
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let mut again = a_key("OpenAI", "api_key", KEY, 2);
+    again["placement"] = json!("x-api-key: {}");
+    let (seen, _) = says(again).await;
+    let of = |label: &str| seen.iter().find(|it| it.0 == label).map(|it| &*it.1);
+    let now = "Sent as, with {} for the credential";
+    assert_eq!(of(now), Some("x-api-key: {}"));
+    let before = "Until now: sent as, with {} for the credential";
+    assert_eq!(of(before), Some("authorization: Bearer {}"));
+}
+
+fn read_by_nobody() -> String {
+    "Nobody. CYFR sends it to the addresses here and nowhere else.".to_owned()
 }
 
 /// What the card of `put` says of what stands there now: each of its facts that
@@ -682,10 +744,10 @@ async fn a_replacement_shows_what_stands_there_now() {
         ("Until now: CYFR sent it only to", "api.example.com"),
         ("Until now: paths, and everything below them", "Every path"),
         (
-            "Until now: sent as, with {} for the secret",
+            "Until now: sent as, with {} for the credential",
             "authorization: Bearer {}",
         ),
-        ("Until now: reagents and programs could read it", "no"),
+        ("Until now: reagents and programs could read it", "No"),
         // What it was first among goes elsewhere in a request than it will.
         (
             "Default",
@@ -705,7 +767,7 @@ async fn a_replacement_shows_what_stands_there_now() {
         ("Until now: request methods", "POST"),
         ("Until now: paths, and everything below them", "Every path"),
         (
-            "Until now: sent as, with {} for the secret",
+            "Until now: sent as, with {} for the credential",
             "authorization: Bearer {}",
         ),
         (
@@ -913,8 +975,14 @@ async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
         let share = home.lends_key(owner, KEY, json!({ "everyone": {} })).await;
         let next = put(2, kind, paths, placement, disclosable);
         let said = says_of_before(&home, &me, next.clone()).await;
-        let ends = said.iter().any(|(label, _)| label == "Your shares of it");
-        assert_eq!(ends, !lent, "{on}");
+        let then = match lent {
+            true => "They stay. The people you share it with can use the new one too.",
+            false => "All of them end once this is done.",
+        };
+        let mut shares = said
+            .iter()
+            .filter(|(label, _)| label == "Your shares of it");
+        assert_eq!(shares.next().map(|it| &*it.1), Some(then), "{on}");
         home.stores(&me, next).await;
         assert_eq!(home.offered(bob, share).await.is_some(), lent, "{on}");
         home.stores(&me, put(3, "api_key", &["/v1"], bearer, false))

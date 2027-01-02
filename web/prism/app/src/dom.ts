@@ -24,9 +24,22 @@ export function el<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, attributes
   return made;
 }
 
+/** The press of a key that is under way. */
+let press: Event | undefined;
+/** The press that is under way: what a key does before it waits for anything is that press itself, and whatever comes of it later is nobody's press. */
+export const pressing = (): Event | undefined => press;
+
 export function button(label: string, run: () => unknown, attributes: Record<string, string | undefined> = {}): HTMLButtonElement {
   const made = el("button", { type: "button", ...attributes }, label);
-  made.addEventListener("click", () => void run());
+  made.addEventListener("click", (event) => {
+    const before = press;
+    press = event;
+    try {
+      void run();
+    } finally {
+      press = before;
+    }
+  });
   return made;
 }
 
@@ -74,6 +87,12 @@ export function focuses(element: HTMLElement | null | undefined, options?: Focus
   if (!element) return;
   if (document.hasFocus()) element.focus(options);
   else waits(element);
+}
+
+/** Has whoever pressed a button that is gone by now be at `element`, unless they turned to something else since. */
+export function leadsBack(element: HTMLElement | null | undefined): void {
+  const at = document.activeElement;
+  if (!at?.isConnected || at === document.body) focuses(element);
 }
 
 /** What lost the focus last, as long as nothing was done on the page since, and whether its person is letting go of what has it: by a press, or by Tab. */

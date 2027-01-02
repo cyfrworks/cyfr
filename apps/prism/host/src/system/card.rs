@@ -125,11 +125,15 @@ fn at_most(value: &Value, max: usize) -> Option<()> {
 fn is_fact(value: &Value) -> Option<()> {
     let fields = Fields::of(value, "fact").ok()?;
     fields
-        .only("fact", &["label", "value", "untrusted"], &[])
+        .only("fact", &["label", "value", "untrusted"], &["aside"])
         .ok()?;
     text(fields.get("label")?, 80)?;
     at_most(fields.get("value")?, 512)?;
-    fields.get("untrusted")?.as_bool().map(|_| ())
+    fields.get("untrusted")?.as_bool()?;
+    match fields.get("aside") {
+        None => Some(()),
+        Some(aside) => aside.as_bool().map(|_| ()),
+    }
 }
 
 /// What a file is written with, as the home shows it: parts of the text, and what is

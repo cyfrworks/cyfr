@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package hostapi is Prima.HostAPI in Go, as a worker service asks a home
-// for the host calls it makes and reads what the home answers: each
-// callback's retry class and timeout, the bounds of a body and an answer, and what a
-// call's caller makes of each try's answer (the rule
-// contracts/vectors/host_api.json's answer_outcomes hold). Prima's module is
-// the one definition of the wire, and host_api.json holds this package to
-// it.
+// Package hostapi is the host API (prima::locus::host_api) as a worker service
+// asks a home for the host calls it makes and reads what the home answers:
+// each callback's retry class and timeout, the bounds of a body and an answer,
+// and what a call's caller makes of each try's answer (the rule
+// contracts/vectors/host_api.json's answer_outcomes hold). host_api.json holds
+// this package to the home's end.
 package hostapi
 
 import (
@@ -35,9 +34,6 @@ const (
 	// before it counts it lost: the header window, so a late answer never
 	// verifies as fresh.
 	TimeoutMs = workerauth.WindowMs
-	// MaxReportEvents is the most events one report_events batch carries
-	// (Prima.HostAPI.max_report_events/0).
-	MaxReportEvents = 64
 )
 
 // ErrUnknownCallback is a call of a callback the host API has not, which is
@@ -53,7 +49,7 @@ var retries = map[string]string{
 	"storage": "never", "admit_child": "keyed", "tool_call": "never", "record_denial": "never",
 	"release_child": "idempotent", "egress_pin": "idempotent", "attached_fetch": "never",
 	"question_ask": "keyed", "question_wait": "idempotent", "secret_get": "never",
-	"runner_exited": "idempotent", "report_events": "never",
+	"runner_exited": "idempotent",
 }
 
 // Retries is each callback's retry class, a fresh map each call.
@@ -201,23 +197,18 @@ func Call(callback string, seal macenvelope.Key, try Try) (Result, error) {
 	open := func(call macenvelope.Message, body []byte) ([]byte, error) {
 		return workerauth.OpenCall(seal, workerauth.Answer, call, string(body))
 	}
-	return call(callback, open, false, try)
+	return call(callback, open, try)
 }
 
 // Report makes a worker service's own report of callback, whose answers are
-// plain: Call's rule, each answer read as it
-// came. A report_events refusal of another status than 200 that names
-// unavailable at this version is answered so, never asked again: the
-// member that answered does not hold the control plane, and read nothing
-// of the batch, which its forwarder keeps.
+// plain: Call's rule, each answer read as it came.
 func Report(callback string, try Try) (Result, error) {
 	plain := func(_ macenvelope.Message, body []byte) ([]byte, error) { return body, nil }
-	return call(callback, plain, callback == "report_events", try)
+	return call(callback, plain, try)
 }
 
-// call is Call's and Report's rule: each try's answer opened by open, and
-// unavailable a plain refusal's answer where unavailable says so.
-func call(callback string, open func(macenvelope.Message, []byte) ([]byte, error), unavailable bool, try Try) (Result, error) {
+// call is Call's and Report's rule: each try's answer opened by open.
+func call(callback string, open func(macenvelope.Message, []byte) ([]byte, error), try Try) (Result, error) {
 	class, known := retries[callback]
 	if !known {
 		return Result{}, ErrUnknownCallback
@@ -226,7 +217,7 @@ func call(callback string, open func(macenvelope.Message, []byte) ([]byte, error
 	for {
 		call, sent := try()
 		posted++
-		r, outcome, lost, other := meet(callback, open, unavailable, call, sent)
+		r, outcome, lost, other := meet(callback, open, call, sent)
 		if !lost {
 			return Result{Outcome: outcome, Reading: r, Posted: posted, OtherVersion: other}, nil
 		}
@@ -241,7 +232,7 @@ func call(callback string, open func(macenvelope.Message, []byte) ([]byte, error
 
 // meet is what one try's answer comes to, or lost, and whether it says the
 // host speaks another version.
-func meet(callback string, open func(macenvelope.Message, []byte) ([]byte, error), unavailable bool, call macenvelope.Message, sent Sent) (r Reading, outcome Outcome, lost, other bool) {
+func meet(callback string, open func(macenvelope.Message, []byte) ([]byte, error), call macenvelope.Message, sent Sent) (r Reading, outcome Outcome, lost, other bool) {
 	switch {
 	case !sent.Arrived:
 		return Reading{}, 0, true, false
@@ -251,11 +242,6 @@ func meet(callback string, open func(macenvelope.Message, []byte) ([]byte, error
 		decoded, err := short(sent.Body)
 		if o, isObject := decoded.(map[string]any); err == nil && isObject && o["error"] == "unknown_version" {
 			return Reading{}, Lost, false, true
-		}
-		if unavailable && err == nil {
-			if kind, _, name, _ := workerwire.ReadAnswer(decoded); kind == workerwire.Refused && name == "unavailable" {
-				return Reading{Kind: "refused", Name: name}, Answered, false, false
-			}
 		}
 		return Reading{}, 0, true, false
 	}

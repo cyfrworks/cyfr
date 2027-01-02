@@ -33,6 +33,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -74,13 +75,12 @@ type owner struct {
 	leaseEnd time.Time
 	lease    Timer
 	idle     time.Duration
-	ceiling  uint64
 	lapsed   bool
 	retired  bool
 	sessions []*session // oldest first, at most lb.MaxSessions; a retired owner's until each is released
 	progs    map[string]*programState
-	crashes  map[gateKey]*crashRecord // of at most maxCrashKeys keys
-	bytes    int64                    // what its definition holds of the table's (weigh), until nothing of it is left
+	crashes  map[gateKey][]time.Time // within the crash window, of at most maxCrashKeys keys
+	bytes    int64                   // what its definition holds of the table's (weigh), until nothing of it is left
 }
 
 // programState is what a status reports of one program of an owner.
@@ -89,12 +89,6 @@ type programState struct {
 	lastError string
 	last      *session        // its latest session, whose stderr a status shows, though it is forgotten
 	homes     map[string]bool // the kept homes its sessions ran in, at most maxProgramHomes
-}
-
-// crashRecord is one session key's crashes within the crash window.
-type crashRecord struct {
-	at     []time.Time
-	failed bool
 }
 
 // lifetime is one lifetime of this boot that a session runs, until that session
@@ -240,7 +234,7 @@ func (t *table) ownerLocked(w *word, o lb.Owner, fx *later) (*owner, string) {
 // applies it and answers nothing, and tell answers it.
 func toldLater(m lb.ControlMessage) bool {
 	switch m.(type) {
-	case *lb.StatusMessage, *lb.Homes:
+	case *lb.StatusMessage, *lb.Disks:
 		return true
 	}
 	return false
@@ -273,7 +267,13 @@ func (t *table) tell(w *word, m lb.ControlMessage, held *listener.Held) (answer,
 	} else if m, is := m.(*lb.StatusMessage); is {
 		finish, wait = t.statusLocked(m, held, &fx)
 	} else {
-		wait = t.job(&fx, held, t.homesList)
+		wait = t.job(&fx, held, func(ctx context.Context) answer {
+			disks, ok := t.disks(ctx)
+			if !ok {
+				return refuse("unavailable")
+			}
+			return written(lb.WriteDisks(lb.DisksAnswer{Disks: disks}))
+		})
 	}
 	t.mu.Unlock()
 	fx.run()
@@ -305,11 +305,11 @@ func (t *table) controlLocked(w *word, h lb.Control, m lb.ControlMessage, held *
 	case *lb.Release:
 		return t.releaseLocked(h, m, fx), nil
 	case *lb.Reconcile:
-		return t.reconcileLocked(h, m, fx), nil
-	case *lb.StatusMessage, *lb.Homes:
+		return t.reconcileLocked(fx), nil
+	case *lb.StatusMessage, *lb.Disks:
 		return answer{}, nil // tell
-	case *lb.Home:
-		return t.homeLocked(m, held, fx)
+	case *lb.RetireHome:
+		return t.retireHomeLocked(m, held, fx)
 	case *lb.RemoveDisk:
 		return t.removeDiskLocked(m, held, fx)
 	}
@@ -369,7 +369,6 @@ func (t *table) syncLocked(w *word, h lb.Control, m *lb.Sync, fx *later) answer 
 		case v == own.v && own.lapsed:
 			return refuse("lapsed")
 		case v == own.v:
-			own.ceiling = m.AthanorMemoryBytes
 			if idle := wireMs(m.IdleMs); idle != own.idle {
 				own.idle = idle
 				for _, s := range own.sessions {
@@ -397,7 +396,7 @@ func (t *table) syncLocked(w *word, h lb.Control, m *lb.Sync, fx *later) answer 
 		return refuse("bad_request")
 	}
 	next := &owner{route: r, v: v, programs: m.Programs, env: env, secrets: lb.Secrets(env), idle: wireMs(m.IdleMs),
-		ceiling: m.AthanorMemoryBytes, progs: map[string]*programState{}, crashes: map[gateKey]*crashRecord{}}
+		progs: map[string]*programState{}, crashes: map[gateKey][]time.Time{}}
 	next.bytes = next.weigh()
 	kept := t.kept + next.bytes
 	if own != nil && !slices.ContainsFunc(own.sessions, (*session).holds) {
@@ -568,17 +567,8 @@ func (t *table) releaseLocked(h lb.Control, m *lb.Release, fx *later) answer {
 	return written(lb.WriteReleased(a))
 }
 
-func (t *table) reconcileLocked(h lb.Control, m *lb.Reconcile, fx *later) answer {
-	keep := map[route]uint64{}
-	for _, k := range m.Keep {
-		keep[route{k.Athanor, k.Server}] = k.E
-	}
-	var gone []*owner
-	for r, own := range t.owners {
-		if e, kept := keep[r]; !kept || own.v != (version{h.Generation, e}) {
-			gone = append(gone, own)
-		}
-	}
+func (t *table) reconcileLocked(fx *later) answer {
+	gone := slices.Collect(maps.Values(t.owners))
 	sort.Slice(gone, func(i, j int) bool {
 		return gone[i].athanor < gone[j].athanor || gone[i].athanor == gone[j].athanor && gone[i].server < gone[j].server
 	})
@@ -628,14 +618,8 @@ func (t *table) statusLocked(m *lb.StatusMessage, held *listener.Held, fx *later
 	return nil, t.status(fx, held, a, m.Nonce, running)
 }
 
-// programStatusLocked is failed while any of the program's keys is, else
-// running with a process running, else idle.
+// programStatusLocked is running with a process running, else idle.
 func (t *table) programStatusLocked(own *owner, name string) string {
-	for k, c := range own.crashes {
-		if k.program == name && c.failed {
-			return "failed"
-		}
-	}
 	if t.runningLocked(own, name) > 0 {
 		return "running"
 	}

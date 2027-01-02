@@ -8,7 +8,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DRAFT_BYTES, type Home, HostBridge, type Transport, portTransport } from "../src/bridge.ts";
+import { assetInterrupted } from "../src/canvas/port.ts";
+import { HostBridge, type Transport, portTransport } from "../src/bridge.ts";
+import { DRAFT_BYTES, type Home } from "../../shared/src/port.ts";
 import { type Native, native } from "../../shared/src/native.ts";
 import { carried, nativeTransport } from "../src/host/tauri.ts";
 import { Kernel, Refused } from "../src/kernel.ts";
@@ -103,7 +105,7 @@ test("a home that restarted is told as such, its draft and whether its host has 
   assert.deepEqual(states, [[true, 2]]);
 });
 
-test("a draft is handed to the host as it is, the newest replacing the one before, and one over 64 KiB is not handed over", () => {
+test("a draft is handed to the host as it is, the newest replacing the one before, and one over 192 KiB is not handed over", () => {
   const posted: unknown[] = [];
   const bridge = new HostBridge({ post: (message) => void posted.push(message), listen: (hear) => hear({ t: "home", home: home() }) }, { home() {}, heard() {}, closed: () => assert.fail("bridge closed") });
   assert.equal(bridge.draft("half a sentence"), true);
@@ -111,6 +113,9 @@ test("a draft is handed to the host as it is, the newest replacing the one befor
   assert.equal(bridge.draft("é".repeat(DRAFT_BYTES / 2)), true);
   assert.equal(bridge.draft(`${"é".repeat(DRAFT_BYTES / 2)}x`), false);
   assert.equal(posted.length, 2);
+  // The longest message there is (`message.yaml`) is held whole as a draft, whatever it is written in, with one of another thread beside it.
+  const longest = JSON.stringify([["thr_01a09fee-045b-770b-b745-a62792bb8798", "水".repeat(32_768), false], ["thr_01a09fee-045b-770b-b745-a62792bb8799", "Eleven more", false]]);
+  assert.equal(bridge.draft(longest), true);
 });
 
 test("an asset is asked for by thread and hash, and its bytes come inside the answer that carries its number", async () => {
@@ -351,4 +356,12 @@ test("the native bridge posts in request order and delivers a binary answer to K
     receive(binary(envelope, [id]).buffer);
   }
   assert.deepEqual((await Promise.all([a, b])).map(({ bytes }) => [...new Uint8Array(bytes)]), [[1], [2]]);
+});
+
+test("a picture's reading is tried again for the reasons a host gives where it had no reach, no leave or no room, and for none that no host says", () => {
+  const refused = (reason: string) => new Refused({ class: "unavailable", reason, message: "", stage: "surface" });
+  assert.deepEqual(["not_granted", "uncertain", "epoch_over", "busy"].map((reason) => assetInterrupted(refused(reason))), [true, true, true, true]);
+  // Once the page has no host there is nobody to ask again, and what was never a host's word is none.
+  assert.deepEqual(["bridge_closed", "too_large", "offline", "aborted", "disconnected"].map((reason) => assetInterrupted(refused(reason))), [false, false, false, false, false]);
+  assert.equal(assetInterrupted(Object.assign(new Error("stopped"), { name: "AbortError" })), true);
 });

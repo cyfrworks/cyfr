@@ -163,7 +163,7 @@ func (rr *runtimeRole) ask(t *testing.T, c *client, line string) {
 // spawnLine is a spawn of `/bin/sh -c script` in the role's pool at the
 // place of its own id, attaching in the role's run folder.
 func (rr *runtimeRole) spawnLine(id, script string) string {
-	return `{"v":21,"type":"spawn","id":"` + id + `","place":"` + id + `","pool":"` + rr.r.pool.Name + `","argv":["/bin/sh","-c","` + script + `"],"attach":{"path":"` +
+	return `{"v":22,"type":"spawn","id":"` + id + `","place":"` + id + `","pool":"` + rr.r.pool.Name + `","argv":["/bin/sh","-c","` + script + `"],"attach":{"path":"` +
 		filepath.Join(rr.r.runDir, "attach.sock") + `","token":"` + testToken + `"}}`
 }
 
@@ -200,7 +200,7 @@ func ended(t *testing.T, c *client) {
 func TestAGoRoleThatLosesItsChannelEndsAndStartsAgainAlone(t *testing.T) {
 	rr := newRuntimeRole(t, pool.ReachRelay)
 	first := rr.standing()
-	rr.ask(t, first, `{"v":21,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
+	rr.ask(t, first, `{"v":22,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
 	rr.s.handleSpawn(first, parsed(t, rr.spawnLine("s1", "exec sleep 600")))
 	var held *spawn
 	rr.s.mu.Lock()
@@ -250,7 +250,7 @@ func TestAGoRoleThatLosesItsChannelPastItsEndsBoundEndsTheKeeper(t *testing.T) {
 	var once sync.Once
 	release := func() { once.Do(func() { close(hold) }) }
 	t.Cleanup(release)
-	rr.ask(t, first, `{"v":21,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
+	rr.ask(t, first, `{"v":22,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
 	go rr.s.handleSpawn(first, parsed(t, rr.spawnLine("s1", "exec sleep 600")))
 	for deadline := time.Now().Add(20 * time.Second); !admitted(rr.guard); {
 		if time.Now().After(deadline) {
@@ -273,10 +273,9 @@ func TestAGoRoleThatLosesItsChannelPastItsEndsBoundEndsTheKeeper(t *testing.T) {
 
 // The builds role runs under the keeper as its own `role builds`, its
 // channel on fd 3 and its attach socket in the keeper's run folder, and
-// ends at its channel's loss, which may cut a build's unavailable line
-// (stated difference S2): the keeper retires every spawn it held and
-// starts it again alone (plan 17.2). Its
-// health over HTTP is the role package's test.
+// ends at its channel's loss, which may cut a build's unavailable line:
+// the keeper retires every spawn it held and starts it again alone. Its health
+// over HTTP is the role package's test.
 func TestTheBuildsRoleUnderTheKeeperEndsAtItsChannelsLossAndStartsAgainAlone(t *testing.T) {
 	br := newGoRole(t, RoleSpec{Name: "builds", UID: testRoleUID, Port: 4100, Self: true},
 		pool.Spec{Name: "build", First: 39011, Last: 39012, Reach: pool.ReachRouted},

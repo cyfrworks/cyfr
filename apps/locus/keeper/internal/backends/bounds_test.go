@@ -270,7 +270,7 @@ func TestAStatusIsMadeOnceThereIsRoomForIt(t *testing.T) {
 		t.Fatal(got.Raw)
 	}
 	r.setRoom(lb.MaxStatusAnswerBytes)
-	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":14}` {
+	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":15}` {
 		t.Fatalf("a status given room once its owner was released answered %s", got.Raw)
 	}
 }
@@ -546,14 +546,14 @@ func TestTheKeptHomesATableKnowsOfAreBounded(t *testing.T) {
 	tab := a.svc.partOf(homeA).t
 	tab.mu.Lock()
 	in, most := tab.homes["vlt_one"], 0
-	changes := tab.homeOfLocked("changes", "ath_a")
-	changes.change = true
+	leaves := tab.homeOfLocked("leaves", "ath_a")
+	leaves.retiring = true
 	for i := range 3 * maxHomes {
 		tab.homeOfLocked(fmt.Sprint("home_", i), "ath_a")
 		most = max(most, len(tab.homes))
 	}
-	stay, sessions := tab.homes["vlt_one"] == in && tab.homes["changes"] == changes, in.sessions
-	changes.change = false
+	stay, sessions := tab.homes["vlt_one"] == in && tab.homes["leaves"] == leaves, in.sessions
+	leaves.retiring = false
 	tab.mu.Unlock()
 	if most != maxHomes || !stay || sessions != 1 {
 		t.Fatalf("the table knew of %d kept homes; those in use stayed: %v, one with %d sessions", most, stay, sessions)
@@ -566,12 +566,12 @@ func TestTheKeptHomesATableKnowsOfAreBounded(t *testing.T) {
 
 // What an owner records of its programs is bounded by what a status tells: the
 // kept homes a program ran in, those its sessions are in among them, and the
-// session keys that crashes are counted against, none of which is lost while there
-// is one whose crashes are past.
+// session keys that crashes are counted against. Past those the one whose last
+// crash is the longest ago is forgotten, and every other waits on as it did.
 func TestWhatAnOwnerRecordsIsBounded(t *testing.T) {
 	ps := &programState{homes: map[string]bool{}}
 	in := &session{open: lb.Open{HomeID: "in"}}
-	own := &owner{sessions: []*session{in}, progs: map[string]*programState{"p": ps}, crashes: map[gateKey]*crashRecord{}}
+	own := &owner{sessions: []*session{in}, progs: map[string]*programState{"p": ps}, crashes: map[gateKey][]time.Time{}}
 	own.ranIn(ps, "in")
 	for i := range 10 * maxProgramHomes {
 		own.ranIn(ps, fmt.Sprint("home_", i))
@@ -585,22 +585,26 @@ func TestWhatAnOwnerRecordsIsBounded(t *testing.T) {
 	crash := func(key string) {
 		tab.crashLocked(&session{owner: own, program: lb.Program{Name: "p"}, gate: gateKey{key: key}}, "x")
 	}
-	crash("past")
-	clock.Advance(ms(lb.CrashWindowMs))
-	for range lb.MaxCrashes {
-		crash("failed")
-	}
+	waits := func(key string) time.Duration { return tab.backoffLocked(own, gateKey{key: key}) }
+	crash("first")
 	for i := range maxCrashKeys - 2 {
+		clock.Advance(time.Millisecond)
 		crash(fmt.Sprint("key_", i))
 	}
-	crash("one more")
-	if len(own.crashes) != maxCrashKeys || own.crashes[gateKey{key: "past"}] != nil || !own.crashes[gateKey{key: "failed"}].failed {
-		t.Fatalf("%d keys have crashes, one of which passed among them, or the failed one is gone", len(own.crashes))
+	for range lb.RestartBackoffMs {
+		clock.Advance(time.Millisecond)
+		crash("often")
 	}
-	for i := range 10 * maxCrashKeys {
+	longest := ms(lb.RestartBackoffMs[len(lb.RestartBackoffMs)-1])
+	for i, oldest := range []string{"first", "key_0", "key_1"} {
+		if waits(oldest) <= 0 {
+			t.Fatalf("%s waits for nothing before there are more than %d keys", oldest, maxCrashKeys)
+		}
+		clock.Advance(time.Millisecond)
 		crash(fmt.Sprint("another_", i))
-		if len(own.crashes) > maxCrashKeys {
-			t.Fatalf("%d keys have crashes", len(own.crashes))
+		if len(own.crashes) != maxCrashKeys || waits(oldest) != 0 || waits("key_2") <= 0 || waits("often") != longest-ms(i+1) {
+			t.Fatalf("with one key more %d have crashes: %s waits %v, key_2 %v and the one that crashed often %v",
+				len(own.crashes), oldest, waits(oldest), waits("key_2"), waits("often"))
 		}
 	}
 }

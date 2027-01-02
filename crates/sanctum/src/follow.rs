@@ -18,6 +18,7 @@ use tokio::time::sleep;
 
 use crate::Core;
 use crate::events::ATHANOR_FOLLOW;
+use crate::people::AT_ONCE;
 use crate::rows::AthanorRow;
 use crate::tables::Rows;
 
@@ -242,7 +243,7 @@ fn live_after(
     rows: &Rows<'_, '_>,
     from: &str,
 ) -> Result<(Vec<AthanorId>, Option<String>), StoreError> {
-    let known = rows.people_after(from)?;
+    let known = rows.people_after(from, AT_ONCE)?;
     let mut live = Vec::new();
     for person in &known {
         let athanor = rows.athanor_of(person.id)?.filter(AthanorRow::live);

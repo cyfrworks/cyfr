@@ -140,7 +140,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 43] = [
+const OF_OPERATIONS: [Rule<Operation>; 44] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -177,6 +177,11 @@ const OF_OPERATIONS: [Rule<Operation>; 43] = [
     (
         "its answer holds a secret that is said once: it needs replay: never",
         |_, op| SAID_ONCE.contains(&&*op.name) && op.replay != "never",
+    ),
+    // What takes authority away is let in by that, whatever it deletes.
+    (
+        "gives_room is for a destructive operation that takes no authority away",
+        |_, op| op.gives_room && (op.effect != "destructive" || op.reduces_authority != "false"),
     ),
     (
         "recorded: false is for a read, and for program.input alone of what does something",

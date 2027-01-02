@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use arca::{Head, Lane};
 use opus::ops::feed::{CameTo, Feed, FeedState};
+use opus::ops::schedule::CameTo as LastTime;
 use opus::ops::schedule::{Schedule, ScheduleState, Started};
 use opus::ops::webhook::{Webhook, WebhookState};
 use opus::ops::{
@@ -447,8 +448,8 @@ async fn a_schedule_starts_its_reagent_for_its_person_each_time() {
     };
     let last = schedule.last.as_ref().unwrap();
     assert_eq!(
-        (last.at, schedule.next),
-        (due, Some(due + 24 * 60 * MINUTE))
+        (last.at, last.came_to, schedule.next),
+        (due, LastTime::Running, Some(due + 24 * 60 * MINUTE))
     );
     assert_eq!(schedule.starts, Started::Reagent(HTTP.parse_entry()));
     let run = home.run(last.run.unwrap()).await.unwrap();
@@ -968,7 +969,7 @@ async fn a_feed_that_is_not_one_is_refused_where_it_is_wrong() {
     for (args, said) in [
         (
             with("name", json!("Many")),
-            "“Name” can have lowercase letters, digits and hyphens, such as page-title: at most 48, and not starting with a hyphen",
+            "“Name” can have lowercase letters, digits and hyphens, such as page-title: at most 64, and not starting with a hyphen",
         ),
         (
             with("every_minutes", json!(7)),
@@ -1067,6 +1068,65 @@ async fn a_page_is_sent_each_result_a_feed_keeps() {
     assert_eq!(it.entry, "r:local.http:2.0.4".parse_entry());
     assert_eq!((it.function.as_str(), it.every_minutes), ("api#fetch", 15));
     assert!(it.last.as_ref().is_some_and(|last| last.run.is_some()));
+    driver.abort();
+}
+
+/// Whoever looks at a schedule is told what its last time came to, as of a feed:
+/// that a note was said, that its run was stopped, and that nothing could begin.
+#[tokio::test]
+async fn a_schedule_says_what_its_last_time_came_to() {
+    let mut worker = Worker::serve();
+    let home = home(&worker.runtime, FakeCustody::default()).await;
+    resident(&home.sanctum, home.me).await;
+    let looks = async || {
+        let (listed, _) = schedules_of(&home, json!({})).await;
+        let [it] = &listed[..] else {
+            panic!("there is one");
+        };
+        it.last.clone().map(|last| (last.came_to, last.run))
+    };
+    let comes = async |id: StandingId| {
+        let (listed, _) = schedules_of(&home, json!({})).await;
+        let due = listed.iter().find(|it| it.schedule == id).unwrap().next;
+        home.clock.advance_ms(due.unwrap() - home.clock.now().0);
+    };
+    let driver = drives(&home).await;
+
+    let (said, _) = sets(&home, None, note(cron("* * * * *", 0))).await.unwrap();
+    assert_eq!(looks().await, None);
+    comes(said).await;
+    home.tasks.settle().await;
+    while looks().await.is_none() {
+        home.tasks.settle().await;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(looks().await, Some((LastTime::Done, None)));
+    // What it starts from now on says nothing of that time.
+    let mut another = fetches(cron("* * * * *", 0));
+    another["schedule"] = json!(said);
+    sets(&home, None, another).await.unwrap();
+    assert_eq!(looks().await, Some((LastTime::Done, None)));
+    ends_schedule(&home, said).await.unwrap();
+
+    let (runs, _) = sets(&home, None, fetches(cron("* * * * *", 0)))
+        .await
+        .unwrap();
+    comes(runs).await;
+    loop {
+        home.tasks.settle().await;
+        tokio::select! {
+            biased;
+            _ = worker.started.recv() => break,
+            () = tokio::task::yield_now() => {}
+        }
+    }
+    let (goes, run) = looks().await.unwrap();
+    assert_eq!(goes, LastTime::Running);
+    let args = json!({ "run": run.unwrap() });
+    let stopped: Result<RunStopAnswer, GateRejection> =
+        asks!(&home, &me(&home), RunStop, args, RunHandlers::stop);
+    stopped.unwrap();
+    assert_eq!(looks().await, Some((LastTime::Stopped, run)));
     driver.abort();
 }
 

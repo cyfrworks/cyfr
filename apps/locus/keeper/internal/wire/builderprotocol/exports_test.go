@@ -38,7 +38,7 @@ var sentinels = map[string][]string{
 // package-level variable is exported by none of them but the sentinels:
 // another package could assign or append to one and so widen a check that
 // reads it (a kind appended to the keeper's kinds made EncodeRefusal write
-// a no_memory line Prima refuses). That rule is one of syntax, so it reads
+// a no_memory line a home refuses). That rule is one of syntax, so it reads
 // every non-test Go file of each package's folder, whatever its build
 // constraints.
 func TestNoCheckPackageExportsAVariableButItsSentinels(t *testing.T) {

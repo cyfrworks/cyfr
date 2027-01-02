@@ -9,8 +9,10 @@ import { button, el } from "../dom.ts";
 import type { Entry, EntryKind, EntryState, Listed } from "../gen/vault.ts";
 import { Choices, type Ground, type Listing, Missing, type Page, asks, fills, part, row } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
+import { ACCOUNT, isPlaced } from "../../../shared/src/called.ts";
+import { vaultCredentialKind } from "../../../shared/src/gen/words.ts";
 import { type Choice, lendable, quoted } from "../../../shared/src/names.ts";
-import { misdirected } from "../../../shared/src/destinations.ts";
+import { bare, misdirected } from "../../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
 
 const HOSTS = "You can only remove hosts here. *.example.com covers every name under example.com, so api.example.com stays allowed for as long as that is here.";
@@ -23,18 +25,15 @@ const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefi
 const replaces = (kind: string) => (kind === "oauth" ? "Connect again" : "Replace");
 
 /** What each kind of credential is called. */
-const KINDS = { api_key: "API key", oauth: "Account you sign in to", oauth_client: "Client at a provider", bundle: "Bundle of secrets", registry: "Registry login", chat: "Chat bot token", signing: "Signing secret" } as const satisfies Record<EntryKind, string>;
+const KINDS = { ...vaultCredentialKind, oauth: ACCOUNT } as const satisfies Record<EntryKind, string>;
 /** How a credential that is not in use stands, in words. */
 const STATES = { suspended: "Suspended", revoked: "Deleted" } as const satisfies Record<Exclude<EntryState, "live">, string>;
-
-/** The kinds that go in requests, each in the one place it says. */
-const PLACED = ["api_key", "oauth", "registry", "chat"];
 
 /** Where a credential goes, in a few words, or nothing for one that was ended or is of a kind that is sent nowhere. One that has to say a place in a request and says none goes with none, until its person gives it again. */
 function goes({ kind, hosts, placement, state }: { kind: string; hosts: readonly string[]; placement?: string | undefined; state: string }): string | false {
   if (state === "revoked") return false;
-  if (PLACED.includes(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
-  return (PLACED.includes(kind) || kind === "oauth_client") && `may be sent to ${hosts.join(", ")}`;
+  if (isPlaced(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
+  return (isPlaced(kind) || kind === "oauth_client") && `may be sent to ${hosts.join(", ")}`;
 }
 
 /** Every credential a person stored, as their list says it. */
@@ -244,7 +243,8 @@ export function credentials(ground: Ground, page: Page): void {
       "vault.update",
       [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: `Default. It takes the place of any other default ${provider ? `for ${provider}` : "for the same hosts"}`, ...(kind === "oauth_client" ? {} : { about: "What you always allowed with another credential may ask again with this one." }), value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Reagents and programs can read it", value: true } as const] : [])],
       (filled) => {
-        const narrowed = destination && { ...destination, hosts: byWords.read(filled.hosts, destination.hosts), paths: byLines.read(filled.paths ?? "", destination.paths) };
+        // Read as the form that adds one reads them: what is typed in capitals or with a last slash is the same host and the same path.
+        const narrowed = destination && { ...destination, hosts: byWords.read(String(filled.hosts).toLowerCase(), destination.hosts), paths: byLines.read(filled.paths ?? "", destination.paths).map(bare) };
         if (narrowed?.paths.length === 0 && destination && destination.paths.length > 0) throw new Missing("One path has to stay. With none, it could be sent anywhere on those hosts.");
         const wrong = narrowed && misdirected(narrowed);
         if (wrong) throw new Missing(wrong);

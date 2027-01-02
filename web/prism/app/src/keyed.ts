@@ -6,7 +6,7 @@
 // that is asked, their own credentials, and what is shared with them.
 
 import type { Brain } from "./gen/crew.ts";
-import type { Offered } from "./gen/share.ts";
+import type { Offered, Share } from "./gen/share.ts";
 import { SERVICES, type Service } from "../../shared/src/services.ts";
 import { Refused } from "./kernel.ts";
 import type { Ground } from "./parts.ts";
@@ -22,27 +22,41 @@ export type Keyed =
       asked: string;
       /** Whether a key of the person's own, or one shared with them, goes there. Whether it is taken is known once it is asked. */
       fits: boolean;
+      /** Whether one of their own does. */
+      mine: boolean;
       /** The keys that are shared with them, where none of theirs goes there. */
       lent: Offered[];
     };
 
+/** All that the person shares and all that is shared with them, of every page of the list: a page holds both, so the next begins after the later of its two last ones. */
+export async function sharesOf(kernel: Ground["kernel"]): Promise<{ yours: Share[]; offered: Offered[] }> {
+  const [yours, offered]: [Share[], Offered[]] = [[], []];
+  for (let after: string | undefined, more = true; more; ) {
+    const answer = await kernel.call("share.list", after ? { after } : {});
+    if (!("shares" in answer)) break;
+    yours.push(...answer.shares.yours);
+    offered.push(...answer.shares.offered);
+    after = [answer.shares.yours.at(-1)?.share, answer.shares.offered.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
+    more = answer.shares.more && after !== undefined;
+  }
+  return { yours, offered };
+}
 /** A key that an Aqua may use, by the hosts it goes to. */
 type Key = { name: string; hosts: readonly string[] };
 /** Every key of the person's own that is in use, and each that is shared with them. */
 export async function keysOf({ kernel }: Pick<Ground, "kernel">): Promise<{ own: Key[]; offered: Offered[] }> {
-  const [own, answer] = await Promise.all([listed({ kernel }), kernel.call("share.list", {})]);
-  const offered = "shares" in answer ? answer.shares.offered : [];
+  const [own, { offered }] = await Promise.all([listed({ kernel }), sharesOf(kernel)]);
   return { own: own.filter(({ state, kind }) => state === "live" && (kind === "api_key" || kind === "oauth")), offered: offered.filter(({ kind }) => kind === "api_key") };
 }
-/** A key that goes to a service, and who shares it where it is not the person's own. */
+/** A key that goes to a service. Where it is not the person's own it is `shared`, and says who shares it where one person alone shares one that goes there: of several the home chooses, and no page knows whose it takes. */
 export interface Fits {
   service: Service;
-  by?: string;
+  shared?: { by?: string };
 }
 /** Such a key, or who shares one with the person that goes to no service. */
 export type Has = Fits | { elsewhere: string };
 /**
- * The first service that a key goes to which the person has, or which is shared with them, and then who shares it: what
+ * The first service that a key goes to which the person has, or which is shared with them: what
  * somebody with no crew yet uses in one press. Where none goes to a service and one is shared with them all the same,
  * who shares that (`elsewhere`): nobody knows whether it is for a model, and the set-up says how one that is gets used.
  */
@@ -51,10 +65,16 @@ export async function keyFor(ground: Pick<Ground, "kernel">): Promise<Has | unde
   const mine = SERVICES.find(({ host }) => goesThere(own, host));
   if (mine) return { service: mine };
   for (const service of SERVICES) {
-    const key = offered.find((key) => goesThere([key], service.host));
-    if (key) return { service, by: key.owner };
+    const shared = sharedBy(offered, service);
+    if (shared) return { service, shared };
   }
   return offered[0] && { elsewhere: offered[0].owner };
+}
+/** Whether one of the keys `offered` to the person goes to `service`, and who shares it where one person alone does. */
+export function sharedBy(offered: readonly Offered[], { host }: Service): { by?: string } | undefined {
+  const owners = new Set(offered.filter((key) => goesThere([key], host)).map(({ owner }) => owner));
+  const [by] = owners;
+  return owners.size === 0 ? undefined : owners.size === 1 && by !== undefined ? { by } : {};
 }
 /** Whether one of `keys` goes to `host`. */
 export const goesThere = (keys: readonly Key[], host: string) => keys.some(({ hosts }) => goesTo(hosts, host));
@@ -126,6 +146,7 @@ export async function keyedAs({ kernel }: Pick<Ground, "kernel">, brain: Brain |
   const [first] = asked;
   if (first === undefined) return undefined;
   const { own, offered } = await keysOf({ kernel });
-  const fits = asked.some((host) => goesThere([...own, ...offered], host));
-  return { asked: first, fits, lent: fits ? [] : offered };
+  const mine = asked.some((host) => goesThere(own, host));
+  const fits = mine || asked.some((host) => goesThere(offered, host));
+  return { asked: first, fits, mine, lent: fits ? [] : offered };
 }

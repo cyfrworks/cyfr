@@ -203,6 +203,41 @@ async fn program_permission_is_denied_once_and_the_turn_can_finish() {
     }
 }
 
+/// Nobody fills in a form of a program's, whatever it asks for. It is told no,
+/// and the turn goes on.
+#[tokio::test]
+async fn a_programs_form_is_declined_and_the_turn_can_finish() {
+    let post = Mutex::new(Value::Null);
+    let (home, program, _service) = thinking(move |told| {
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        Some(match told["t"].as_str()? {
+            "post" => {
+                *post.lock().unwrap() = told["id"].clone();
+                vec![accepted, json!({ "t": "question", "question": "q", "kind": "form", "text": "Private words", "decline": true })]
+            }
+            "reply" => vec![
+                accepted,
+                json!({ "t": "said", "message": "m1", "text": "I can continue without it." }),
+                json!({ "t": "idle", "answered": [post.lock().unwrap().clone()], "stop": "end_turn" }),
+            ],
+            _ => return None,
+        })
+    })
+    .await;
+    let thread = home.say("k1", "Go on.").await;
+    tokio::time::timeout(Duration::from_secs(5), home.carry())
+        .await
+        .expect("the form must not leave the turn waiting");
+    assert_eq!(last(&home, thread).await, "Answered");
+    let read = home.read(me(), thread).await;
+    assert!(!read.iter().any(|(_, text)| text.contains("Private")));
+    let replies = program.heard("reply");
+    let [reply] = replies.as_slice() else {
+        panic!("the form was answered once")
+    };
+    assert_eq!(reply["outcome"], "declined");
+}
+
 #[tokio::test]
 async fn program_permission_withdrawal_does_not_fail_the_turn() {
     for before_reply in [true, false] {
@@ -314,11 +349,15 @@ async fn program_permission_denial_has_one_reason() {
         let (home, _, _service) = thinking(move |told| {
             let accepted = json!({ "t": "accepted", "id": told["id"] });
             Some(match told["t"].as_str()? {
-                "post" if prompt == "uncarried" => vec![accepted, json!({ "t": "ending", "why": "asked" })],
-                "post" if prompt == "form" => vec![accepted, json!({
-                    "t": "question", "question": "q", "kind": "form", "decline": true,
-                    "form": { "fields": [{ "name": "color", "title": "Pick a colour", "type": "string" }] },
-                })],
+                "post" if prompt == "uncarried" => {
+                    vec![accepted, json!({ "t": "ending", "why": "asked" })]
+                }
+                "post" if prompt == "form" => vec![
+                    accepted,
+                    json!({
+                        "t": "question", "question": "q", "kind": "form", "decline": true,
+                    }),
+                ],
                 "post" => vec![accepted, permission()],
                 "reply" => vec![
                     accepted,

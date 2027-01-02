@@ -33,6 +33,8 @@ export interface Painted {
 
 const GRID = 32;
 export const FONT = "system-ui, sans-serif";
+/** How wide the line of a stroke is that says nothing of it, as its home lays it out. */
+export const STROKE_WIDTH = { pen: 2, marker: 5 };
 
 /** Where a hold is on the board: the middle of the side it names, or of the node; inside a scene, the middle of the scene. */
 export function holdPoint(store: CanvasStore, hold: Hold | undefined): Point | undefined {
@@ -387,7 +389,7 @@ function one(ink: Ink, painted: Painted, view: NodeView, rect: Placed): void {
       for (let at = 0; at + 1 < points.length; at += 2) ink[at === 0 ? "moveTo" : "lineTo"](rect.x + (points[at] as number), rect.y + (points[at + 1] as number));
       if (points.length === 2) ink.lineTo(rect.x + (points[0] as number) + 0.01, rect.y + (points[1] as number));
       ink.strokeStyle = palette.of(stroke.line, "ink");
-      ink.lineWidth = stroke.width ?? (stroke.pen === "marker" ? 5 : 2);
+      ink.lineWidth = stroke.width ?? STROKE_WIDTH[stroke.pen ?? "pen"];
       ink.lineCap = "round";
       ink.lineJoin = "round";
       ink.stroke();

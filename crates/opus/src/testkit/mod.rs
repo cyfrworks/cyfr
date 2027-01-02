@@ -33,7 +33,7 @@ use crate::runs::{Engine, NotAllowed, Origin, RunEnd, RunState, RunView};
 use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus, schedules};
 
 use host::lock;
-pub use host::{Papers, Tools, held_to, starts, starts_in, with_places};
+pub use host::{Papers, held_to, starts, starts_in, with_places};
 pub use locus::{FakeLocus, Guest};
 
 /// The domains a home is opened with for `Scripted::alone`, above Sanctum's
@@ -67,6 +67,7 @@ pub const BEFORE_RIGHTS: &str = "
     )) WHERE source_id IN (SELECT n.source_id FROM opus_notes n);
     DROP TABLE opus_notes;
     DROP TABLE opus_armed;
+    ALTER TABLE opus_deliveries ADD COLUMN digest TEXT NOT NULL DEFAULT 'of it';
     ALTER TABLE opus_runs DROP COLUMN began_after;
     ALTER TABLE opus_schedules DROP COLUMN defined;
     ALTER TABLE opus_feeds DROP COLUMN defined;

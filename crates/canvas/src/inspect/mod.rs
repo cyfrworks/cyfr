@@ -65,9 +65,14 @@ pub(crate) struct Model {
     pub(crate) plays: Vec<String>,
 }
 
+/// Refuses a file of so many bytes that none of them has to be read for it.
+pub(crate) fn may_be(size: u64) -> Result<(), Refusal> {
+    refuse::BYTES.holds(size)
+}
+
 /// Decides by the bytes alone. Total: any bytes are an answer or a refusal.
 pub(crate) fn inspect(bytes: &[u8]) -> Result<Inspected, Refusal> {
-    refuse::BYTES.holds(refuse::many(bytes))?;
+    may_be(refuse::many(bytes))?;
     if bytes.starts_with(container::MAGIC) {
         return model::inspect(bytes);
     }

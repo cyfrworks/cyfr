@@ -8,8 +8,6 @@ one home (compose.backends.yml, compose.roles.yml), and driven by requests
 signed as CYFR signs them and, the runtime, over the stream the proof's home
 makes to it:
 
-- The image carries no Erlang runtime: no BEAM, no epmd and no release
-  under its root.
 - The container turns healthy, which the image's probe (apps/locus/health.sh)
   says only once every role answers; a run of the runtime completes, a build
   of the builds role succeeds and a program of the backends role answers.
@@ -187,17 +185,6 @@ class RolesStack(Stack):
 NAMESPACES = ("pid", "ipc", "mnt", "net", "user")
 
 
-def test_no_erlang(stack):
-    """The image carries no Erlang runtime: every role is cyfr-locus's own, and nothing of a release is left. The
-    observer searches, as root, what no role's user may read. Its word is printed only after a search that ended
-    well, and the observer's own status is read, so a search that failed, saying anything or nothing, fails the
-    proof rather than hiding a release from it."""
-    found = stack.observe("find / -xdev \\( -name beam.smp -o -name epmd -o -name 'erts-*' \\) -print -quit 2>&1 && "
-                          "{ if [ -e /app ]; then echo /app; fi; echo searched; }")
-    expect(found.returncode == 0 and found.stdout.split() == ["searched"],
-           "the image holds no BEAM, no epmd, no Erlang runtime and no /app", [found.returncode, found.stdout, found.stderr])
-
-
 def namespaces(stack, pid):
     """Process `pid`'s namespaces by name, each its link's identity (`net:[4026532123]`): one readlink of the five
     links that must succeed and print each identity, or the proof fails naming what was not read."""
@@ -295,7 +282,7 @@ def test_run(stack, plane):
     boot = status[1]["ok"]["boot"]
     with open(ECHO, "rb") as f:
         attempt = plane.mint(boot, ECHO_REF, f.read(), {"function": "compute", "args": {"input": "one"}}, "ath_roles", 30_000)
-    expect(plane.start(attempt)[1] == {"v": 5, "ok": True}, "a run starts in the runtime role")
+    expect(plane.start(attempt)[1] == {"v": 6, "ok": True}, "a run starts in the runtime role")
     complete = plane.wait_seen("complete", attempt["execution_id"], 90)[0]
     expect(complete["args"]["outcome"]["output"] == "one", "the run completes with echo's answer, its input", complete)
 
@@ -564,7 +551,6 @@ def main():
         expect(ran["stdout"] == "answered\n", "a program of the backends role answers", ran)
         pids = stack.role_pids()
         expect(sorted(pids) == sorted(ROLES), "one process runs for each role", pids)
-        test_no_erlang(stack)
         test_pool_bounds(stack)
         test_apart(stack, pids)
         test_run(stack, plane)

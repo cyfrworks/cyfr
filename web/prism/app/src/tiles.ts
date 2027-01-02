@@ -8,6 +8,7 @@
 // authority: nothing here settles anything of the kernel's.
 
 import { type Child, type View, button, el, sure } from "./dom.ts";
+import type { Answering } from "./drafts.ts";
 import type { Act, Tile } from "./gen/tile.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
@@ -50,9 +51,13 @@ export class Tiles {
   readonly #pictured = new Map<string, Record<string, unknown>>();
   readonly #changed = new Set<() => void>();
 
-  constructor(kernel: Pick<Kernel, "call" | "follow">, thread: string, live = true) {
+  /** What its person began for a question of each tile and did not send, which outlasts the page where the thread's desk holds it (`Desk.answers`). */
+  readonly answers: Map<string, Answering>;
+
+  constructor(kernel: Pick<Kernel, "call" | "follow">, thread: string, live = true, answers = new Map<string, Answering>()) {
     this.#kernel = kernel;
     this.thread = thread;
+    this.answers = answers;
     this.#live = live;
     this.#follow();
   }
@@ -291,13 +296,18 @@ let drawings = 0;
  * One tile of a thread, drawn: who put it there, what it says, how it
  * stands, what was answered, and what its person may answer or dismiss. It
  * is drawn anew whenever it is read as another, and what a person has picked
- * or written stays while the question is the one they are answering.
+ * or written stays while the question is the one they are answering. Once it
+ * is another, or none, what they wrote and did not send is said under the tile.
  */
 export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, placed, brief }: Shown): TileView {
   const shared = isShared(tiles.thread);
   const head = el("div", { class: "tile-head" });
   const by = el("div", { class: "by" });
-  const named = () => void (by.textContent = shown ? aqua(shown.by) : (placed?.by() ?? ""));
+  /** Everybody who reads a shared one may have written what it says by now: there it is said who made it. */
+  const named = () => {
+    const who = shown ? aqua(shown.by) : placed?.by();
+    by.textContent = who && shared ? `Created by ${who.replace(/^Your /, "your ")}` : (who ?? "");
+  };
   const form = el("div", { class: "tile-form", hidden: "" });
   const said = el("p", { class: "tile-said quiet", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
@@ -321,7 +331,9 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       if (of === undefined) return undefined;
       const within = await tiles.within(of);
       if ("trouble" in within) return within;
-      return { label: "Dismiss", seen: of, comes: within.tiles.length > 0 && el("div", { class: "tile-goes" }, "Dismissed with it:", el("ul", {}, ...within.tiles.map(({ key, title }) => el("li", {}, `${key} · ${title}`)))) };
+      const goes = within.tiles.length > 0 && el("div", { class: "tile-goes" }, "Dismissed with it:", el("ul", {}, ...within.tiles.map(({ key, title }) => el("li", {}, `${key} · ${title}`))));
+      // Whom it goes for is said before it does, where that is more than its person.
+      return { label: "Dismiss", seen: of, comes: shared ? el("div", {}, "For everyone in this thread.", goes) : goes };
     },
   });
   dismiss.setAttribute("title", "Dismisses this tile and the tiles inside it");
@@ -350,7 +362,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
   }
 
   /** Does something with the tile, or with the question `of` that it asks, and says beside it what came of that. */
-  async function does(run: () => Promise<string | undefined>, done: string, busy: HTMLButtonElement, of?: string): Promise<void> {
+  async function does(run: () => Promise<string | undefined>, done: string, busy: HTMLButtonElement, of?: string): Promise<boolean> {
     hush();
     busy.disabled = true;
     const refused = await run();
@@ -358,7 +370,17 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     if (refused === undefined) tell(said, done, of);
     // That the tile is another now is said beside what it is now.
     else tell(trouble, refused, refused === CHANGED ? undefined : of);
+    return refused === undefined;
   }
+
+  /** Says under the tile that `words` were written for a question that is open no more, and sent to nobody. */
+  function unsent(words: string): void {
+    hush();
+    word = { at: trouble, of: undefined };
+    trouble.textContent = `This question is no longer open. Your answer wasn’t sent: ${words}`;
+  }
+  /** Whether an answer of this page's own is on its way: the question goes by that, and nothing of it is unsent. */
+  let isAnswering = false;
 
   /** The form of what a tile asks: its choices, and words beside or in place of them. */
   function question(tile: Tile): void {
@@ -369,11 +391,30 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     });
     const picks = choices.length > 0;
     const words = (field = el("textarea", { rows: "2", maxlength: "4096", "aria-label": picks ? "Words with your answer" : "Your answer", placeholder: picks ? "Add a few words, if you like" : "Write your answer" }));
-    const send: HTMLButtonElement = button("Answer", () => {
+    // What was begun for this very question before, on this page or as the thread was last open, stands in it again. Begun for another, it is nothing to this one.
+    const begun = tiles.answers.get(id);
+    if (begun && begun.question === tile.question) {
+      for (const at of begun.picked) if (choices[at]) choices[at].input.checked = true;
+      words.value = begun.words;
+    } else tiles.answers.delete(id);
+    const keeps = () => {
+      const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
+      if (picked.length === 0 && words.value === "") tiles.answers.delete(id);
+      else tiles.answers.set(id, { question: tile.question as string, picked, words: words.value });
+    };
+    words.addEventListener("input", keeps);
+    for (const { input } of choices) input.addEventListener("change", keeps);
+    const send: HTMLButtonElement = button("Answer", async () => {
       const picked = choices.flatMap(({ input }, at) => (input.checked ? [at] : []));
       const written = words.value.trim();
       if (picked.length === 0 && written === "") return tell(trouble, picks ? "Pick an answer, or write one." : "Write an answer first.", tile.question);
-      return does(() => tiles.answer(tile, picked, written), shared ? "Answered for everyone. No Aqua was told." : "Told your Aqua.", send, tile.question);
+      isAnswering = true;
+      const isTold = await does(() => tiles.answer(tile, picked, written), "Told your Aqua.", send, tile.question);
+      isAnswering = false;
+      const isOver = isTold || shown?.question !== tile.question;
+      if (isOver && tiles.answers.get(id)?.question === tile.question) tiles.answers.delete(id);
+      // It was refused, and the question is another by now or none: what was written for it is in no field any more.
+      if (!isTold && written !== "" && isOver) unsent(written);
     }, { class: "send" });
     shows(
       form,
@@ -392,6 +433,11 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
     // Where it may be cut off, it is opened before anything is done with it.
     const asking = !brief && waits ? tile : undefined;
     asks?.(asking !== undefined);
+    // What was begun for a question that the tile, as it is read, asks no more was sent to nobody: on this page, or kept with the thread while its person was on another. It is said so, with the words, which are in no field any more. While an answer of one's own is on its way the question goes by that, and how it ended is said then.
+    const kept = tile && !isAnswering ? tiles.answers.get(id) : undefined;
+    const isKeptOver = kept !== undefined && !(waits && kept.question === tile?.question);
+    if (isKeptOver) tiles.answers.delete(id);
+    const written = isAnswering ? "" : asked === undefined ? (isKeptOver ? kept.words.trim() : "") : asking?.question !== asked ? (field?.value.trim() ?? "") : "";
     if (asking?.question !== asked) {
       asked = asking?.question;
       form.hidden = asking === undefined;
@@ -402,6 +448,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
         if (!brief) acts.append(dismiss);
       }
     }
+    if (written !== "") unsent(written);
     // The tile is another than the one a first press was of, and may ask another question than what is said under it is of.
     unpress();
     shown = tile;
@@ -417,7 +464,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
       return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This tile is no longer in the thread." : "Reading it…"));
     }
     const { answer } = tile;
-    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill("Dismissed") : waits ? pill(shared ? "Waiting for an answer" : "Waiting for you", "wait") : undefined;
+    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill("Dismissed") : waits ? pill("Waiting for you", "wait") : undefined;
     shows(
       head,
       by,

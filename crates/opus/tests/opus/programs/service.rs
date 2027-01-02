@@ -7,8 +7,9 @@
 use std::time::Duration;
 
 use arca::Lane;
-use arca::testkit::read_by_hand;
+use arca::testkit::{by_hand, read_by_hand};
 use opus::ops::{ScheduleHandlers, ScheduleSet};
+use opus::testkit::locus::backends::answer::Disk;
 use opus::testkit::locus::backends::client::{Controller, Undone};
 use opus::testkit::locus::backends::{Code, Operation, client_of};
 use opus::testkit::programs::brain::FakeBrain;
@@ -46,8 +47,8 @@ impl Home {
     pub(super) async fn folders(&self) -> Vec<String> {
         let client = client_of(&self.locus).unwrap();
         loop {
-            match client.homes(&self.controller()).await {
-                Ok(homes) => return homes.into_iter().map(|it| it.home_id).collect(),
+            match client.disks(&self.controller()).await {
+                Ok(disks) => return disks.into_iter().flat_map(|it| it.home_ids).collect(),
                 Err(Undone::Refused(refused)) if refused.code == Code::StaleControl => {
                     tokio::time::sleep(LOOKS_EVERY).await;
                 }
@@ -158,6 +159,20 @@ async fn a_program_runs_for_as_long_as_the_home_says_that_it_is_wanted() {
     assert!(home.opens("shell").await.is_ok());
 }
 
+/// A Locus of another release refuses whatever is said to it, and its person is
+/// told that, as long as it is one.
+#[tokio::test(start_paused = true)]
+async fn a_person_is_told_that_their_programs_wait_for_another_release() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    home.backends.is_another_release(true);
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Unavailable, "programs_other_release"));
+    home.backends.is_another_release(false);
+    home.opens("shell").await.unwrap();
+}
+
 /// Messages the home says at once arrive in any order, and one that others
 /// overtook is not the word of a later opening.
 #[tokio::test(start_paused = true)]
@@ -177,7 +192,7 @@ async fn a_message_that_others_overtook_does_not_end_the_home_s_say() {
     overtaken(Operation::Sync);
     let no = home.opens("shell").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Unavailable, "programs_unavailable"));
-    for operation in [Operation::Renew, Operation::Homes, Operation::Release] {
+    for operation in [Operation::Renew, Operation::Disks, Operation::Release] {
         overtaken(operation);
     }
     let session = home.opens("shell").await.unwrap();
@@ -521,4 +536,123 @@ async fn an_athanor_that_is_erased_leaves_no_folder_and_no_row() {
         let rows = read_by_hand(&folder, &format!("SELECT 1 FROM opus_{table}"));
         assert!(rows.is_empty(), "opus_{table}");
     }
+}
+
+/// The disk of an athanor is removed once that is erased, though its programs were
+/// gone by then and with them every folder on it: also by the next opening, which
+/// heard of no erasing.
+#[tokio::test]
+async fn a_disk_with_no_folder_goes_with_its_athanor_after_a_restart() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let home = Home::within(&folder, backends, at).await;
+    home.signs_for(&shell(), false).await;
+    home.opens("shell").await.unwrap();
+    let speaks = home.speaks();
+    home.deletes("shell").await.unwrap();
+    until(|| home.backends.kept().is_empty()).await;
+    speaks.cancel();
+    let left = home.backends.disks();
+    assert_eq!(left.len(), 1, "a disk outlives its last folder");
+    let erases = home.runs("opus.purge");
+    sanctum::testing::purging(&home.sanctum, home.me).await;
+    let counted = "SELECT 1 FROM opus_usage_athanors";
+    until(|| read_by_hand(&folder, counted).is_empty()).await;
+    erases.cancel();
+    let backends = home.gives_up().await;
+
+    let at = backends.address();
+    let next = Home::opened(&folder, backends, at);
+    next.opus.settle().await.unwrap();
+    let _speaks = next.speaks();
+    until(|| next.backends.disks().is_empty()).await;
+    next.gives_up().await;
+}
+
+/// An opening takes what is nobody's and leaves everybody what they keep: whether
+/// somebody is there is not asked of what counts their use, which hears of them
+/// later. Nor is a disk anybody's to remove whose name is no athanor's.
+#[tokio::test]
+async fn an_opening_leaves_everybody_what_they_keep() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let home = Home::within(&folder, backends, at).await;
+    home.signs_for(&shell(), false).await;
+    home.opens("shell").await.unwrap();
+    let kept = home.backends.kept();
+    let mut another = shell();
+    another["program"] = json!("another");
+    home.signs_for(&another, false).await;
+    home.opens("another").await.unwrap();
+    home.deletes("another").await.unwrap();
+    assert_eq!((kept.len(), home.backends.kept().len()), (1, 2));
+    let mut stays = home.backends.disks();
+    stays[0].home_ids.clone_from(&kept);
+    home.backends.has_disk("nobody", &[]);
+    stays.push(home.backends.disks().pop().unwrap());
+    // They go in the order of their names, this one after everything else.
+    home.backends.has_disk(&last(), &["hom_last"]);
+    let backends = home.gives_up().await;
+    by_hand(&folder, "DELETE FROM opus_usage_athanors");
+
+    let at = backends.address();
+    let next = Home::within(&folder, backends, at).await;
+    next.opus.settle().await.unwrap();
+    let _speaks = next.speaks();
+    let is_last = |it: &Disk| it.athanor == last();
+    until(|| !next.backends.disks().iter().any(is_last)).await;
+    assert_eq!(next.backends.disks(), stays);
+    next.gives_up().await;
+}
+
+/// The athanor that is nobody's whose name comes after every other's.
+fn last() -> String {
+    prima::AthanorId::mint((1 << 48) - 1, [0xff; 10]).to_string()
+}
+
+/// Where it cannot be read who somebody is, nothing of anybody's is removed, and it
+/// is looked at again later.
+#[tokio::test(start_paused = true)]
+async fn an_opening_removes_nothing_while_somebody_cannot_be_read() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let home = Home::within(&folder, backends, at).await;
+    home.signs_for(&shell(), false).await;
+    home.opens("shell").await.unwrap();
+    home.backends.has_disk(&last(), &["hom_last"]);
+    let stays = home.backends.disks();
+    assert_eq!(stays.len(), 2);
+    let backends = home.gives_up().await;
+    let unread = "DELETE FROM opus_usage_athanors; \
+                  UPDATE sanctum_athanors SET person_id = 'x'";
+    by_hand(&folder, &format!("PRAGMA foreign_keys = OFF; {unread}"));
+
+    let at = backends.address();
+    let next = Home::opened(&folder, backends, at);
+    next.opus.settle().await.unwrap();
+    next.backends.holds(Operation::Disks);
+    let _speaks = next.speaks();
+    next.backends.until_heard(Operation::Disks).await;
+    next.backends.holds(Operation::Disks);
+    next.backends.lets_go(Operation::Disks);
+    next.backends.until_answered(Operation::Disks).await;
+    // By the next look the one before it is over.
+    next.backends.until_heard(Operation::Disks).await;
+    assert_eq!(next.backends.disks(), stays);
+    next.backends.lets_go(Operation::Disks);
+    next.gives_up().await;
+}
+
+/// Waits until `is_so`, for as long as a test may.
+async fn until(is_so: impl Fn() -> bool) {
+    let so = async {
+        while !is_so() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let so = tokio::time::timeout(Duration::from_secs(20), so).await;
+    so.expect("it comes to be so");
 }

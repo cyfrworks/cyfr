@@ -249,12 +249,16 @@ impl Home {
     /// The home in `folder`, made there if there is none, whose service is at
     /// `at`. It decides as a home does.
     async fn within(folder: &Path, backends: FakeBackends, at: String) -> Self {
-        let home = Self::of((backends, at), None, |parts| {
+        Self::opened(folder, backends, at).signed_in().await
+    }
+
+    /// The same, which nobody signs in to.
+    fn opened(folder: &Path, backends: FakeBackends, at: String) -> Self {
+        Self::of((backends, at), None, |parts| {
             let opening = opening_in(folder, None, &parts.domains(), &parts.clock).unwrap();
             let base = Foundation::new(opening.store, opening.cap);
             (base.open(parts.ports()), Some(opening.lease))
-        });
-        home.signed_in().await
+        })
     }
 
     async fn signed_in(self) -> Self {
@@ -422,11 +426,20 @@ impl Home {
         Ok(read(answered.await?.get()))
     }
 
+    /// Removes the program `name` as it is now.
     async fn deletes(&self, name: &str) -> Result<Value, GateRejection> {
+        let listed = self.lists().await;
+        let it = listed.iter().find(|it| it["program"] == name);
+        let seen = it.expect("it is there")["revision"].as_u64().unwrap();
+        self.deletes_at(name, seen).await
+    }
+
+    /// Removes the program `name`, which its person saw at the revision `seen`.
+    async fn deletes_at(&self, name: &str, seen: u64) -> Result<Value, GateRejection> {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ProgramDelete>(
             &self.who,
-            raw(&json!({ "program": name })),
+            raw(&json!({ "program": name, "seen": seen })),
             |call| Box::pin(async move { ProgramHandlers::delete(&*first, call).await }),
             sanctum::unrepeatable,
         );

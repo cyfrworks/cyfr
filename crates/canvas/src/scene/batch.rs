@@ -140,15 +140,14 @@ pub(crate) fn apply(
     draft.done()
 }
 
-/// Every node that is not there and that `batch` goes by: it may say that they
-/// are gone, and since when. Where it undoes, those that `kept` names, and all
-/// that it is about: one of that id that is there may be another.
-pub(crate) fn asks_gone(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<NodeId> {
-    let (mut asked, mut about) = (Vec::new(), BTreeSet::new());
-    let named = |what: &str, value: &Json| {
-        let holding = kinds::holding(what, value)?;
-        NodeId::parse(holding.node).ok()
-    };
+/// The node that `value`, which is given to the property `what`, names.
+fn holds(what: &str, value: &Json) -> Option<NodeId> {
+    NodeId::parse(kinds::holding(what, value)?.node).ok()
+}
+
+/// Every node that `batch` names, whether or not it is there.
+pub(crate) fn names_nodes(batch: &Checked) -> BTreeSet<NodeId> {
+    let mut named = BTreeSet::new();
     for op in batch.ops() {
         let (own, at, align, is) = match op {
             Op::Add(add) => (None, add.at.as_ref(), add.align_to.as_ref(), Some(&add.is)),
@@ -165,11 +164,19 @@ pub(crate) fn asks_gone(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<Nod
         let at = at.into_iter().flat_map(|it| [&it.inside, &it.after]);
         let ids = own.into_iter().chain(at.flatten());
         let ids = ids.chain(align.map(|it| &it.node));
-        asked.extend(ids.filter_map(|it| NodeId::parse(it).ok()));
+        named.extend(ids.filter_map(|it| NodeId::parse(it).ok()));
         if let Some((_, props)) = is.and_then(kinds::untyped) {
-            asked.extend(kinds::values(&props).filter_map(|(what, it)| named(what, it)));
+            named.extend(kinds::values(&props).filter_map(|(what, it)| holds(what, it)));
         }
     }
+    named
+}
+
+/// Every node that is not there and that `batch` goes by: it may say that they
+/// are gone, and since when. Where it undoes, those that `kept` names, and all
+/// that it is about: one of that id that is there may be another.
+pub(crate) fn asks_gone(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<NodeId> {
+    let (mut asked, mut about) = (names_nodes(batch), BTreeSet::new());
     let pieces = match kept {
         Kept::There { pieces, .. } => &pieces[..],
         Kept::Unasked | Kept::Gone => &[],
@@ -181,7 +188,7 @@ pub(crate) fn asks_gone(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<Nod
                 what, value, holds, ..
             } => {
                 asked.extend(holds.iter().map(|it| it.node.id.clone()));
-                asked.extend(value.as_ref().and_then(|it| named(what, it)));
+                asked.extend(value.as_ref().and_then(|it| self::holds(what, it)));
             }
             Put::Place { inside, .. } => asked.extend(inside.iter().map(|it| it.id.clone())),
             Put::Restore { nodes, .. } => {

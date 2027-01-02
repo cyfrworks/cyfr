@@ -9,7 +9,7 @@ import { crewed, dressed, face, wears } from "../faces.ts";
 import { aquaFace } from "../../../shared/src/aqua.ts";
 import type { Aqua, Brain, Member, Whole } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
-import { type Control, type Field, type Ground, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
+import { type Control, type Field, type Ground, type Page, type There, facts, isBegun, part, pill, row, unleft, untilCancelled, when } from "../parts.ts";
 import { Refused } from "../kernel.ts";
 import { titleOf } from "../known.ts";
 import { SERVICES } from "../../../shared/src/services.ts";
@@ -24,10 +24,16 @@ const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "fr
 /** What the crew calls the person's Aqua itself, and what every one of them is told. */
 export const SOUL = "aqua";
 const RULES = "rules";
-/** What somebody new of the crew is known by, who is called `title`: its letters and digits, and a number after them where one of `taken` is known so. Nobody is shown it. */
+/** The most letters one of the crew is known by (`crew.yaml`). */
+const NAME_MOST = 64;
+/** What somebody new of the crew is known by, who is called `title`: its letters and digits, and a number after them where one of `taken` is known so, cut so that both fit. Nobody is shown it. */
 export function nameFor(title: string, taken: readonly string[]): string {
   const plain = title.toLowerCase().replaceAll(/[^a-z0-9_]+/g, "-").replaceAll(/^-+|-+$/g, "") || "member";
-  for (let nth = 2, free = plain; ; free = `${plain}-${nth++}`) if (!taken.includes(free) && free !== SOUL && free !== RULES) return free;
+  for (let nth = 1; ; nth++) {
+    const end = nth === 1 ? "" : `-${nth}`;
+    const free = `${plain.slice(0, NAME_MOST - end.length)}${end}`;
+    if (!taken.includes(free) && free !== SOUL && free !== RULES) return free;
+  }
 }
 /** What stands in the place of what nobody chose. */
 const AS_IT_COMES = "CYFR’s default";
@@ -135,6 +141,8 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
   const changing = el("div", { class: "setting-detail" });
   /** Which was asked for last: one that is read later than that opens nothing. */
   let opening = 0;
+  /** The form that was opened there last. */
+  let open: HTMLElement | undefined;
   /** Everything there is to do with `name`, opened on what it is now. `again` reads what shows it. */
   const change = async (name: string, again: () => unknown) => {
     const mine = ++opening;
@@ -198,14 +206,12 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
     form.setAttribute("open", "");
     const beside = el("div", {});
     const editor = el("div", {}, form, beside);
-    /** Whether anything was filled in since it was opened: nobody but its person drops that. */
-    let isDraft = false;
-    for (const typed of ["input", "change"]) form.addEventListener(typed, () => void (isDraft = true));
     /** What every button beside the form does. The editor holds still until `run` says whether it was done. That closes it, but where something is filled in: that stays, to be saved over what is there now. */
     const does = async (run: () => Promise<boolean>) => {
       editor.inert = true;
       const isDone = await run();
-      if (isDone && !(isDraft && editor.isConnected)) return done();
+      // What is filled in there is dropped by nobody but its person.
+      if (isDone && !(isBegun(form) && editor.isConnected)) return done();
       if (isDone) {
         again();
         // Another may be open in its place by then.
@@ -242,6 +248,10 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
       return now !== undefined;
     };
     beside.replaceChildren(...ships(one));
+    // What was filled in for another, or for this one, while that was read stays as it is.
+    const filled = unleft(open);
+    if (filled) return void page.say(filled);
+    open = form;
     changing.replaceChildren(editor);
     untilCancelled(form, from, () => {
       for (const one of choosers) one.end();
@@ -499,6 +509,9 @@ export const madeAqua = (title: string, { hasOwn = false, isAdded = false }: { h
     isAdded && "You can change that name under Settings → Your Aqua.",
   ].filter(Boolean).join(" ");
 
+/** What is said where a press for what somebody uses did not give them the role: it went to another meanwhile, on another screen. */
+export const WENT_ELSEWHERE = "Your Aqua was changed elsewhere just now. Check who it is before you write to it.";
+
 /** Whether two of the crew use the same thing: the same program, or a key for the same reagent, whichever model, effort or access each has of their own. */
 const usesSame = (one: Brain, other: Brain): boolean => {
   const reagent = (of: string) => of.split(":").slice(0, 2).join(":");
@@ -519,8 +532,8 @@ export interface Given {
 /**
  * Has whoever of the crew uses the program or the key of `brain` be the person's Aqua, in one press. Where the one who is
  * the Aqua uses it, nothing changes. Else the first of the crew who does is made the Aqua, as they are, with a model of
- * their own if they have one. Only where nobody does is one added, called `called`, who has the role by themselves where
- * they are the first. Resolves to who it is, or to `false` where the role went elsewhere meanwhile.
+ * their own if they have one. Only where nobody does is one added, called `called`, and given the role, which the first
+ * of a crew has by themselves. Resolves to who it is, or to `false` where the role went elsewhere meanwhile.
  */
 export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain, called: string): Promise<Given | false> {
   const is = await gives(kernel, brain, called);
@@ -546,7 +559,8 @@ async function gives(kernel: Ground["kernel"], brain: Brain, called: string): Pr
   for (const taken = members.map(({ name }) => name); ; ) {
     const name = await freeName({ kernel }, called, taken);
     const answer = await kernel.call("crew.set", { name, title: called, seen: 0, text: "", brain });
-    if ("set" in answer) return (aqua.is === undefined || (await makes(name))) && { title: called, isNew: true, hasOwn: false, isAdded: true };
+    // The first of a crew has the role by being added, and the home says so where it is asked: another screen may have added somebody first, who has it then.
+    if ("set" in answer) return (await makes(name)) && { title: called, isNew: true, hasOwn: false, isAdded: true };
     if (taken.length > members.length + 8) return false;
     taken.push(name);
   }

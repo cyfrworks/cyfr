@@ -19,11 +19,10 @@ import (
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
-// The losses and the lifetime of a person's VM that no test held before
-// (4742 fail 5, breaks R3, R4, R6, R7, R10 and R13): each test fails
-// without the behaviour it names.
+// The losses and the lifetime of a person's VM: each test fails without the
+// behaviour it names.
 
-// The idle clock starts again at a VM's last session's release (R3): a VM
+// The idle clock starts again at a VM's last session's release: a VM
 // booted long ago whose one session is released now is not idle past its
 // bound.
 func TestTheIdleClockStartsAtTheLastSessionsRelease(t *testing.T) {
@@ -52,7 +51,7 @@ func endBegun(k *vmKeeper, m *machine) bool {
 }
 
 // A VM a place of its person's names is not ended at rest, neither by the
-// idle bound nor for room (R4): the place's start would boot it again.
+// idle bound nor for room: the place's start would boot it again.
 func TestAVMAPlaceNamesIsNotEndedAtRest(t *testing.T) {
 	idleFor(t, time.Minute)
 	k := newVMKeeper(t)
@@ -76,7 +75,7 @@ func TestAVMAPlaceNamesIsNotEndedAtRest(t *testing.T) {
 	vmEventually(t, "the VM's end once no place names it", k.guest.booted()[0].ended)
 }
 
-// An ended VM's charge is frozen until its release (R6): a VM that ends in
+// An ended VM's charge is frozen until its release: a VM that ends in
 // its first start's allowance time, its clear refused, is still charged
 // that start's hold once the time has passed.
 func TestAnEndedVMsChargeIsFrozenUntilItsRelease(t *testing.T) {
@@ -113,7 +112,7 @@ func TestAnEndedVMsChargeIsFrozenUntilItsRelease(t *testing.T) {
 	}
 }
 
-// A VM's end tells its sessions itself (R7): where its control
+// A VM's end tells its sessions itself: where its control
 // connection's end is not seen, every session in it is still told it ended
 // with SIGKILL, and released.
 func TestAVMsEndTellsItsSessionsItself(t *testing.T) {
@@ -132,7 +131,7 @@ func TestAVMsEndTellsItsSessionsItself(t *testing.T) {
 	k.expect(t, "released")
 }
 
-// A VM's route admitted as the guard's connection ended is refused (R10):
+// A VM's route admitted as the guard's connection ended is refused:
 // its session is refused guard_unavailable, no VM boots, and the route is
 // withdrawn.
 func TestAVMsRouteAdmittedAsTheGuardsConnectionEndedIsRefused(t *testing.T) {
@@ -159,7 +158,7 @@ func TestAVMsRouteAdmittedAsTheGuardsConnectionEndedIsRefused(t *testing.T) {
 }
 
 // A VM's group that outlives its kill at the guard's loss ends the keeper
-// (R13), before anything dials the guard again.
+// before anything dials the guard again.
 func TestAVMsGroupThatOutlivesItsKillAtTheGuardsLossEndsTheKeeper(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -247,7 +246,7 @@ func TestAGuestRefusedSpawnLeavesNoFollower(t *testing.T) {
 
 // The guard's connection lost after a VM's route was looked at and before
 // its VM was set kills that VM as the guard's loss kills every VM routed
-// over it (4521's first note): the start is refused, and the VM ends.
+// over it: the start is refused, and the VM ends.
 func TestTheGuardsLossAsAVMBootsKillsIt(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")

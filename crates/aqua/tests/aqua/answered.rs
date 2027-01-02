@@ -149,7 +149,9 @@ async fn what_a_program_answered_counts_until_it_may_be_signed_in_as_another() {
                 program!(home, ProgramUpdate, update, args);
             }
             _ => {
-                program!(home, ProgramDelete, delete, named);
+                let is = program!(home, ProgramInspect, inspect, named);
+                let seen = json!({ "program": "thinker", "seen": is["program"]["revision"] });
+                program!(home, ProgramDelete, delete, seen);
                 program!(home, ProgramCreate, create, thinker("thinker"));
             }
         }

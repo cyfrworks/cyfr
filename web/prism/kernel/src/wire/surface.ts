@@ -7,7 +7,7 @@
 
 import type { Card, Fact, Verdict } from "../card.ts";
 import type { Outcome } from "../outcome.ts";
-import type { Rejection } from "./rejection.ts";
+import type { Rejection } from "../../../shared/src/port.ts";
 
 /** Whose account it is. How that is said is `account()`'s, of what both rings share. */
 export type AccountFace = { id: string; name?: string };

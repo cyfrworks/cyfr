@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package wirejson reads JSON as Prima's reader (Jason) reads it and
-// writes it as Prima's writer writes it, byte for byte, for every wire of
-// the packages under internal/wire. encoding/json differs from both:
-// it keeps the last of a member given twice, replaces bytes that are no
-// UTF-8 with U+FFFD rather than refusing them, and always escapes U+2028
-// and U+2029, writing control characters in lowercase hexadecimal.
+// Package wirejson reads JSON as prima::json::read_carried reads it and writes
+// it as prima::json::write writes it, byte for byte, for every wire of the
+// packages under internal/wire. encoding/json differs from both: it keeps the
+// last of a member given twice, replaces bytes that are no UTF-8 with U+FFFD
+// rather than refusing them, and always escapes U+2028 and U+2029, writing
+// control characters in lowercase hexadecimal.
 //
 // Read reads one value:
 //   - an object is a map, and a member given twice is its first;
@@ -24,10 +24,11 @@
 //
 // Read bounds the depth it parses to; the size of what it reads is its
 // caller's bound, set before the bytes are read (a body's, at most
-// Prima.HostAPI.max_body_bytes/0). What it answers holds some fifty times its
+// workerwire.MaxBodyBytes). What it answers holds some fifty times its
 // document's length where that is all small values, so what a guest or a peer
-// may fill is read by its outline (Outline), or checked and not built (Check). A refusal names no byte of what it
-// refused, so nothing a peer sent reaches an error or a log through it.
+// may fill is read by its outline (Outline), or checked and not built (Check).
+// A refusal names no byte of what it refused, so nothing a peer sent reaches
+// an error or a log through it.
 package wirejson
 
 import (
@@ -650,26 +651,24 @@ type Member struct {
 	Value any
 }
 
-// Ordered is an object Write writes with its members in this order, as
-// Prima writes a Jason.OrderedObject.
+// Ordered is an object Write writes with its members in this order.
 type Ordered []Member
 
 // Write writes v as Prima's writer writes it: nil, a bool, a string, an
-// integer of any Go integer type, a Number that is an integer as Jason
-// writes one (no leading zero, no minus before a zero, no fraction or
-// exponent), a []any or []string, an Ordered, or a map[string]any of at
-// most 32 members, which Prima writes in the order of their names' bytes.
-// Strings are written as Jason writes them: " and \ escaped, backspace,
-// tab, line feed, form feed and carriage return as their two-character
-// escapes, every other control character as \u00XX in uppercase
-// hexadecimal, and every other character as itself.
+// integer of any Go integer type, a Number that is an integer as Prima writes
+// one (no leading zero, no minus before a zero, no fraction or exponent), a
+// []any or []string, an Ordered, or a map[string]any of at most 32 members,
+// which Prima writes in the order of their names' bytes. Strings are written
+// so: " and \ escaped, backspace, tab, line feed, form feed and carriage
+// return as their two-character escapes, every other control character as
+// \u00XX in uppercase hexadecimal, and every other character as itself.
 //
-// Anything else is ErrUnwritable: a float, which Jason writes in a form of
-// its own (1e2 as 100.0, 1.50 as 1.5); text that is no UTF-8; and a map
-// of more than 32 members, which Jason writes in the order of Erlang's map
-// of that size, by its keys' hashes, that no other writer spells. A worker
-// service writes only values it made, all of them integers and maps far
-// smaller; a document it carries it passes on as the bytes it received.
+// Anything else is ErrUnwritable: a float, which Prima writes in a form of its
+// own (1e2 as 100.0, 1.50 as 1.5); text that is no UTF-8; and a map of more
+// than 32 members, which Prima writes in the order it was given and a Go map
+// has none. A worker service writes only values it made, all of them integers
+// and maps far smaller; a document it carries it passes on as the bytes it
+// received.
 func Write(v any) ([]byte, error) {
 	w := writer{}
 	if !w.value(v) {
@@ -760,9 +759,9 @@ func (w *writer) value(v any) bool {
 	return true
 }
 
-// canonicalInteger is whether text is an integer as Jason writes one:
-// decimal digits without a leading zero, a minus before any but 0, and
-// at most 1,024 characters, which is what Jason reads.
+// canonicalInteger is whether text is an integer as Prima writes one: decimal
+// digits without a leading zero, a minus before any but 0, and at most 1,024
+// characters, the most that is read.
 func canonicalInteger(text string) bool {
 	digits := strings.TrimPrefix(text, "-")
 	if digits == "" || len(text) > maxIntegerText || (digits[0] == '0' && (len(digits) > 1 || len(text) > 1)) {

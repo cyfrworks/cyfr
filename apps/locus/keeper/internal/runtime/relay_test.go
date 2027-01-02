@@ -438,28 +438,22 @@ func otherKey(t *testing.T) macenvelope.Key {
 	return k
 }
 
-// Neither of the service's reports is an operation a runner may ask
-// through its relay: a host call naming one is refused as the codec
-// refuses it, and nothing of it reaches CYFR.
-func TestNeitherReportIsAnOperationOfTheRelay(t *testing.T) {
-	for _, op := range []string{"runner_exited", "report_events"} {
-		for _, allowed := range runnerwire.Ops() {
-			if allowed == op {
-				t.Fatalf("%s is an operation of the relay", op)
-			}
-		}
-		t.Run(op, func(t *testing.T) {
-			r := newRelayRig(t)
-			body := fmt.Sprintf(`{"v":%d,"attempt":%q,"seq":0,"kind":"host_call","op":%q,"header":"h","body":""}`, runnerwire.RelayVersion,
-				r.attempt.Assignment.Attempt, op)
-			frame := append([]byte{0, 0, 0, byte(len(body))}, body...)
-			r.relay.deliver(frame)
-			r.until("the channel's close", isClose)
-			<-r.relay.done
-			if len(r.host.Requests("")) != 0 {
-				t.Fatal("a report reached CYFR through the relay")
-			}
-		})
+// The service's report is no operation a runner may ask through its relay:
+// a host call naming it is refused as the codec refuses it, and nothing of it
+// reaches CYFR.
+func TestTheServicesReportIsNoOperationOfTheRelay(t *testing.T) {
+	const op = "runner_exited"
+	if slices.Contains(runnerwire.Ops(), op) {
+		t.Fatalf("%s is an operation of the relay", op)
+	}
+	r := newRelayRig(t)
+	body := fmt.Sprintf(`{"v":%d,"attempt":%q,"seq":0,"kind":"host_call","op":%q,"header":"h","body":""}`, runnerwire.RelayVersion,
+		r.attempt.Assignment.Attempt, op)
+	r.relay.deliver(append([]byte{0, 0, 0, byte(len(body))}, body...))
+	r.until("the channel's close", isClose)
+	<-r.relay.done
+	if len(r.host.Requests("")) != 0 {
+		t.Fatal("a report reached CYFR through the relay")
 	}
 }
 
@@ -475,9 +469,9 @@ func TestASecretGetCrossesTheRelayAsAnyHostCall(t *testing.T) {
 		answer runtimetest.Answer
 		heard  string
 	}{
-		{"api_key", runtimetest.Ok(map[string]any{"ciphertext": "sealed", "enc": "a-key"}), `{"v":5,"ok":{"ciphertext":"sealed","enc":"a-key"}}`},
+		{"api_key", runtimetest.Ok(map[string]any{"ciphertext": "sealed", "enc": "a-key"}), `{"v":6,"ok":{"ciphertext":"sealed","enc":"a-key"}}`},
 		{"other", runtimetest.Refuse("guest_error", map[string]any{"type": "secret_denied", "message": "other"}),
-			`{"v":5,"error":"guest_error","message":"other","type":"secret_denied"}`},
+			`{"v":6,"error":"guest_error","message":"other","type":"secret_denied"}`},
 	} {
 		r.host.Answer("secret_get", c.answer)
 		number := r.ask()
@@ -489,7 +483,7 @@ func TestASecretGetCrossesTheRelayAsAnyHostCall(t *testing.T) {
 			t.Fatalf("%s: the runner heard %d %q", c.field, answer.Status, plain)
 		}
 		posted := r.host.Requests("secret_get")
-		want := `{"v":5,"op":"secret_get","args":{"ask_no":` + strconv.FormatUint(number, 10) + `,"field":"` + c.field +
+		want := `{"v":6,"op":"secret_get","args":{"ask_no":` + strconv.FormatUint(number, 10) + `,"field":"` + c.field +
 			`","recipient":{"public_key":"a-key","signature":"a-word"}}}`
 		if string(posted[len(posted)-1].Plain) != want {
 			t.Fatalf("%s: CYFR opened %s", c.field, posted[len(posted)-1].Plain)
@@ -663,8 +657,8 @@ func nestedArray(levels int) string {
 func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testing.T) {
 	output := wirejson.MaxDepth - 3
 	for _, c := range []struct{ op, body string }{
-		{"complete", `{"v":5,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`},
-		{"tool_call", `{"v":5,"op":"tool_call","args":{"action":"read","args":{"items":` + nestedArray(wirejson.MaxDepth-3) + `},"name":"t"}}`},
+		{"complete", `{"v":6,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`},
+		{"tool_call", `{"v":6,"op":"tool_call","args":{"action":"read","args":{"items":` + nestedArray(wirejson.MaxDepth-3) + `},"name":"t"}}`},
 	} {
 		depth, _ := wirejson.Measure([]byte(c.body))
 		if depth != wirejson.MaxDepth {
@@ -680,7 +674,7 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 		}
 	}
 	r := newRelayRig(t)
-	past := `{"v":5,"op":"complete","args":{"outcome":{"output":` + nestedArray(output+1) + `,"status":"completed"}}}`
+	past := `{"v":6,"op":"complete","args":{"outcome":{"output":` + nestedArray(output+1) + `,"status":"completed"}}}`
 	r.send(call{op: "complete", plaintext: []byte(past)})
 	if f := r.until("the channel's close", isClose); f.Reason != "malformed_call" {
 		t.Fatalf("a body past the bound closed the channel for %q", f.Reason)
@@ -697,7 +691,7 @@ func TestABodyOfMoreValuesThanCYFRReadsClosesTheChannel(t *testing.T) {
 	// The body, its three members, and the args' three beside the list's own.
 	body := func(values int) []byte {
 		items := strings.TrimSuffix(strings.Repeat("0,", values-8), ",")
-		return []byte(`{"v":5,"op":"tool_call","args":{"action":"read","args":{"items":[` + items + `]},"name":"t"}}`)
+		return []byte(`{"v":6,"op":"tool_call","args":{"action":"read","args":{"items":[` + items + `]},"name":"t"}}`)
 	}
 	r := newRelayRig(t)
 	r.send(call{op: "tool_call", plaintext: body(hostapi.MaxBodyValues)})
@@ -724,7 +718,7 @@ func TestABodyPastTheHostAPIsBoundClosesTheChannelUnopened(t *testing.T) {
 	r := newRelayRig(t)
 	fields := r.fieldsOf(0, nil)
 	body := func(pad int) []byte {
-		return []byte(`{"v":5,"op":"renew","args":{"attempts":[],"pad":"` + strings.Repeat("a", pad) + `"}}`)
+		return []byte(`{"v":6,"op":"renew","args":{"attempts":[],"pad":"` + strings.Repeat("a", pad) + `"}}`)
 	}
 	sealedLen := func(pad int) int {
 		sealed, err := workerauth.SealCall(r.attempt.Keys.Seal, workerauth.Body, fields, body(pad))

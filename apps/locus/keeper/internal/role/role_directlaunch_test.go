@@ -30,7 +30,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
-// The test build's runtime role (D13): `cyfr-locus role runtime --runner
+// The test build's runtime role: `cyfr-locus role runtime --runner
 // PATH --locus DIR`, booted without the keeper's channel, its runners the
 // direct launcher's and its homes those of the folder DIR.
 
@@ -303,8 +303,8 @@ func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 }
 
 // The test build's builds role boots with no keeper's channel on port 0,
-// a port of the system's choosing its ready line names, as B4's helper
-// reads it, answers health there, refuses the pool's report its launcher
+// a port of the system's choosing its ready line names, answers
+// health there, refuses the pool's report its launcher
 // does not keep, listens on that one socket, and ends ExitLost when its
 // standard input ends; a bind that is not loopback is refused, the one
 // rule of a test build.
@@ -332,7 +332,7 @@ func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T)
 	if _, port, _ := strings.Cut(addr, ":"); !ok || !strings.HasPrefix(addr, "127.0.0.1:") || port == "0" {
 		t.Fatalf("the ready line is %q", line)
 	}
-	resp, err := buildsClient(t, homes).Post("https://"+addr+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":4}`))
+	resp, err := buildsClient(t, homes).Post("https://"+addr+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":5}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,11 +388,10 @@ func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputEnds(t *testing.T) {
 	endsAsLost(t, cmd, child, tmp, stderr.String)
 }
 
-// The tagged builds role held as the core's helper holds it, its input one
-// pipe and its output and error another, ends as a Port's close ends it:
-// both pipes closed at once. Its first line on losing its input then meets
-// a closed output, and the role still ends its builds and exits as lost,
-// ended by no signal.
+// The tagged builds role has its input on one pipe and its output and error
+// on another, and both are closed at once. Its first line on losing its input
+// then meets a closed output, and the role still ends its builds and exits as
+// lost, ended by no signal.
 func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputAndOutputEndTogether(t *testing.T) {
 	cmd, tmp, marker := buildsRoleCommand(t)
 	inR, inW, err := os.Pipe()
@@ -529,7 +528,7 @@ func buildInFlight(t *testing.T, cmd *exec.Cmd, out io.Reader, marker, tmp strin
 	}
 	body, err := json.Marshal(map[string]any{
 		"version": builderprotocol.Version, "athanor_id": "family@example", "language": "javascript",
-		"target_type": "tincture", "resolve": false, "deadline": time.Now().Add(2 * time.Minute).UnixMilli(),
+		"target_type": "tincture", "deadline": time.Now().Add(2 * time.Minute).UnixMilli(),
 		"sources": []map[string]string{
 			{"path": "package.json", "base64": base64.StdEncoding.EncodeToString([]byte("{}"))},
 			{"path": "package-lock.json", "base64": base64.StdEncoding.EncodeToString([]byte("{}"))},

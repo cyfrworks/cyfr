@@ -47,9 +47,6 @@ with exactly its members.
   in it and not one it never had.
 - A resume of a thread Codex's whole listing lacks is `gone`, and a fresh
   start runs in the same driver.
-- `forget` has Codex delete that thread, touches nothing Codex leaves of it,
-  and leaves another thread's and the sign-in; asked again it is refused,
-  `uncertain`; the running thread is not forgotten.
 - Every command line the vectors refuse (their `refuse` lines from the
   holder) ends the driver, its one line its `ending`, `broken`; a start
   naming an access the driver does not list, fresh or resuming, ends it
@@ -192,10 +189,6 @@ def home_has(c, path):
     word = json.loads(result["content"][0]["text"])["stdout"].strip()
     expect(word in ("present", "absent"), f"the probe of {path} answers", word)
     return word == "present"
-
-
-def rollout(thread):
-    return f".codex/sessions/2026/11/18/rollout-*-{thread}.jsonl"
 
 
 def snapshot(thread):
@@ -351,22 +344,6 @@ def main():
         d.send({"t": "post", "id": "stp_post_6", "work": "trn_brain_3", "content": [{"type": "text", "text": "say hello"}]})
         d.until("idle")
 
-        # ————— forget —————
-        expect(home_has(c, rollout(thread)) and home_has(c, snapshot(thread)) and home_has(c, rollout(other))
-               and home_has(c, ".codex/auth.json"),
-               "both threads' rollouts, the first's snapshot and the sign-in are in the folder (a positive control)")
-        d.send({"t": "forget", "id": "obx_1", "session": thread})
-        expect(d.expect("forgot", "forget is answered") == {"t": "forgot", "id": "obx_1", "session": thread},
-               "by its id and the thread")
-        expect(not home_has(c, rollout(thread)) and home_has(c, snapshot(thread)),
-               "the forgotten thread's rollout is gone from the folder, and what Codex leaves of it is not the driver's to remove")
-        d.send({"t": "forget", "id": "obx_again", "session": thread})
-        expect(d.expect("refused", "a thread Codex lists no more is no removal it confirmed").get("why") == "uncertain", "it is uncertain")
-        expect(home_has(c, rollout(other)) and home_has(c, snapshot(other)) and home_has(c, ".codex/auth.json"),
-               "another thread and the sign-in stay")
-        d.send({"t": "forget", "id": "obx_2", "session": other})
-        expect(d.expect("refused", "the running thread is not forgotten")["id"] == "obx_2", "by its id")
-
         # ————— what Codex asks the person is their question —————
         def question(id, words):
             d.send({"t": "post", "id": id, "work": "trn_brain_3", "content": [{"type": "text", "text": words}]})
@@ -383,8 +360,8 @@ def main():
         expect(turn[0] == {"t": "accepted", "id": "rpl_1"} and said == [{"decision": "accept"}],
                "the choice reaches Codex as its answer", turn)
         asked = question("stp_post_8", "form")
-        expect(asked["kind"] == "form" and asked["decline"] is True and [f["name"] for f in asked["form"]["fields"]] == ["colour", "name"],
-               "a server's form is the person's form", asked)
+        expect(asked["kind"] == "form" and asked["decline"] is True and asked["text"] == "Which colour shall the label be?" and "form" not in asked,
+               "a server's form goes out by its words alone", asked)
         d.send({"t": "reply", "id": "rpl_2", "question": asked["question"], "outcome": "declined"})
         turn = d.until("idle")
         said = [json.loads(e["text"][len("answered "):]) for e in turn if e["t"] == "said" and e["text"].startswith("answered ")]

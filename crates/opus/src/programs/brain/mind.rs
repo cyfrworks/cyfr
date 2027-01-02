@@ -78,7 +78,7 @@ pub(super) const fn invalid(reason: &'static str, sentence: &'static str) -> Ref
 fn unwritten(why: NotWritten) -> Refusal {
     match why {
         NotWritten::Unread(_) => TOO_LARGE,
-        NotWritten::Unfit(_) => NOT_TAKEN,
+        NotWritten::Unfit => NOT_TAKEN,
         NotWritten::NotThisWork | NotWritten::Twice | NotWritten::Over => NOT_OPEN,
         NotWritten::Behind | NotWritten::AtWork | NotWritten::Busy => BUSY,
         NotWritten::NotStarted | NotWritten::Running | NotWritten::Elsewhere => BROKEN,

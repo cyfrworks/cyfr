@@ -32,9 +32,8 @@ type codeRow struct {
 	Why  string `json:"why"`
 }
 
-// relayVectors is contracts/vectors/runner_relay.json, the vectors of
-// Prima.RunnerRelay, but its call_checks, which the service's relay
-// plays.
+// relayVectors is contracts/vectors/runner_relay.json, the vectors of the
+// relay, but its call_checks, which the service's relay plays.
 type relayVectors struct {
 	Version               int      `json:"version"`
 	Attempt               string   `json:"attempt"`
@@ -257,7 +256,7 @@ func TestTheRelayFiguresAreTheVectorsAndTheirOwners(t *testing.T) {
 	// A host_call names every host API callback but the ones a service
 	// makes itself.
 	for callback := range hostapi.Retries() {
-		own := callback == "attached_fetch" || callback == "runner_exited" || callback == "report_events"
+		own := callback == "attached_fetch" || callback == "runner_exited"
 		if slices.Contains(Ops(), callback) == own {
 			t.Errorf("%s is an op: %v", callback, !own)
 		}

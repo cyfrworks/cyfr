@@ -57,7 +57,7 @@ pub(crate) fn pushed(body: &[u8]) -> Result<Vec<Pushed>, BridgeError> {
                 .and_then(|it| it.get("phone_number_id"));
             if let Some(number) = number.and_then(Value::as_text) {
                 let said = each(value, "messages").into_iter();
-                pushed.extend(said.filter_map(|it| said_to(number, &it)).map(Pushed::Said));
+                pushed.extend(said.filter_map(|it| said_to(number, &it)));
             }
             let statuses = each(value, "statuses").into_iter();
             pushed.extend(statuses.filter_map(|it| became(&it)));
@@ -68,7 +68,7 @@ pub(crate) fn pushed(body: &[u8]) -> Result<Vec<Pushed>, BridgeError> {
 
 /// What a person wrote to `number` alone, or a button of a card they pressed
 /// there. None for anything else: what a group says, an edit, a picture.
-fn said_to(number: &str, message: &Value) -> Option<Inbound> {
+fn said_to(number: &str, message: &Value) -> Option<Pushed> {
     let member = |name| message.get(name).and_then(Value::as_text);
     message.get("group_id").is_none().then_some(())?;
     // Whoever goes by a name has no number to be known by.
@@ -84,12 +84,15 @@ fn said_to(number: &str, message: &Value) -> Option<Inbound> {
         }
         _ => return None,
     };
-    Some(Inbound {
+    // In whole seconds.
+    let at: u64 = member("timestamp")?.parse().ok()?;
+    let message = Inbound {
         chat: chat(number, whom),
         user: whom.to_owned(),
         message: member("id")?.to_owned(),
         said,
-    })
+    };
+    Some(Pushed::Said(message, at.saturating_mul(1_000)))
 }
 
 /// What became of a message Meta had taken: it arrived, or it did not. Meta

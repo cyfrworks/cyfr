@@ -5,13 +5,13 @@
 // CYFR knows to add.
 
 import { words } from "./catalog.ts";
-import { button, comesBack, el, focuses, sure } from "./dom.ts";
+import { button, comesBack, el, focuses, leadsBack, sure } from "./dom.ts";
 import type { Environment, Keys, Made, Program, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
 import { aquasProgram } from "./keyed.ts";
 import { addable, isAquas, need, thereOf, titleOf } from "./known.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, inRow, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, fillsIn, inRow, metadata, part, row, turns, unleft, untilCancelled, when } from "./parts.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import type { Size } from "./screen.ts";
 import { type Watched, closes, watched } from "./session.ts";
@@ -19,20 +19,21 @@ import { setups } from "./setup.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import type { Act } from "./standing.ts";
 import { away, stand } from "./standing-view.ts";
-import { standingsOf } from "./standings.ts";
+import { CHANGED, standingsOf } from "./standings.ts";
 import { sizeIn } from "./terminal.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
+import { programProvider, programWay } from "../../shared/src/gen/words.ts";
 import { KNOWN, addedBy, driverOf, knownOf } from "../../shared/src/setups.ts";
 
 const AS_OPENAI = ["/responses", "/chat/completions"];
 /** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and by which paths past that address a model is asked there (`Provider::asks`). */
-const PROVIDERS: Record<string, { name: string; url: string; placement: string; models: readonly string[] }> = {
-  anthropic: { name: "Anthropic", url: "https://api.anthropic.com", placement: "x-api-key: {}", models: ["/v1/messages"] },
-  openai: { name: "OpenAI", url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
-  xai: { name: "xAI", url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
+const PROVIDERS: Record<string, { url: string; placement: string; models: readonly string[] }> = {
+  anthropic: { url: "https://api.anthropic.com", placement: "x-api-key: {}", models: ["/v1/messages"] },
+  openai: { url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
+  xai: { url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", models: AS_OPENAI },
 };
 /** What a provider is called. */
-const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
+const providerName = (provider: string): string => (programProvider as Record<string, string>)[provider] ?? provider;
 /** What a program is used as and its command, as far as they are filled in. */
 interface Runs {
   way: string;
@@ -80,7 +81,7 @@ const variables = (stored: Stored): Column[] => [
   },
   {
     name: "field",
-    label: "Which secret of the bundle",
+    label: "Which value of the bundle",
     like: "a bundle's field",
     of: "entry",
     // What was there already stays what it is.
@@ -127,7 +128,7 @@ const environmentOf = (filled: Row[], stored: Stored, is: Environment = []) =>
     if (kind === "text") return { name, is: { text } };
     if (!entry) throw new Missing(`Choose the credential for ${name || "the variable"}.`);
     const isThere = is.some((one) => "credential" in one.is && one.is.credential.entry === entry && one.is.credential.field === (field || undefined));
-    if (!field && !isThere && stored.kindOf(entry) === "bundle") throw new Missing(`${name || "A variable"} is one secret of a bundle. Choose which.`);
+    if (!field && !isThere && stored.kindOf(entry) === "bundle") throw new Missing(`${name || "A variable"} is one value of a bundle. Choose which.`);
     return { name, is: { credential: { entry, ...(field && { field }) } } };
   });
 const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", text: is.text } : { name, kind: "entry", entry: is.credential.entry, field: is.credential.field ?? "" }));
@@ -164,7 +165,7 @@ const isSeen = (element: HTMLElement): boolean => {
 };
 
 /** What a program is used as, in words. */
-const WAYS: [NonNullable<Program["way"]>, string][] = [["terminal", "A terminal you open"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
+const WAYS = Object.entries(programWay) as [NonNullable<Program["way"]>, string][];
 /** The keys of a program's row that show something of it in the place below. */
 const [LAST_ERRORS, FOLDER, UNREACHED, OPENS] = ["Its last errors", "Its folder", "Hosts it couldn’t reach", "Open terminal"];
 /** The programs of this page's person: how each stands and what is next about it, its terminal, and those to add. */
@@ -193,11 +194,8 @@ export function programs(ground: Ground, page: Page): () => void {
   };
   /** Has whoever pressed a key that is gone by now be in the row of `program`, at the first there is of those that are called so, or else at what unfolds the rest of it. */
   const backTo = (program: string, names: readonly (string | null | undefined)[]) => {
-    // They may have turned to something else since.
-    const at = document.activeElement;
-    if (at?.isConnected && at !== document.body) return;
     const now = keysOf(program).filter((key) => !key.disabled && !key.closest<HTMLElement>(".row-below")?.hidden);
-    focuses([...names, "Settings"].map((name) => now.find(({ textContent }) => textContent === name)).find(Boolean));
+    leadsBack([...names, "Settings"].map((name) => now.find(({ textContent }) => textContent === name)).find(Boolean));
   };
   /** Closes what was shown of `program` by the key `name` of its row. */
   const shuts = (program: string, name: string) => button("Close", () => {
@@ -370,7 +368,10 @@ export function programs(ground: Ground, page: Page): () => void {
         way && kept && button(FOLDER, () => keeps(name)),
         way && hosts && button(UNREACHED, () => missed(name)),
         way && button("Change", () => change(name)),
-        page.act("program.delete", { program: name }, again),
+        page.removes("program.delete", { program: name, seen: revision }, CHANGED, async (isGone) => {
+          await again();
+          if (!isGone) backTo(name, []);
+        }),
       ),
     );
   };
@@ -411,8 +412,8 @@ export function programs(ground: Ground, page: Page): () => void {
           at.draws();
           const is = standings.of(program);
           const isInstalling = is?.state === "installing";
-          // Nothing of it is opened while its folder is written, and nothing is brought up to date that cannot be from here.
-          if (terminal) terminal.disabled = opening.has(name) || isInstalling;
+          // Nothing of it is opened while its folder is written, nor before it is known to be there: a terminal of one that is not installed only says so and ends. Nothing is brought up to date that cannot be from here.
+          if (terminal) terminal.disabled = opening.has(name) || !is || is.state === "missing" || isInstalling;
           if (updates) updates.disabled = isInstalling || is?.isInstallable === false;
           // One that needs no sign-in answers whether or not anybody is signed in to it.
           const isSignedIn = is?.state === "signed_in" || (is?.state === "answered" && !knownOf(command)?.isFree);
@@ -546,6 +547,9 @@ export function programs(ground: Ground, page: Page): () => void {
       void list.again();
       return;
     }
+    // What was filled in for another, or for this one, while that was read stays as it is.
+    const inTheWay = unleft(changes?.form);
+    if (inTheWay) return void page.say(inTheWay);
     const { fields, sent, reaches } = asks(is);
     const form = page.form("program.update", fields, async (filled) => ({ ...(await sent(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
     form.setAttribute("open", "");
@@ -576,10 +580,7 @@ export function programs(ground: Ground, page: Page): () => void {
       may_reach: hosts ? hosts.join(", ") || "No host" : "Every public host",
     });
   /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
-  const unleft = (): string | undefined => {
-    const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? `Change is open for ${changes.program}` : adding.hasAttribute("open") ? "Run your own command is open" : undefined;
-    return open && `${open} with what you filled in. Send or close it first.`;
-  };
+  const stands = (): string | undefined => unleft(changes?.form) ?? unleft(adding);
   /**
    * Opens what was handed back, once its person asks for it. It is filled in as it was sent only where nothing moved: the
    * program at the revision it was sent for, and every credential it names still the very same. Anywhere else the form
@@ -599,8 +600,8 @@ export function programs(ground: Ground, page: Page): () => void {
     ]);
     if (!isWanted()) return undefined;
     // Whatever was opened or typed while that was read stays as it is.
-    const open = unleft();
-    if (open) return open;
+    const inTheWay = stands();
+    if (inTheWay) return inTheWay;
     if (!isMine()) return "Something else was opened in the meantime. Press Open it again.";
     const called = calls(held);
     const isHeld = names.every((entry) => held.some((one) => one.entry === entry));
@@ -612,11 +613,13 @@ export function programs(ground: Ground, page: Page): () => void {
       const form = page.form("program.update", fields, async (filled) => ({ ...(await sends(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
       changing.replaceChildren(form);
       changes = { program, revision: is.revision, form, reaches };
+      if (isAsSent) fillsIn(form);
       page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `A credential you gave ${program} has changed.` : `${program} changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
       return undefined;
     }
     const isAsSent = seen === undefined && isHeld;
     adding = isAsSent ? makes({ ...filled, program }) : makes();
+    if (isAsSent) fillsIn(adding);
     add.replaceChildren(adding);
     page.again(adding, isAsSent ? undefined : { why: seen === undefined ? "A credential you gave it has changed." : `${program} is gone, so this is the form for a new program.`, was: sentOf(filled, called, program) });
     return undefined;

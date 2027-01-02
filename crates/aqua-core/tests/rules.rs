@@ -6,14 +6,16 @@
 
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, Decision, Delta, EndReason,
-    Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PUT_TILES,
-    PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote, Settlement, StepRecord,
-    StopReason, TileEdit, TileOf, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
-    TurnBudget, TurnEvent, TurnState, WaitFor, Widening, step,
+    Inside, MAX_MESSAGE_CHARS, Message, NewMessage, PUT_TILES, PendingCall, Phase, Picture, Place,
+    Pointed, SAY_ALOUD, ScheduleNote, Settlement, StepRecord, TileEdit, TileOf, TilesSpec,
+    ToolCall, ToolList, ToolOutcome, Transcript, TurnBudget, TurnEvent, TurnState, WaitFor,
+    Widening, step,
 };
+use prima::answer::{MAX_RESULT_BYTES, TO_A_TURN};
 use prima::canvas::{PartName, Pick, Pointing};
 use prima::digest::Digest;
-use prima::json::{self, Document, Value};
+use prima::json::{self, Document, Value, object};
+use prima::piece::{Piece, piece};
 use prima::testkit::{read_back, stored};
 use prima::{
     AthanorId, CardId, Class, MessageId, Reason, Refusal, Revision, ScopeId, ScopeSet,
@@ -22,7 +24,7 @@ use prima::{
 use proptest::prelude::*;
 
 const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
-const STOP: TurnEvent = TurnEvent::Stop(StopReason::Person);
+const STOP: TurnEvent = TurnEvent::Stop;
 const SAID: &str = r#"{"body":"Hello, all."}"#;
 const PLACED: &str = r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}],"beside":true}"#;
 
@@ -126,7 +128,6 @@ fn held(name: &str) -> TurnEvent {
 
 fn fired() -> TurnEvent {
     TurnEvent::ScheduleFired(ScheduleNote {
-        schedule: "s".to_owned(),
         body: "Water the plants.".to_owned(),
         sent: None,
     })
@@ -137,7 +138,6 @@ fn idle() -> TurnState {
     TurnState {
         phase: Phase::Idle,
         thread: thread(),
-        thread_kind: OwnThreadKind::Daily,
         beside: Some(beside()),
         watched: true,
         offered: ToolList(offered.map(str::to_owned).to_vec()),
@@ -359,7 +359,7 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
     for from in going {
         for (event, why) in [
             (STOP, EndReason::Stopped),
-            (TurnEvent::Timeout(TimerId::Turn), EndReason::Timeout),
+            (TurnEvent::Timeout, EndReason::Timeout),
         ] {
             let (to, decided) = step(&from, event);
             let decided: Vec<Did> = decided.iter().map(did).collect();
@@ -542,16 +542,12 @@ fn a_brain_that_fails_or_is_too_slow_ends_the_turn_and_says_nothing() {
     let failed = TurnEvent::BrainDone(BrainEnd::Failed(WHY));
     for (event, why) in [
         (failed, EndReason::Failed(WHY)),
-        (TurnEvent::Timeout(TimerId::Brain), EndReason::Timeout),
+        (TurnEvent::Timeout, EndReason::Timeout),
     ] {
         let (state, decided) = step(&asked(), event);
         assert_eq!(decided, [Decision::EndTurn(why.clone())]);
         assert_eq!(state.phase, Phase::Ended(why));
     }
-    // A brain that was not being asked is not late.
-    let waiting = calling(call("c1"));
-    let late = step(&waiting, TurnEvent::Timeout(TimerId::Brain));
-    assert_eq!(late, (waiting.clone(), vec![]));
     // One that asked for nothing and said nothing gave no answer.
     let (state, _) = step(&asked(), asked_all());
     assert!(matches!(state.phase, Phase::Ended(EndReason::Failed(_))));
@@ -1371,12 +1367,96 @@ fn an_answer_longer_than_a_message_is_several() {
 
 #[test]
 fn a_result_too_long_to_keep_is_its_beginning() {
-    let long = Value::Text("é".repeat(MAX_RESULT_BYTES));
-    let ToolOutcome::Done(kept) = ToolOutcome::of(long) else {
-        panic!("it was done")
+    for long in ["é", "\"", "\u{1}"] {
+        let ToolOutcome::Done(kept) = ToolOutcome::of(Value::Text(long.repeat(MAX_RESULT_BYTES)))
+        else {
+            panic!("it was done")
+        };
+        // As it is written, however much of it is escaped once more.
+        let bytes = MAX_RESULT_BYTES - 16..=MAX_RESULT_BYTES;
+        assert!(bytes.contains(&kept.bytes()), "{long:?} {}", kept.bytes());
+        assert!(kept.value().as_text().unwrap().ends_with("too long]"));
+    }
+}
+
+/// What is read a piece at a time reaches a turn whole, with the place where the
+/// next piece begins.
+#[test]
+fn a_piece_is_kept_as_it_was_answered() {
+    for whole in [
+        "plain".repeat(20_000).into_bytes(),
+        "\"quoted\"\n".repeat(9_000).into_bytes(),
+        "說明".repeat(20_000).into_bytes(),
+        vec![0xff; 90_000],
+    ] {
+        let (piece, next) = piece(&whole, None, TO_A_TURN).unwrap();
+        let (name, text) = match piece {
+            Piece::Text(text) => ("text", text.to_owned()),
+            Piece::Bytes(bytes) => ("base64", prima::b64::encode(bytes)),
+        };
+        let said = object([(
+            "piece",
+            object([
+                ("content", object([(name, text.as_str().into())])),
+                ("next", next.unwrap().into()),
+                ("revision", u64::MAX.into()),
+                ("size", u64::MAX.into()),
+            ]),
+        )]);
+        let ToolOutcome::Done(kept) = ToolOutcome::of(said.clone()) else {
+            panic!("it was done")
+        };
+        assert!(*kept.value() == said, "{name}");
+    }
+}
+
+/// A row that is longer than a turn is told of is said by what is short of it and
+/// how long the rest was. Every row is there, and where the next page begins.
+#[test]
+fn a_row_too_long_to_tell_is_named_with_its_size_and_left_out() {
+    let of = |answer: Value| {
+        let ToolOutcome::Done(kept) = ToolOutcome::answered(answer) else {
+            panic!("it was done")
+        };
+        assert!(kept.bytes() <= MAX_RESULT_BYTES, "{}", kept.bytes());
+        kept.value().clone()
     };
-    assert!(kept.bytes() < MAX_RESULT_BYTES + 100, "{}", kept.bytes());
-    assert!(kept.value().as_text().unwrap().ends_with("too long]"));
+    let read = |text: &str| json::read(text.as_bytes()).unwrap();
+    let long = "\u{1f30a}".repeat(8_192);
+    let note = |body: &str| {
+        object([
+            ("at", 1.into()),
+            ("body", body.into()),
+            ("note", "7".into()),
+        ])
+    };
+    let notes = |rows: Vec<Value>| {
+        object([(
+            "notes",
+            object([("next", "7".into()), ("notes", Value::List(rows))]),
+        )])
+    };
+    let told =
+        read(r#"{"notes":{"next":"7","notes":[{"at":1,"left_out":{"body":32770},"note":"7"}]}}"#);
+    assert!(of(notes(vec![note(&long)])) == told);
+    // What fits is told as it was answered.
+    let short = notes(vec![note("Milk"), note(&"x".repeat(30_000))]);
+    assert!(of(short.clone()) == short);
+    // So is something that is described beside the rows, the longest first.
+    let crew = |aqua: Value, one: Value| {
+        object([(
+            "crew",
+            object([("aqua", aqua), ("members", Value::List(vec![one]))]),
+        )])
+    };
+    let told = read(
+        r#"{"crew":{"aqua":{"at":1,"left_out":{"body":32770},"note":"7"},
+            "members":[{"at":1,"body":"Ana","note":"7"}]}}"#,
+    );
+    assert!(of(crew(note(&long), note("Ana"))) == told);
+    // A text that is the answer itself is told by its beginning.
+    let text = object([("returned", object([("content", long.as_str().into())]))]);
+    assert!(of(text).as_text().unwrap().ends_with("too long]"));
 }
 
 #[test]
@@ -1446,7 +1526,7 @@ fn a_turn_says_what_it_did_and_how_it_ended() {
     assert_eq!(state.summary(), "Called run.start. Answered.");
     let (stopped, _) = after(calling(call("c1")), [STOP]);
     assert_eq!(stopped.summary(), "Called run.start. Stopped.");
-    let (late, _) = after(calling(call("c1")), [TurnEvent::Timeout(TimerId::Turn)]);
+    let (late, _) = after(calling(call("c1")), [TurnEvent::Timeout]);
     assert_eq!(late.summary(), "Called run.start. Ran out of time.");
 }
 
@@ -1462,7 +1542,7 @@ fn a_turn_that_called_nothing_says_nothing_of_itself() {
         Reason::new("provider_away"),
         "The service your Aqua thinks with does not answer.",
     )));
-    let late = TurnEvent::Timeout(TimerId::Turn);
+    let late = TurnEvent::Timeout;
     for silent in [answered, asked(), ends(STOP), ends(failed), ends(late)] {
         assert_eq!(silent.summary(), "", "{:?}", silent.phase);
     }
@@ -1606,7 +1686,6 @@ fn nothing_a_brain_wrote_is_printed() {
         },
         settled(WRITTEN, Settlement::Allowed),
         TurnEvent::ScheduleFired(ScheduleNote {
-            schedule: "s".to_owned(),
             body: text(),
             sent: None,
         }),
@@ -1724,8 +1803,7 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
         Just(TurnEvent::SetAside),
         Just(TurnEvent::TakenUp),
         Just(TurnEvent::LeftUndone),
-        Just(TurnEvent::Timeout(TimerId::Turn)),
-        Just(TurnEvent::Timeout(TimerId::Brain)),
+        Just(TurnEvent::Timeout),
     ];
     prop_oneof![20 => calls, 10 => others, 1 => ends]
 }

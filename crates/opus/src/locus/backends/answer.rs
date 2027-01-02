@@ -58,18 +58,6 @@ pub fn read_answer<A: Answer>(body: &[u8]) -> Read<A> {
     A::of(fields)
 }
 
-/// The service is there, and speaks this version of the wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Healthy;
-
-impl Answer for Healthy {
-    const NAMES: &'static [&'static str] = &[];
-
-    fn of(_: Fields<'_>) -> Read<Self> {
-        Ok(Self)
-    }
-}
-
 /// The identities the service has for processes that keep no home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Uids {
@@ -160,8 +148,6 @@ named! {
     ProgramState {
         Idle = "idle",
         Running = "running",
-        /// It ended by itself too often to be started again at this version.
-        Failed = "failed",
     }
 }
 
@@ -389,54 +375,47 @@ impl Answer for Statuses {
     }
 }
 
-named! {
-    /// How a kept home stands once it was changed.
-    HomeState {
-        Empty = "empty",
-        Absent = "absent",
-    }
-}
-
+/// The kept home that is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HomeAnswer {
+pub struct RetiredHome {
     pub home_id: String,
-    pub state: HomeState,
 }
 
-impl Answer for HomeAnswer {
-    const NAMES: &'static [&'static str] = &["home_id", "state"];
+impl Answer for RetiredHome {
+    const NAMES: &'static [&'static str] = &["home_id"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         Ok(Self {
             home_id: fields.field("home_id", home_id)?,
-            state: fields.field("state", HomeState::read)?,
         })
     }
 }
 
-/// One kept home, and the athanor whose disk has it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct KeptHome {
+/// An athanor's disk, and the kept homes on it. It stays with none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disk {
     pub athanor: String,
-    pub home_id: String,
+    pub home_ids: Vec<String>,
 }
 
-/// Every kept home the service has.
+/// Every disk the service has.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeptHomes(pub Vec<KeptHome>);
+pub struct Disks(pub Vec<Disk>);
 
-impl Answer for KeptHomes {
-    const NAMES: &'static [&'static str] = &["homes"];
+impl Answer for Disks {
+    const NAMES: &'static [&'static str] = &["disks"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
-        let homes = each(fields.list("homes")?, |entry| {
-            let entry = Fields::of(entry, "homes")?.exactly(&["athanor", "home_id"], &[])?;
-            Ok(KeptHome {
+        let disks = each(fields.list("disks")?, |entry| {
+            let entry = Fields::of(entry, "disks")?.exactly(&["athanor", "home_ids"], &[])?;
+            Ok(Disk {
                 athanor: entry.field("athanor", signed)?,
-                home_id: entry.field("home_id", home_id)?,
+                home_ids: each(entry.list("home_ids")?, |id| {
+                    home_id(id).ok_or(Unread::new(Why::InvalidField, "home_ids"))
+                })?,
             })
         })?;
-        Ok(Self(homes))
+        Ok(Self(disks))
     }
 }
 
@@ -815,9 +794,20 @@ impl From<Code> for Refused {
 }
 
 impl Refused {
+    /// A refusal for its version is written at the other end's own, and is all
+    /// that is read of one that is at another.
     pub fn read(body: &[u8]) -> Read<Self> {
         let value = document(body, MAX_CONTROL_BYTES, CONTROL)?;
-        let fields = Fields::of_body(&value)?.exactly(&["version", "error"], &["held"])?;
+        let its = |name| value.get(name);
+        let fields = match Fields::of_body(&value) {
+            Err(_)
+                if its("version").and_then(positive).is_some()
+                    && its("error").and_then(Value::as_text) == Some(Code::Version.name()) =>
+            {
+                return Ok(Code::Version.into());
+            }
+            fields => fields?.exactly(&["version", "error"], &["held"])?,
+        };
         let code = fields.field("error", |error| {
             let name = error.as_text()?;
             Code::ALL.iter().copied().find(|it| it.name() == name)

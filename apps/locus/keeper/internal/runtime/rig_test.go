@@ -20,7 +20,6 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
-	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
@@ -76,15 +75,14 @@ func reagent(t *testing.T, name string) []byte {
 // launcher behind a scripted keeper), the log, and what each
 // handle tells its owner.
 type rig struct {
-	t         *testing.T
-	host      *runtimetest.Host
-	launcher  *DirectLauncher
-	keeper    *scriptedKeeper
-	log       *testLog
-	heard     *mailbox[HandleEvent]
-	seen      []HandleEvent
-	all       []HandleEvent
-	forwarded *mailbox[runnerwire.Event]
+	t        *testing.T
+	host     *runtimetest.Host
+	launcher *DirectLauncher
+	keeper   *scriptedKeeper
+	log      *testLog
+	heard    *mailbox[HandleEvent]
+	seen     []HandleEvent
+	all      []HandleEvent
 }
 
 func newRig(t *testing.T) *rig {
@@ -95,7 +93,7 @@ func newRig(t *testing.T) *rig {
 		t: t, host: runtimetest.Start(t), launcher: launcher,
 		keeper: &scriptedKeeper{inner: launcher},
 		log:    &testLog{},
-		heard:  newMailbox[HandleEvent](), forwarded: newMailbox[runnerwire.Event](),
+		heard:  newMailbox[HandleEvent](),
 	}
 }
 
@@ -113,13 +111,7 @@ func (r *rig) start(options ...func(*HandleOptions)) *Handle {
 	o := HandleOptions{
 		ID: id, ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
 		Owner: r.heard.Put,
-		Events: func(o *Opening, e runnerwire.Event) {
-			if o != openingOf(r.t, r.host) {
-				r.t.Errorf("an event of %v is given to another opening", e.Name)
-			}
-			r.forwarded.Put(e)
-		},
-		Log: r.log, WatchdogGrace: 5 * time.Second, Shared: service,
+		Log:   r.log, WatchdogGrace: 5 * time.Second, Shared: service,
 	}
 	for _, option := range options {
 		option(&o)

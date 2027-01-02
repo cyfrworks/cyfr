@@ -538,7 +538,7 @@ func TestAHomeByAnotherSecretBeginsAnewInAnyGeneration(t *testing.T) {
 			}
 			restored := r.restored(r.host, 3)
 			_, s := r.dials(restored)
-			if status, _ := askOver(t, s, "status", []byte(`{"v":5,"op":"status","args":{}}`)); status != 200 {
+			if status, _ := askOver(t, s, "status", []byte(`{"v":6,"op":"status","args":{}}`)); status != 200 {
 				t.Fatalf("the restored home was answered %d", status)
 			}
 			if why := r.refusedAs(r.host); why != locusstream.BadMAC {
@@ -1108,6 +1108,41 @@ func TestAStrangerIsHungUpOn(t *testing.T) {
 	// A hello that is refused takes nothing from the home that is here.
 	if status, _ := r.call("status", map[string]any{}); status != 200 {
 		t.Fatal("the home's stream is over")
+	}
+}
+
+// A home of another release names this protocol at another version as TLS begins,
+// and is refused there. The log is told once, and of nobody who speaks something else.
+func TestTheLogIsToldOfAHomeOfAnotherRelease(t *testing.T) {
+	r := startService(t)
+	dials := func(protocols ...string) {
+		conn, err := net.Dial("tcp", r.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if tls.Client(conn, &tls.Config{NextProtos: protocols, InsecureSkipVerify: true}).Handshake() == nil && !slices.Contains(protocols, locusstream.ALPN) {
+			t.Fatalf("whoever speaks %q is let in", protocols)
+		}
+	}
+	told := func() (n int) {
+		for _, line := range r.log.all() {
+			if strings.Contains(line, "of another release was refused") {
+				n++
+			}
+		}
+		return n
+	}
+	dials("h2", "http/1.1")
+	dials("cyfr-locus/6", locusstream.ALPN)
+	if told() != 0 {
+		t.Fatalf("the log was told %q", r.log.all())
+	}
+	for range 3 {
+		dials("cyfr-locus/6")
+	}
+	if told() != 1 || !r.log.has(`it speaks "cyfr-locus/6" and this Locus `+locusstream.ALPN) {
+		t.Fatalf("the log was told %q", r.log.all())
 	}
 }
 

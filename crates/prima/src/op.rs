@@ -336,6 +336,9 @@ pub struct OpDecl {
     pub fresh: Option<Fresh>,
     pub replay: Replay,
     pub reduces_authority: Reduces,
+    /// It deletes what its person keeps and takes no authority away: a home
+    /// whose disk is nearly full takes it all the same.
+    pub gives_room: bool,
     pub recorded: bool,
     pub resource: Option<Resource>,
     /// What each argument a person is shown is called to them, by its name.
@@ -979,6 +982,7 @@ mod tests {
             fresh: None,
             replay: Replay::Safe,
             reduces_authority: Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],

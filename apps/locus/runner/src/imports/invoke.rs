@@ -38,7 +38,6 @@
 //! permit and room from its admission to its answer.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use prima::digest::Digest;
 use prima::locus::envelope::{MAX_ARGUMENT_DEPTH, MAX_ARGUMENT_VALUES, MAX_BODY_BYTES};
@@ -53,7 +52,6 @@ use super::bindings::cyfr::host::invoke::{self, Child};
 use super::{Error, Guest, Run, Ticket, args, ended, failed, refused, run_of};
 use crate::attempt::{Answer, Start, Told};
 use crate::budget;
-use crate::control::{Event, Meta};
 use crate::host::{Keyed, Outcome, Reading, nonce};
 use crate::relay::Unconnected;
 use crate::subtree::{Stop, StopOnDrop, Unstarted};
@@ -83,18 +81,11 @@ impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
 
 /// The run's call of `child`: its answer, or the guest's refusal. An `Err`
 /// of the outer result ends the run.
-///
-/// The event of its end waits for the control channel, so the call has
-/// nothing by then that its ticket does not count: what it was asked with is
-/// gone, and the ticket goes after what it is answered with is the guest's.
 pub async fn child(run: &Run, child: Child) -> wasmtime::Result<Result<String, Error>> {
-    let invoked = Invoked::new(&run.host, "invoke.run");
-    let (answer, _ticket) = match first_poll_child(run, child) {
-        Ok((body, key, ticket)) => (run_child(run, body, &key, &ticket).await?, Some(ticket)),
-        Err(refusal) => (Err(refusal), None),
-    };
-    invoked.end().await;
-    Ok(answer)
+    match first_poll_child(run, child) {
+        Ok((body, key, ticket)) => run_child(run, body, &key, &ticket).await,
+        Err(refusal) => Ok(Err(refusal)),
+    }
 }
 
 /// The run's call of the tool `name`, as `child` is one of a child.
@@ -104,13 +95,10 @@ pub async fn tool(
     action: String,
     args_json: String,
 ) -> wasmtime::Result<Result<String, Error>> {
-    let invoked = Invoked::new(&run.host, "invoke.tool");
-    let (answer, _ticket) = match first_poll_tool(run, name, action, args_json) {
-        Ok((body, ticket)) => (tool_call(run, body, &ticket).await?, Some(ticket)),
-        Err(refusal) => (Err(refusal), None),
-    };
-    invoked.end().await;
-    Ok(answer)
+    match first_poll_tool(run, name, action, args_json) {
+        Ok((body, ticket)) => tool_call(run, body, &ticket).await,
+        Err(refusal) => Ok(Err(refusal)),
+    }
 }
 
 /// A guest's JSON document that a call carries among its arguments: an
@@ -549,51 +537,4 @@ async fn tool_call(
         }
         other => Err(host_refusal(run, Callback::ToolCall, other)),
     })
-}
-
-/// A guest's child call or tool call from its start to its end, awaited or
-/// dropped: the operator event (`invoke.run` or `invoke.tool`) its end
-/// sends, under the execution that made it. A call its guest dropped sends
-/// it from a task of its own, since a drop cannot wait.
-struct Invoked {
-    host: Arc<crate::attempt::Host>,
-    name: &'static str,
-    started: Instant,
-    sent: bool,
-}
-
-impl Invoked {
-    fn new(host: &Arc<crate::attempt::Host>, name: &'static str) -> Invoked {
-        Invoked {
-            host: host.clone(),
-            name,
-            started: Instant::now(),
-            sent: false,
-        }
-    }
-
-    fn event(&self) -> Event {
-        Event {
-            name: self.name,
-            measurements: vec![("duration_ms", super::storage::elapsed_ms(self.started))],
-            metadata: vec![("parent_execution_id", Meta::text(self.host.execution_id()))],
-        }
-    }
-
-    async fn end(mut self) {
-        self.sent = true;
-        self.host.event(self.event()).await;
-    }
-}
-
-impl Drop for Invoked {
-    fn drop(&mut self) {
-        if self.sent {
-            return;
-        }
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let (host, event) = (self.host.clone(), self.event());
-            runtime.spawn(async move { host.event(event).await });
-        }
-    }
 }

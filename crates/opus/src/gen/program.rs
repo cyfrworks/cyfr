@@ -106,6 +106,7 @@ pub mod program {
             fresh: Some(::prima::op::Fresh::ProgramDefinition),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -160,6 +161,7 @@ pub mod program {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ProgramDeleteArgs {
         pub program: String,
+        pub seen: u64,
     }
     ::prima::object_only!(ProgramDeleteArgs);
     impl ::std::fmt::Debug for ProgramDeleteArgs {
@@ -170,6 +172,12 @@ pub mod program {
     impl ::prima::op::Bounded for ProgramDeleteArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("program", &self.program, 1, 40)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -200,6 +208,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -274,6 +283,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -352,6 +362,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -428,6 +439,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -498,6 +510,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -578,6 +591,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -712,6 +726,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -784,6 +799,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -861,6 +877,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -935,6 +952,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -1013,6 +1031,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -1129,6 +1148,7 @@ pub mod program {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",
@@ -1265,6 +1285,7 @@ pub mod program {
             fresh: Some(::prima::op::Fresh::ProgramDefinition),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "program",

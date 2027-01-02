@@ -32,9 +32,6 @@ func TestAStartRunsARealRunnerThatReachesTheHostAsItsAttempt(t *testing.T) {
 	r.waitUntil("the run's completion", func() bool { return len(r.host.Requests("complete")) == 1 })
 	var ops []string
 	for _, req := range r.host.Requests("") {
-		if req.Op == "report_events" {
-			continue
-		}
 		ops = append(ops, req.Op)
 		if req.Fields["execution_id"] != a.Assignment.ExecutionID || req.Fields["boot"] != testBoot || req.Fields["service"] != testService {
 			t.Fatalf("%s was made as %v", req.Op, req.Fields)
@@ -141,28 +138,6 @@ func attachRunners(r *serviceRig) []any {
 	return out
 }
 
-// A real runner's operator events reach its home in a batch, each on the
-// runner control's roster (D7).
-func TestARealRunnersEventsReachTheHostInABatch(t *testing.T) {
-	r := startService(t, realRunners)
-	r.started(r.attempt(reagent(t, "echo.wasm")))
-	r.waitUntil("a batch of events", func() bool { return len(r.host.Requests("report_events")) > 0 })
-	roster := map[string]bool{}
-	for _, e := range runnerwire.Roster() {
-		roster[e.Name] = true
-	}
-	for _, req := range r.host.Requests("report_events") {
-		if req.Refused != "" {
-			t.Fatalf("the batch was %+v", req)
-		}
-		for _, e := range req.Args["events"].([]any) {
-			if name := e.(map[string]any)["name"].(string); !roster[name] {
-				t.Fatalf("an event off the roster: %s", name)
-			}
-		}
-	}
-}
-
 // The status is the service's state: its service and boot, every attempt
 // it holds, its runners counted in the four states, no memory bound from a
 // keeper that applies none, and no refusal.
@@ -198,7 +173,7 @@ func TestAKeeperThatRefusesRunnersIsNamedInTheStatusAndAStartIsRefusedWithIt(t *
 		t.Fatalf("the status's refusal is %v", refusal)
 	}
 	status, answer := r.start(r.attempt(reagent(t, "echo.wasm")))
-	if want := `{"v":5,"error":"unavailable","message":"` + message + `","reason":"memory_unavailable"}`; status != 503 || answer != want {
+	if want := `{"v":6,"error":"unavailable","message":"` + message + `","reason":"memory_unavailable"}`; status != 503 || answer != want {
 		t.Fatalf("the start was answered %d %s", status, answer)
 	}
 	if seen := r.host.Requests(""); len(seen) != 0 {

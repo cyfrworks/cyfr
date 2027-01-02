@@ -15,9 +15,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
-// Opus3's stress cases (review of pull request 695): the channel's loss
-// racing every kind of caller, and writes racing a relay's close and the
-// keeper's release, each answered and none left in the table.
+// The channel under stress: the channel's loss racing every kind of caller, and
+// writes racing a relay's close and the keeper's release, each answered and
+// none left in the table.
 
 // Stress: the channel's loss racing many callers, owners and writes: every
 // one answered, under the race detector.

@@ -374,9 +374,9 @@ def check_vectors():
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 14)
+    compare("version", VERSION, 15)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
-    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"]:
+    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "retire_home", "disks", "remove_disk"]:
         vector = WIRE[kind]
         body = vector["body"].encode()
         fields = vector["fields"]
@@ -538,8 +538,8 @@ class Controller:
             self.boot, self.recipient = answer[1]["boot"], answer[1]["recipient"]
         return answer
 
-    def reconcile(self, keep, **options):
-        return self.control({"type": "reconcile", "keep": keep}, **options)
+    def reconcile(self, **options):
+        return self.control({"type": "reconcile"}, **options)
 
     def sealed(self, owner, programs, generation=None, boot=None):
         """The environment of `programs`, as this home's teller seals it for `owner` to the service that greeted it."""
@@ -578,13 +578,13 @@ class Controller:
         return self.control({"type": "status", "nonce": secrets.token_hex(16),
                              "owners": [{"athanor": o["athanor"], "server": o["server"]} for o in owners]}, **options)
 
-    def home(self, athanor, home_id, op, **options):
-        """Resets or retires the kept home `home_id` of `athanor`: (status, answer, boot)."""
-        return self.control({"type": "home", "op": op, "athanor": athanor, "home_id": home_id}, **options)
+    def retire_home(self, athanor, home_id, **options):
+        """Takes the kept home `home_id` off `athanor`'s disk: (status, answer, boot)."""
+        return self.control({"type": "retire_home", "athanor": athanor, "home_id": home_id}, **options)
 
-    def homes(self, **options):
-        """Asks for every kept home there is of this home's people: (status, answer, boot)."""
-        return self.control({"type": "homes"}, **options)
+    def disks(self, **options):
+        """Asks for every disk there is of this home's people: (status, answer, boot)."""
+        return self.control({"type": "disks"}, **options)
 
     def remove_disk(self, athanor, **options):
         """Removes `athanor`'s person's disk whole, as an administrator's act asks: (status, answer, boot).
@@ -1064,6 +1064,8 @@ class Stack(imagesuite.Stack):
         # The pool settings that size the pool's work (`up`'s `work_bytes`), as compose interpolates them; none
         # keeps the shipped reserve and share.
         self.pool_settings = {}
+        # The private hosts its operator named, as compose interpolates them.
+        self.private_hosts = ""
 
     # The compose files a suite adds to those above.
     overlays = ()
@@ -1073,6 +1075,7 @@ class Stack(imagesuite.Stack):
             **os.environ,
             "BACKENDS_IMAGE": self.image,
             "CYFR_LOCUS_APPARMOR": imagesuite.APPARMOR,
+            "CYFR_PRIVATE_EGRESS_TARGETS": self.private_hosts,
             "PROBE_DIR": HERE,
             "CANARY_DIR": self.canary_dir,
             "GUARD_TOOLS_DIR": self.guard_tools_dir,

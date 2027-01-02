@@ -5,6 +5,8 @@ package access
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -139,3 +141,23 @@ const (
 func overrides(image string) string { return "  teller:\n    image: " + image + "\n" }
 
 const locusBuilds = false
+
+// The home's description has each of Locus's roles at the port the role has.
+func TestEachRoleIsAtItsPort(t *testing.T) {
+	var vectors struct {
+		Roles []struct {
+			Name string
+			Port int
+		}
+	}
+	if err := json.Unmarshal(repotest.Vector(t, "locus_roles.json"), &vectors); err != nil {
+		t.Fatal(err)
+	}
+	ports := map[string]int{}
+	for _, role := range vectors.Roles {
+		ports[role.Name] = role.Port
+	}
+	if want := map[string]int{"runtime": runtimePort, "builds": buildsPort, "backends": backendsPort}; !maps.Equal(ports, want) {
+		t.Errorf("a home is told %v; the roles are at %v", want, ports)
+	}
+}

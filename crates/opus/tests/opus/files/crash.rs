@@ -221,7 +221,6 @@ fn an_acceptance_is_finished_from_wherever_its_process_ended() {
         (Came::Nowhere, Point::ObjectMade),
         (Came::Received, Point::Write),
         (Came::Received, Point::Stage),
-        (Came::Received, Point::Staged),
         (Came::Landed, Point::Write),
     ] {
         assert!(came.contains(&at), "{at:?} is not among {came:?}");
@@ -252,6 +251,52 @@ async fn a_home_that_is_another_process_s_by_now_accepts_nothing() {
     assert_eq!(new.text(new.recipient, &at).await.as_deref(), Some("x"));
     drop(old);
     new.closes().await;
+}
+
+/// The disk may fill up between two parts of a folder that is deleted: what went is
+/// gone, the next part is refused before it takes what is kept for taking authority
+/// away, and whoever asks again once there is room deletes the rest.
+#[test]
+fn a_folder_goes_as_far_as_there_is_room_for_it() {
+    const MANY: u64 = 60_000;
+    let folder = Folder::new();
+    let me = PersonId::mint(1, numbered(1));
+    runtime().block_on(async {
+        let home = Home::within(&folder, testkit::clock()).await;
+        home.writes(me, "data/kept", "kept").await;
+        home.closes().await;
+    });
+    has_many(&folder, me, MANY, 1);
+    runtime().block_on(async {
+        let home = Home::within(&folder, testkit::clock()).await;
+        let leaves = |free| {
+            home.clock.leave_free(free);
+            testkit::look_at_disk(home.sanctum.store());
+        };
+        let left = async || {
+            let all = json!({ "folder": "data/many/", "whole": true });
+            let all = home.ask(me, "list", all).await;
+            all["files"]["whole"]["files"].as_u64().unwrap_or(0)
+        };
+        leaves(testkit::MARK - 1);
+        let many = json!({ "path": "data/many/" });
+        let fills = async {
+            while left().await == MANY {}
+            leaves(testkit::KEPT);
+        };
+        let (deleted, ()) = tokio::join!(home.refused(me, "delete", many.clone()), fills);
+        assert_eq!(deleted, "storage_depleted");
+        let rest = left().await;
+        assert!(
+            rest > 0 && rest < MANY && rest.is_multiple_of(500),
+            "{rest}"
+        );
+        leaves(1 << 40);
+        let deleted = json!({ "deleted": { "files": rest } });
+        assert_eq!(home.ask(me, "delete", many).await, deleted);
+        assert_eq!(home.text(me, "data/kept").await.as_deref(), Some("kept"));
+        home.closes().await;
+    });
 }
 
 /// One person has so many files and no more. What they accepted counts from

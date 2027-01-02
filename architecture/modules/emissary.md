@@ -19,7 +19,7 @@ Emissary implements every protocol through which anything outside `cyfrd` reache
 **Never owns**
 
 - **Authorization or domain decisions**, beyond checking that a frame is well-formed and a body is within bounds. Every effect passes through Gate admission and the owning domain's handler.
-- **Domain state.** Its sole database table stores chat platform transport offsets.
+- **Domain state.** Its tables hold how far each chat has come, and nothing anyone wrote (§3.3).
 - **Credentials or MAC keys.** Teller verifies signatures and attaches credentials; Emissary passes raw bytes.
 - **Listeners or TLS.** `cyfrd` binds sockets and hands over accepted connections ([cyfr-host.md](cyfr-host.md)).
 - **Platform-specific bridge code.** Each chat platform lives in its own crate under `crates/bridges/`.
@@ -108,14 +108,17 @@ Each door follows the credential presented: with a bearer token, the cookie is i
 
 ### 3.3 Owned tables
 
-Emissary owns two `Home`-scoped tables for chat bridge transport state:
+Emissary owns these `Home`-scoped tables for chat bridge transport state:
 
 | Table | Scope | Holds |
 |---|---|---|
 | `emissary_bridge_cursors` | `Home` | Per channel standing: the thread followed, the place of the decision that let in the message which said so, and the stream `seq` last delivered outward; no message content |
 | `emissary_bot_cursors` | `Home` | Per bot credential: the single platform queue offset (such as a Telegram update ID) shared by all standings carried by that bot so multiple chats on one bot never race for updates; no message content |
+| `emissary_bridge_owed` | `Home` | What a chat is still owed of what it was told of, an item of its thread or a card: how many of its parts the platform took, and the digest of the whole; no message content |
+| `emissary_bridge_sent` | `Home` | What became of each part that was sent, by the platform's own ID of it, for as long as the platform may still speak of it; no message content |
+| `emissary_idle_stops` | `Home` | The key of each `/stop` that was refused or met no thread, for the seven days a platform may send it again; no message content |
 
-Emissary deletes a chat's cursor row once its standing has ended for good, and a bot's once no chat goes by it. A paused chat keeps its row, so it goes on where it was once it is given back. It stores no delivery IDs: webhook deduplication belongs to Opus (§4.7), and chat message deduplication belongs to the message's owner (§4.10). Sessions, keys, standings, and device certificates belong to Sanctum; webhook definitions belong to Opus.
+Emissary deletes a chat's cursor row once its standing has ended for good, and a bot's once no chat goes by it. A paused chat keeps its row, so it goes on where it was once it is given back. But for those stops it stores no delivery IDs: webhook deduplication belongs to Opus (§4.7), and chat message deduplication belongs to the message's owner (§4.10). Sessions, keys, standings, and device certificates belong to Sanctum; webhook definitions belong to Opus.
 
 ### 3.4 Outbox records and signals
 
@@ -182,7 +185,7 @@ Each of Prism's trusted hosts keeps a single WebSocket with a home, and an exter
 
 `system.cards` is a declared stream on lane 0 and the sole channel through which any surface learns of a card: a `Line`, `Ask`, `FreshConfirmation`, or `News` ([sanctum.md](sanctum.md) §4.10). A `Signal` wakes the stream and Emissary reads Sanctum's rows, wording included, without altering them. Both of Prism's hosts and every chat channel render the exact same item.
 
-Each card goes exclusively to its target person. A `News` belongs solely to its subject—never sent to an administrator's session—and appears in Prism the next time that person signs in; one that tells of a device is not sent to that device.
+Each card goes exclusively to its target person. A `News` belongs solely to its subject—an administrator is sent their own ([sanctum.md](sanctum.md) §4.13) and nobody else's—and appears in Prism the next time that person signs in; one that tells of a device is not sent to that device.
 
 Settlement is a declared Sanctum operation routed through the Gate—`system.settle {card, revision, verdict}`—where Sanctum enforces its table of which surfaces may issue which verdicts. `system.settle`, `system.cards`, `vault.intake`, `vault.put`, and `vault.authorize` are among the names the catalog marks `kernel_only`: only a trusted host's own code calls them, from a generated list embedded in each host, and a host refuses them from the application ([prism.md](prism.md) §3.1, §4.7).
 
@@ -276,7 +279,7 @@ Emissary integrates four first-party chat platform bridges:
 A bridge holds no credentials. It names the vault entry, and `BridgeCx` sends the request as an attach order through Sanctum's `Custody` to Teller, bound to the platform's address. The right to the token is asked for last, once the address was looked up, so that no lookup stands between it and the request. Because Discord's Gateway requires its token inside a WebSocket frame, it uses Teller's socket job ([teller.md](teller.md) §4.7). A socket is good for the right it was opened by, the bot's for Discord and the opener's for Slack: the right is asked for again before the token goes in, and whenever a credential or a channel changes, and the socket ends when that right has ended or is another, as after the token was entered again. Teller verifies push webhook signatures before the bridge parses the payload.
 
 - **Pairing.** `channel.pair` (under a fresh confirmation) creates an unpaired standing and a one-use code valid for ten minutes (up to 5 tries). The person sends that code to the bot, and the gateway calls Sanctum's redeem endpoint with the platform, account, external user, chat, message ID, and code (`ChannelPairing`), committing the binding and redeeming message ID atomically so replaying the pairing update never starts an Aqua turn. Unpaired senders receive one fixed, rate-limited reply.
-- **Inbound.** Bridge → `Inbound` → Sanctum resolves the standing's `Caller` → dispatches `/stop` or `message.send` to the channel's followed thread (today's Daily thread by default) via `Gate::dispatch`; `/new`, `/threads`, and `/crew` return a fixed reply directing the person to CYFR (matching the channel permission ceiling in `contracts/authority.json`). The gateway passes the platform's message ID as `idem` so the message's owner deduplicates it. The chat goes on in the thread of the message that was let in last, by the place of the Gate's decision (`sanctum::Answered::place`): one that comes again has the place it had, and takes the chat nowhere it already left. Of a chat that an older release left, no such place is known: one that comes again takes it to no thread that began before the one it is in. Emissary stores only the transport offset and per-channel cursor.
+- **Inbound.** Bridge → `Inbound` → Sanctum resolves the standing's `Caller` → dispatches `/stop` or `message.send` to the channel's followed thread (today's Daily thread by default) via `Gate::dispatch`; `/new`, `/threads`, and `/crew` return a fixed reply directing the person to CYFR (matching the channel permission ceiling in `contracts/authority.json`). Both carry one key as `idem`, the hash of the platform, the bot, the chat and the platform's message ID, so that whoever answers them does each once, also where the chat was paired again since. A `/stop` that comes again says nothing in the chat and ends nothing that began after it, also where the chat is in another thread by then. Aqua writes one down whether or not anything went on. One that came before the chat had a thread, or was refused, Emissary notes itself (`emissary_idle_stops`). The chat goes on in the thread of the message that was let in last, by the place of the Gate's decision (`sanctum::Answered::place`): one that comes again has the place it had, and takes the chat nowhere it already left. Of a chat that an older release left, no such place is known: one that comes again takes it to no thread that began before the one it is in. Emissary stores only the transport offset and per-channel cursor.
 - **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`, which only ever goes on. A card counts as shown once it went out. What went out is never sent again, and what became of a message decides what the chat is still owed:
 
 | What the platform said, at once or in a later callback | What follows |
@@ -300,8 +303,8 @@ Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above 
 
 A card that ends says how long it may be answered, by its own deadline and the home's clock as it is sent, so one that an outage held up says what is left of its time. No bridge changes a message it has sent: a card that ran out keeps its buttons, and whoever presses one is told in Sanctum's words that it has expired.
 
-- **Where it listens.** **Default:** direct chats only. **Override:** a paired person may address their own Aqua inside a platform group, where only their own messages invoke it.
-- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `News` in Prism after signing back in and pairs again from there.
+- **Where it listens.** Direct chats only. A bridge drops what is said in a platform's group, and every picture and file.
+- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `News` in Prism after signing back in, and gives the same chat back there by *Use again* ([sanctum.md](sanctum.md) §4.13).
 - **Third-party bridges.** Any third-party bridge connects as an ordinary API client presenting a channel token.
 
 ### 4.11 Bounds
@@ -311,7 +314,7 @@ No caller can raise any of these bounds. The connections of a listener are the a
 | Bound | Value |
 |---|---|
 | HTTP call, webhook, and chat push body | 1 MiB unless the operation declares a lower limit |
-| `/sync` text frame | 256 KiB |
+| `/sync` text frame | 256 KiB. An answer that is longer is refused, `answer_too_large` |
 | Subscriptions per socket | 64, each with at most 1,024 credit |
 | Sockets of one session or token; channels of one device | 8, and always one place fewer than the half below, from a half of two up |
 | Calls one session or token waits for at once | 64 on a socket; 64 over HTTP |
@@ -341,7 +344,7 @@ No caller can raise any of these bounds. The connections of a listener are the a
 
 ## 5. Security rules
 
-- **No forged witnesses or secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap` or `Secret<T>`; `trybuild` tests enforce each rule.
+- **No forged witnesses, and no stored secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap`: their constructors are Sanctum's own, which its `trybuild` tests hold. What a stranger or a platform hands in, as a token or a pairing code, it carries to Sanctum in `Secret<T>`, and `workspace-check` names the files that may read one ([SECURITY.md](../SECURITY.md) §13). It is given no stored secret.
 - **Strict origin and credential separation.** Any request riding the session cookie is refused unless it carries the home's exact `Origin`; machine ingress is judged solely by its own credential, never by a cookie.
 - **Strangers hold little.** Whoever has proven nothing holds a bounded share of a listener's connections, counted by client and never by the proxy in front of them, and what they leave lying is given up after a minute (§4.11).
 - **Static serving carries no authority.** `/_app/` neither reads nor sets a cookie, the application's document has an opaque origin, and a frame navigation to any other route is refused before a session is read (§4.5).

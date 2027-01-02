@@ -16,7 +16,7 @@ import { stubHome } from "../kernel/test/stub-home.ts";
 import { GlbFile, SQUARE, facts, painted } from "../app/test/canvas.ts";
 import { FILES, ME, OTHER_PERSON } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof, until } from "./browser.mjs";
-import { APP, person, say, shut } from "./person.mjs";
+import { APP, GUARD_MS, person, say, shut } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
@@ -572,6 +572,8 @@ await proof(async (keep) => {
   await page.call(APP, sends);
   await until("the limit that was typed", () => caps().length === 1);
   assert.deepEqual(caps(), [{ athanor_bytes: 1_500_000_001, seats_per_thread: 20 }]);
+  // This home answers nothing to it, so the form stands filled in: its person lets go of it before they go elsewhere.
+  await page.call(APP, () => [...document.querySelectorAll(".form[open] .form-actions button")].find((made) => made.textContent === "Cancel").click());
   step("a limit that a browser cannot read as a number is not taken away, and one that is typed is sent to the byte");
 
   // ── how one person's Prism looks ───────────────────────
@@ -806,10 +808,109 @@ await proof(async (keep) => {
     await press("Open it again", ".sheet > .handed button");
     await page.waitFor(APP, "the form as it was sent", connecting, "true taken https://mcp.example/mcp");
     await page.waitFor(APP, "that the page says it no more", () => !document.querySelector(".sheet > .handed:not([hidden])"));
+    // What was sent stands in the form as what its person filled in: leaving the page says so at the first press, and they let go of it.
+    await page.call(APP, () => document.querySelector(".thread-link").click());
+    await page.waitFor(APP, "what is said of the form that is filled in", () => [...document.querySelectorAll(".notes .trouble")].some((made) => made.textContent === "Connect this server is filled in and not sent. Press again to discard it."));
+    await page.call(APP, () => [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server").querySelectorAll(".form-actions button")[0].click());
   }
   await page.resize(1280, 860);
   await today_();
   step("a call the home refuses once it was signed for is said at the top of its page, in sight at a desk and in a hand over a list of six, and its form opens again as it was sent once its person asks");
+
+  // ── what is filled in, as something leads elsewhere ────────
+  const heardBefore = home.heard.length;
+  const heardOf = (op) => home.heard.slice(heardBefore).map((text) => JSON.parse(text)).filter((frame) => frame.op === op).length;
+  /** Opens the form of the page that has a field for `like`, puts the keyboard in that field, and answers what the form is called. */
+  const fillsIn = (like) => {
+    const field = [...document.querySelectorAll(".page .form input, .page .form textarea")].find((made) => made.placeholder === like);
+    const form = field.closest(".form");
+    if (!form.open) form.querySelector("summary").click();
+    field.focus();
+    return form.querySelector("summary").textContent;
+  };
+  const inForm = (like, key) => [...[...document.querySelectorAll(".page .form input, .page .form textarea")].find((made) => made.placeholder === like).closest(".form").querySelectorAll(".form-actions button")].find((made) => made.textContent === key || made.classList.contains(key)).click();
+  /** What the lines over the page say: what is asked of whoever leaves, and where something leads while the page stays. */
+  const noted = () => [[...document.querySelectorAll(".notes .trouble")].map((made) => made.textContent).join(""), document.querySelector(".notes .led").textContent];
+  const types = async (like, text) => {
+    await page.call(KERNEL, () => document.querySelector("iframe").focus());
+    const title = await page.call(APP, fillsIn, like);
+    await page.type(text);
+    return title;
+  };
+  await press("Entries", ".rail button");
+  await page.waitFor(APP, "the entries", () => document.querySelector(".row button") !== null);
+  await page.call(APP, () => [...[...document.querySelectorAll(".row")].find((row) => row.querySelector(".mono")?.textContent === "r:local.http").querySelectorAll("button")].find((made) => made.textContent === "Details").click());
+  await page.waitFor(APP, "the reagent's page", isHeading, "r:local.http");
+  await page.waitFor(APP, "what copies it", () => [...document.querySelectorAll(".page .form input")].some((made) => made.placeholder === "yourname.thing"));
+  const COPY = await types("yourname.thing", "me.http");
+  await types("api#fetch", "api#fetch");
+  // Something that was done leads on: the run is started once, the page stays with what is typed, and the way to the run is offered.
+  await page.call(APP, inForm, "api#fetch", "send");
+  await page.waitFor(APP, "that the run was started, with the way to it", (says) => document.querySelector(".notes .led").textContent === says, `The run was started. ${COPY} is filled in and not sent. Open the run`);
+  assert.deepEqual([await page.call(APP, isHeading, "r:local.http"), heardOf("run.start"), (await page.call(APP, noted))[0]], [true, 1, ""]);
+  // So does a thread that is begun from the strip, and the list that comes with it takes nobody anywhere.
+  const threadsBefore = await page.call(APP, () => document.querySelectorAll(".thread-link").length);
+  await page.call(APP, () => {
+    const fold = document.querySelector("details.new-thread");
+    if (!fold.open) fold.querySelector("summary").click();
+    [...fold.querySelectorAll("label")].find((made) => made.querySelector("span")?.textContent === "Title").querySelector("input").focus();
+  });
+  await page.type("Begun beside a form");
+  await page.call(APP, () => [...document.querySelectorAll("details.new-thread button")].find((made) => made.textContent === "New thread").click());
+  await page.waitFor(APP, "that the thread was made, with the way to it", (says) => document.querySelector(".notes .led").textContent === says, `The thread was made. ${COPY} is filled in and not sent. Open the thread`);
+  await page.waitFor(APP, "the thread in the list", (before) => document.querySelectorAll(".thread-link").length === before + 1, threadsBefore);
+  await sleep(GUARD_MS + 200);
+  assert.deepEqual([await page.call(APP, isHeading, "r:local.http"), heardOf("thread.create"), heardOf("run.start"), (await page.call(APP, noted))[0]], [true, 1, 1, ""]);
+  // Whoever presses the way is asked, and a double click is one press: the second counts once the question could be read.
+  const ASKS = `${COPY} is filled in and not sent. Press again to discard it.`;
+  await page.call(APP, () => {
+    const way = document.querySelector(".notes .led button");
+    way.click();
+    way.click();
+  });
+  assert.deepEqual([await page.call(APP, isHeading, "r:local.http"), (await page.call(APP, noted))[0]], [true, ASKS]);
+  // Typing on ends the question, and so does Cancel: the next press is a first one.
+  await types("yourname.thing", "2");
+  assert.equal((await page.call(APP, noted))[0], "");
+  await sleep(GUARD_MS + 50);
+  await press("Files", ".rail button");
+  assert.deepEqual([await page.call(APP, isHeading, "r:local.http"), (await page.call(APP, noted))[0]], [true, ASKS]);
+  await page.call(APP, inForm, "yourname.thing", "Cancel");
+  assert.equal((await page.call(APP, noted))[0], "");
+  await types("yourname.thing", "3");
+  await press("Open the thread", ".notes .led button");
+  assert.deepEqual([await page.call(APP, isHeading, "r:local.http"), (await page.call(APP, noted))[0]], [true, ASKS]);
+  await sleep(GUARD_MS + 50);
+  await press("Open the thread", ".notes .led button");
+  await page.waitFor(APP, "the thread that was made", isHeading, "Begun beside a form");
+  assert.deepEqual(await page.call(APP, noted), ["", ""]);
+  step("what was done leads on once while a form stands filled in: the page stays and offers the way, whoever presses it is asked, a double click is one press, and typing on or Cancel ends the question");
+
+  // On Registries each change is made to all that was read: a row's key says which form stands filled in, and changes nothing.
+  await press("Settings", ".rail button");
+  await press("Registries", ".sections button");
+  await page.waitFor(APP, "the registries", () => [...document.querySelectorAll(".page .form input")].some((made) => made.placeholder === "https://registry.example"));
+  const USES = await types("https://registry.example", "https://more.example");
+  await page.call(APP, () => [...document.querySelectorAll(".page .row button")].find((made) => made.textContent === "Remove").click());
+  await page.waitFor(APP, "what the row's key says of the form", (says) => [...document.querySelectorAll(".page .trouble")].some((made) => made.textContent === says && made.checkVisibility()), `${USES} is filled in and not sent. Send it or press Cancel first.`);
+  assert.deepEqual([heardOf("registry.defaults"), await page.call(APP, () => [...document.querySelectorAll(".page .form input")].find((made) => made.placeholder === "https://registry.example").value)], [0, "https://more.example"]);
+  await page.call(APP, inForm, "https://registry.example", "Cancel");
+  step("a row's key on Registries says which form is filled in and not sent, and changes nothing");
+
+  // A tile's answer that was begun, and whose question was answered on another screen while its person was on another page, is said with its words as they come back.
+  await today_();
+  const asked = await page.call(APP, () => document.querySelectorAll(".said li.tile").length);
+  home.say({ tile: { tile_kind: "question", title: "And when?", asks: "one", choices: ["Now", "Later"] } });
+  await page.waitFor(APP, "what the new tile asks", (before) => document.querySelectorAll(".said li.tile").length === before + 1 && [...document.querySelectorAll(".said li.tile")].at(-1).querySelector("textarea") !== null, asked);
+  await page.call(KERNEL, () => document.querySelector("iframe").focus());
+  await page.call(APP, () => [...document.querySelectorAll(".said li.tile")].at(-1).querySelector("textarea").focus());
+  await page.type("On Friday");
+  await press("Files", ".rail button");
+  await page.waitFor(APP, "the files", isHeading, "Files");
+  home.answersTile("And when?", "Now");
+  await press("Threads", ".rail button");
+  await page.waitFor(APP, "what is said of the answer that was not sent", () => [...document.querySelectorAll(".said li.tile")].at(-1)?.querySelector(".trouble")?.textContent === "This question is no longer open. Your answer wasn’t sent: On Friday");
+  step("an answer that was begun for a tile is said with its words on coming back, once its question was answered elsewhere");
 
   // ── what was written and not sent, at a reload ─────────────
   const composed = () => document.querySelector(".composer textarea")?.value;

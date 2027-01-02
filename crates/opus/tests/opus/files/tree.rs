@@ -187,6 +187,9 @@ async fn a_long_file_is_read_a_piece_at_a_time_and_no_character_is_cut() {
             let read = home
                 .ask(me, "read", json!({ "path": path, "from": from }))
                 .await;
+            // A turn is told all of it, and where to read on.
+            let told = read.to_string().len();
+            assert!(told <= prima::answer::MAX_RESULT_BYTES, "{told}");
             let piece = &read["piece"];
             pieces.push(piece["content"].clone());
             match piece["next"].as_u64() {
@@ -198,7 +201,6 @@ async fn a_long_file_is_read_a_piece_at_a_time_and_no_character_is_cut() {
     let read = pieces("data/text").await;
     let read: Vec<_> = read.iter().map(|it| it["text"].as_str().unwrap()).collect();
     assert_eq!((read.len(), read.concat()), (3, text));
-    assert!(read.iter().all(|piece| piece.len() <= 32 * 1024));
     let read = pieces("data/bytes")
         .await
         .into_iter()
@@ -273,6 +275,42 @@ async fn nothing_is_a_file_and_a_folder_and_nothing_is_moved_over_another() {
     let deleted = home.ask(me, "delete", json!({ "path": "data/z/" })).await;
     assert_eq!(deleted, json!({ "deleted": { "files": 2 } }));
     assert_eq!(home.used(me).await, 15);
+}
+
+/// Whoever is told that the disk is nearly full can delete what they do not need,
+/// a folder of more files than go in one write among it. Nothing else is taken, and
+/// what is kept for taking authority away is not theirs to use for it.
+#[tokio::test]
+async fn files_are_deleted_on_a_disk_that_is_nearly_full() {
+    let home = Home::new().await;
+    let me = home.sender;
+    for path in ["data/a", "data/b"] {
+        home.writes(me, path, path).await;
+    }
+    for number in 0..501 {
+        home.writes(me, &format!("data/many/{number}"), "").await;
+    }
+    unhurried(&home.sanctum);
+    let leaves = |free| {
+        home.clock.leave_free(free);
+        arca::testkit::look_at_disk(home.sanctum.store());
+    };
+    leaves(arca::testkit::MARK - 1);
+    let full = "storage_depleted";
+    assert_eq!(home.refused(me, "write", put("data/c", "c")).await, full);
+    let many = home.ask(me, "delete", json!({ "path": "data/many/" }));
+    assert_eq!(many.await, json!({ "deleted": { "files": 501 } }));
+    let one = home.ask(me, "delete", json!({ "path": "data/a" }));
+    assert_eq!(one.await, json!({ "deleted": { "files": 1 } }));
+    // The half of the reserve that is kept.
+    leaves(arca::testkit::MARK / 2);
+    let other = json!({ "path": "data/b" });
+    assert_eq!(home.refused(me, "delete", other.clone()).await, full);
+    leaves(1 << 40);
+    assert_eq!(
+        home.ask(me, "delete", other).await,
+        json!({ "deleted": { "files": 1 } })
+    );
 }
 
 /// Its person is told what is in a folder, and says yes to that: another that

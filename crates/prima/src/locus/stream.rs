@@ -20,18 +20,17 @@ use crate::b64;
 use crate::digest::encode_hex;
 use crate::id::HomeId;
 use crate::json;
-use crate::locus::host_api;
 use crate::locus::worker::WorkerKey;
 use crate::mac::{self, Field, InvalidField};
 use crate::secret::eq_ct;
 
 /// The version a hello names, which the protocol negotiated names too.
-pub const VERSION: u64 = 6;
+pub const VERSION: u64 = 7;
 /// The protocol both ends name as they begin TLS.
-pub const ALPN: &[u8] = b"cyfr-locus/6";
+pub const ALPN: &[u8] = b"cyfr-locus/7";
 /// The label both ends draw a connection's own bytes by, which no other
 /// connection has.
-pub const EXPORTER: &str = "EXPORTER-cyfr-locus/6";
+pub const EXPORTER: &str = "EXPORTER-cyfr-locus/7";
 const HELLO: &str = "cyfr-locus/v1/runtime/hello";
 
 /// The bytes before every payload: four of the length of all that follows
@@ -79,13 +78,7 @@ pub const AGAIN_AFTER_MS: (u64, u64) = (100, 5_000);
 pub fn is_reserved(op: &str) -> bool {
     matches!(
         op,
-        "attach"
-            | "renew"
-            | "complete"
-            | "fail"
-            | "release_child"
-            | "runner_exited"
-            | "report_events"
+        "attach" | "renew" | "complete" | "fail" | "release_child" | "runner_exited"
     )
 }
 
@@ -707,11 +700,6 @@ fn lends(may: &mut u64, bytes: u64, most: u64) -> Result<(), Broken> {
     let more = may.checked_add(bytes).filter(|more| *more <= most);
     *may = more.filter(|_| bytes > 0).ok_or(Broken::PastCredit)?;
     Ok(())
-}
-
-/// Whether `op` is one Locus asks a home for.
-pub fn is_asked_of_a_home(op: &str) -> bool {
-    host_api::Callback::from_name(op).is_some()
 }
 
 #[cfg(test)]

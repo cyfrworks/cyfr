@@ -8,8 +8,7 @@
 //!
 //! - `runner_control.json`: every frame encodes to its line and decodes
 //!   back, every refusal is refused with its reason, and every
-//!   environment reads as its runner or is refused naming its variable;
-//!   the runner's events' budget is the one the service forwards within.
+//!   environment reads as its runner or is refused naming its variable.
 //! - `runner_relay.json`: the runner's half of the exchange, each frame it
 //!   sends encoded to exactly its bytes and each the service sends decoded,
 //!   and every refusal the runner receives.
@@ -43,7 +42,7 @@ use prima::seal::Unsealable;
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
-use cyfr_runner::control::{self, Environment, EnvironmentRefusal, Message, Relay};
+use cyfr_runner::control::{self, Environment, EnvironmentRefusal, Message};
 use cyfr_runner::host::{self, Caller, Keyed, Outcome, Place, Post, Reached, Reading};
 use cyfr_runner::imports::http::{Origin, Url};
 use cyfr_runner::recipient::{Recipient, Unopened};
@@ -227,55 +226,8 @@ fn message_json(message: &Message) -> Value {
                 open.iter().map(|a| Value::from(a.as_str())).collect(),
             );
         }
-        Message::Event(event) => {
-            put("type", "event".into());
-            put("name", event.name.into());
-            let measurements: Map<String, Value> = event
-                .measurements
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), Value::from(*value)))
-                .collect();
-            put("measurements", Value::Object(measurements));
-            let metadata: Map<String, Value> = event
-                .metadata
-                .iter()
-                .map(|(name, value)| {
-                    let value = match value {
-                        control::Meta::Text(text) => Value::from(text.as_str()),
-                        control::Meta::Integer(integer) => Value::from(*integer),
-                    };
-                    ((*name).to_owned(), value)
-                })
-                .collect();
-            put("metadata", Value::Object(metadata));
-        }
     }
     Value::Object(object)
-}
-
-/// An event as the vectors write one, its members in the roster's order.
-fn event_from(json: &Value) -> control::Event {
-    let (name, measured, described) = control::EVENTS
-        .iter()
-        .find(|(name, _, _)| *name == s(&json["name"]))
-        .unwrap_or_else(|| panic!("no event {}", json["name"]));
-    control::Event {
-        name,
-        measurements: measured
-            .iter()
-            .map(|field| (*field, n(&json["measurements"][field])))
-            .collect(),
-        metadata: described
-            .iter()
-            .map(|(field, _)| {
-                let value = match &json["metadata"][field] {
-                    Value::String(text) => control::Meta::Text(text.clone()),
-                    number => control::Meta::Integer(n(number)),
-                };
-                (*field, value)
-            })
-            .collect(),
-    }
 }
 
 fn message_from(json: &Value) -> Message {
@@ -321,7 +273,6 @@ fn message_from(json: &Value) -> Message {
                 .map(|a| s(a).to_owned())
                 .collect(),
         },
-        "event" => Message::Event(event_from(json)),
         other => panic!("no message type {other}"),
     }
 }
@@ -425,281 +376,6 @@ fn control_every_decode_only_line_decodes_to_its_message() {
     }
 }
 
-/// A roster member's type as the vectors write it.
-fn field_json(field: control::Field) -> Value {
-    let words = |words: &[&str]| {
-        words
-            .iter()
-            .map(|word| Value::from(*word))
-            .collect::<Value>()
-    };
-    match field {
-        control::Field::Text => serde_json::json!({"type": "string"}),
-        control::Field::Words(set) => serde_json::json!({"one_of": words(set)}),
-        control::Field::StatusOrWords(set) => {
-            serde_json::json!({"one_of": words(set), "or": "http_status"})
-        }
-    }
-}
-
-#[test]
-fn control_events_roster_and_bounds_are_the_vectors() {
-    let v = fixture("runner_control.json");
-    let events = &v["events"];
-    assert_eq!(
-        control::MAX_EVENT_LINE_BYTES as u64,
-        n(&events["max_line_bytes"])
-    );
-    assert_eq!(
-        control::MAX_EVENT_STRING_BYTES as u64,
-        n(&events["max_string_bytes"])
-    );
-    let roster: Vec<Value> = control::EVENTS
-        .iter()
-        .map(|(name, measured, described)| {
-            let measurements: Map<String, Value> = measured
-                .iter()
-                .map(|field| ((*field).to_owned(), serde_json::json!({"type": "integer"})))
-                .collect();
-            let metadata: Map<String, Value> = described
-                .iter()
-                .map(|(field, kind)| ((*field).to_owned(), field_json(*kind)))
-                .collect();
-            serde_json::json!({"name": name, "measurements": measurements, "metadata": metadata})
-        })
-        .collect();
-    assert_eq!(&roster, cases(&events["roster"], "roster"));
-    // The members' order is the lines': each valid event encodes to its line.
-}
-
-/// One event of the roster's, as a guest's call causes it.
-fn awaited() -> control::Event {
-    control::Event {
-        name: "invoke.run",
-        measurements: vec![("duration_ms", 0)],
-        metadata: vec![("parent_execution_id", control::Meta::text("exec_1"))],
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn control_the_runners_events_budget_is_the_vectors_spent_before_a_line_is_written() {
-    let v = fixture("runner_control.json");
-    let budget = &v["events"]["budget"];
-    let (burst, per_second) = (n(&budget["burst"]), n(&budget["per_second"]));
-    assert_eq!(u64::from(control::EVENT_BURST), burst);
-    assert_eq!(u64::from(control::EVENTS_PER_SECOND), per_second);
-    let (mut lines, written) = tokio::io::duplex(1 << 24);
-    let writer = control::Writer::start(written);
-    // Its clones are the attempts' writers: they share the one budget.
-    let other = writer.clone();
-    let mut sent = 0u64;
-    let mut refused = 0u64;
-    for round in 0..(2 * burst) {
-        let writer = if round % 2 == 0 { &writer } else { &other };
-        match writer.event(awaited()).await {
-            Ok(()) => sent += 1,
-            Err(control::Unwritten::OverBudget) => refused += 1,
-            Err(other) => panic!("{other:?}"),
-        }
-    }
-    assert_eq!(
-        (sent, refused),
-        (burst, burst),
-        "a burst at once, and nothing past it"
-    );
-    // A second regains `per_second`, and never more than the burst.
-    tokio::time::advance(Duration::from_secs(1)).await;
-    let mut regained = 0u64;
-    while writer.event(awaited()).await.is_ok() {
-        regained += 1;
-    }
-    assert_eq!(regained, per_second);
-    tokio::time::advance(Duration::from_secs(60)).await;
-    let mut refilled = 0u64;
-    while writer.event(awaited()).await.is_ok() {
-        refilled += 1;
-    }
-    assert_eq!(refilled, burst);
-    // An event past the budget writes no line: the service reads exactly
-    // the events the budget held.
-    drop((writer, other));
-    let mut read = Vec::new();
-    tokio::io::AsyncReadExt::read_to_end(&mut lines, &mut read)
-        .await
-        .expect("the lines");
-    let events = read
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .count() as u64;
-    assert_eq!(events, burst + per_second + burst);
-}
-
-#[test]
-fn control_every_valid_event_encodes_to_its_line_and_decodes_back() {
-    let v = fixture("runner_control.json");
-    for case in cases(&v["events"]["valid"], "events.valid") {
-        let why = s(&case["why"]);
-        let line = s(&case["line"]);
-        let message = message_from(&case["message"]);
-        let encoded = control::encode(&message).expect(why);
-        assert_eq!(String::from_utf8_lossy(&encoded), line, "{why}");
-        let decoded =
-            control::decode(line.as_bytes()).unwrap_or_else(|refusal| panic!("{why}: {refusal:?}"));
-        assert_eq!(message_json(&decoded), case["message"], "{why}");
-    }
-}
-
-#[test]
-fn control_every_invalid_event_line_is_refused_with_its_reason() {
-    let v = fixture("runner_control.json");
-    for case in cases(&v["events"]["invalid"], "events.invalid") {
-        let why = s(&case["why"]);
-        assert_eq!(
-            control::decode(&control_line(case)).err(),
-            Some(control_refusal(&case["refusal"])),
-            "{why}"
-        );
-    }
-}
-
-#[test]
-fn control_an_events_long_strings_are_cut_on_a_character_boundary() {
-    let v = fixture("runner_control.json");
-    for case in cases(&v["events"]["cut"], "events.cut") {
-        let why = s(&case["why"]);
-        let encoded = control::encode(&message_from(&case["message"])).expect(why);
-        assert_eq!(String::from_utf8_lossy(&encoded), s(&case["line"]), "{why}");
-    }
-}
-
-#[test]
-fn control_an_event_no_line_carries_is_not_written() {
-    let v = fixture("runner_control.json");
-    let unwritten = cases(&v["events"]["unwritten"], "events.unwritten");
-    assert!(!unwritten.is_empty());
-    for case in unwritten {
-        let why = s(&case["why"]);
-        assert!(
-            control::encode(&message_from(&case["message"])).is_err(),
-            "{why}"
-        );
-    }
-}
-
-// A guest shapes an event's strings: a host name, a method, an action.
-// Whatever their length and their characters (control bytes
-// and quotes the line escapes, characters of every width), the runner
-// writes a line its decoder, held to the same vectors as the service's,
-// reads back with each string cut on a character boundary, or writes
-// none: never one the service refuses.
-#[test]
-fn control_any_guest_shaped_event_is_written_as_a_line_its_reader_reads_or_not_at_all() {
-    const PIECES: &[&str] = &[
-        "a",
-        "Z",
-        "0",
-        ".",
-        "-",
-        " ",
-        "\"",
-        "\\",
-        "/",
-        "\u{1}",
-        "\u{1f}",
-        "\u{7f}",
-        "\n",
-        "\t",
-        "é",
-        "€",
-        "𝄞",
-        "\u{2028}",
-        "\u{fffd}",
-        "\u{10ffff}",
-    ];
-    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
-    let mut next = move |bound: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % bound
-    };
-    let text = |next: &mut dyn FnMut(u64) -> u64| -> String {
-        let pieces = next(700);
-        (0..pieces)
-            .map(|_| PIECES[next(PIECES.len() as u64) as usize])
-            .collect()
-    };
-    let mut written = 0;
-    for round in 0..600 {
-        // Every fifth round's strings are control bytes alone, six bytes
-        // each on the line: an http.request of them spans past the line's
-        // bound, and must not be written.
-        let text = |next: &mut dyn FnMut(u64) -> u64| -> String {
-            if round % 5 == 0 {
-                "\u{1}".repeat(300)
-            } else {
-                text(next)
-            }
-        };
-        let (name, metadata) = match round % 2 {
-            0 => (
-                "http.request",
-                vec![
-                    ("entry_ref", control::Meta::Text(text(&mut next))),
-                    ("method", control::Meta::Text(text(&mut next))),
-                    ("hostname", control::Meta::Text(text(&mut next))),
-                    ("status", control::Meta::Integer(100 + next(500))),
-                ],
-            ),
-            _ => (
-                "storage.call",
-                vec![
-                    ("entry_ref", control::Meta::Text(text(&mut next))),
-                    ("action", control::Meta::Text(text(&mut next))),
-                    (
-                        "status",
-                        control::Meta::text(if round % 4 == 1 { "ok" } else { "error" }),
-                    ),
-                ],
-            ),
-        };
-        let measurements = if name == "http.request" {
-            vec![("duration_ms", 1), ("system_time", 1_795_770_665_819_204)]
-        } else {
-            vec![("duration_ms", 1)]
-        };
-        let event = control::Event {
-            name,
-            measurements,
-            metadata: metadata.clone(),
-        };
-        let Ok(line) = control::encode(&Message::Event(event)) else {
-            continue;
-        };
-        written += 1;
-        assert!(
-            line.len() <= control::MAX_EVENT_LINE_BYTES + 1,
-            "round {round}"
-        );
-        let Ok(Message::Event(read)) = control::decode(&line) else {
-            panic!("round {round}: the runner wrote a line its reader refuses");
-        };
-        for ((member, sent), (_, held)) in metadata.iter().zip(read.metadata.iter()) {
-            if let (control::Meta::Text(sent), control::Meta::Text(held)) = (sent, held) {
-                assert_eq!(held.as_str(), control::cut(sent), "round {round}: {member}");
-            }
-        }
-    }
-    assert!(
-        written > 300,
-        "only {written} of 600 shaped events were written"
-    );
-    assert!(
-        written < 600,
-        "every shaped event was written, the long ones too"
-    );
-}
-
 fn environment(value: &Value) -> Vec<(OsString, OsString)> {
     value
         .as_object()
@@ -710,13 +386,8 @@ fn environment(value: &Value) -> Vec<(OsString, OsString)> {
 }
 
 fn runner_json(read: &Environment) -> Value {
-    let relay = match &read.relay {
-        Relay::Fd(fd) => serde_json::json!({ "fd": fd }),
-        Relay::Socket(path) => serde_json::json!({ "socket": path }),
-    };
     serde_json::json!({
         "runner_id": read.runner_id, "service_id": read.service_id, "boot": read.boot,
-        "control_fd": read.control_fd, "relay": relay,
     })
 }
 
@@ -734,10 +405,6 @@ fn control_every_environment_reads_as_its_runner_or_is_refused_naming_its_variab
     assert_eq!(read.runner_id, s(&settings["runner_id"]));
     assert_eq!(read.service_id, s(&settings["service_id"]));
     assert_eq!(read.boot, s(&settings["boot"]));
-    assert_eq!(
-        (read.control_fd, &read.relay),
-        (control::DEFAULT_CONTROL_FD, &Relay::Fd(control::RELAY_FD))
-    );
 
     for case in cases(&env["valid"], "valid") {
         let why = s(&case["why"]);
@@ -748,17 +415,14 @@ fn control_every_environment_reads_as_its_runner_or_is_refused_naming_its_variab
 
     let invalid = cases(&env["invalid"], "invalid");
     assert!(
-        invalid.len() >= 19,
+        invalid.len() >= 11,
         "{} invalid environments",
         invalid.len()
     );
     for case in invalid {
         let why = s(&case["why"]);
         let name = s(&case["name"]);
-        assert!(
-            names.contains(&name) || [control::CONTROL_FD, control::RELAY_SOCKET].contains(&name),
-            "{why}: {name}"
-        );
+        assert!(names.contains(&name), "{why}: {name}");
         let refused = match Environment::read(environment(&case["environment"])) {
             Err(EnvironmentRefusal::Missing(variable)) => ("missing", variable),
             Err(EnvironmentRefusal::Malformed(variable)) => ("malformed", variable),
@@ -1410,7 +1074,7 @@ fn host_each_callbacks_class_and_timeout_are_the_vectors() {
         .keys()
         .filter(|name| named(name).is_none())
         .collect();
-    assert_eq!(theirs, ["attached_fetch", "report_events", "runner_exited"]);
+    assert_eq!(theirs, ["attached_fetch", "runner_exited"]);
     // What a close may name uncertain: a fetch, then each call the runner
     // can post and never asks again, which is none its relay closes on
     // (take_rate, the service's own).
@@ -2181,11 +1845,11 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
     // A disclosed field in each reading of an answer.
     let op = Callback::OauthToken;
     for answer in [
-        format!(r#"{{"v":5,"ok":{{"access_token":"{MARKER}"}}}}"#),
+        format!(r#"{{"v":6,"ok":{{"access_token":"{MARKER}"}}}}"#),
         format!(
-            r#"{{"v":5,"error":"guest_error","type":"{MARKER}","message":"{MARKER}","remediation":{{"m":"{MARKER}"}}}}"#
+            r#"{{"v":6,"error":"guest_error","type":"{MARKER}","message":"{MARKER}","remediation":{{"m":"{MARKER}"}}}}"#
         ),
-        format!(r#"{{"v":5,"error":"failed","message":"{MARKER}"}}"#),
+        format!(r#"{{"v":6,"error":"failed","message":"{MARKER}"}}"#),
     ] {
         let reading = answered(op, answer.as_bytes()).expect("an answer");
         no_marker(&answer, format!("{:?}", Outcome::Answered(reading)));
@@ -2196,9 +1860,9 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
     );
     // An answer read before its refusal is checked: its name and fields.
     for answer in [
-        format!(r#"{{"v":5,"error":"{MARKER}"}}"#),
-        format!(r#"{{"v":5,"error":"lost","detail":"{MARKER}"}}"#),
-        format!(r#"{{"v":5,"ok":"{MARKER}"}}"#),
+        format!(r#"{{"v":6,"error":"{MARKER}"}}"#),
+        format!(r#"{{"v":6,"error":"lost","detail":"{MARKER}"}}"#),
+        format!(r#"{{"v":6,"ok":"{MARKER}"}}"#),
     ] {
         let read = wire::parse(answer.as_bytes()).and_then(wire::read_answer);
         assert!(read.is_some(), "{answer} reads as an answer");
@@ -2230,7 +1894,7 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
     for (document, at) in [
         (format!(r#"{{"{private}":"5"}}"#), format!("/{private}")),
         (
-            format!(r#"{{"v":5,"ok":{{"{private}":"18446744073709551617"}}}}"#),
+            format!(r#"{{"v":6,"ok":{{"{private}":"18446744073709551617"}}}}"#),
             format!("/ok/{private}"),
         ),
         (
@@ -2251,7 +1915,7 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
         );
     }
     // CYFR's answer carrying one is its answer, not a lost one.
-    let answer = format!(r#"{{"v":5,"ok":{{"{private}":"1"}}}}"#);
+    let answer = format!(r#"{{"v":6,"ok":{{"{private}":"1"}}}}"#);
     let op = Callback::ToolCall;
     assert!(matches!(
         answered(op, answer.as_bytes()),
@@ -2266,7 +1930,7 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
 /// Whether `read`, the crate's reading of a document, is the value
 /// `expected` Prima reads it as: an integer by its digits, minus zero the
 /// integer zero; a float as the double its text names, which is what a
-/// reader of the text the crate hands on reads (Jason reads an underflow
+/// reader of the text the crate hands on reads (Prima reads an underflow
 /// as 0.0 and drops the sign of a zero with an exponent and no fraction,
 /// which `==` on doubles does not tell apart).
 fn reads_as(read: &Value, expected: &Value) -> bool {
@@ -2503,17 +2167,17 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
     // The crate hands a number on as its text, its digits kept exactly: it
     // does not re-read a decimal as a double, and it takes an integer as
     // long as Prima's reader takes one (`wire_json.json`'s
-    // `max_integer_chars`). Jason, which CYFR reads the runner's calls
-    // with, rounds 1.00000000000000001 to 1.0 and reads 1e-400 as 0.0; the
-    // text it reads so is the text written. Only an exponent is
+    // `max_integer_chars`). Prima, which CYFR reads the runner's calls with,
+    // rounds 1.00000000000000001 to 1.0 and reads 1e-400 as 0.0; the text it
+    // reads so is the text written. Only an exponent is
     // respelled, and the value read back is the value written.
     let long = "9".repeat(MAX_INTEGER_CHARS);
     let op = Callback::ToolCall;
-    let past = format!(r#"{{"v":5,"ok":{long}9}}"#);
+    let past = format!(r#"{{"v":6,"ok":{long}9}}"#);
     assert_eq!(
         answered(op, past.as_bytes()).err(),
         Some(host::Unanswered::Lost),
-        "an integer past the bound is no answer, as Jason reads none"
+        "an integer past the bound is no answer, as Prima reads none"
     );
     for (written, handed_on) in [
         ("1.00000000000000001", "1.00000000000000001"),
@@ -2530,7 +2194,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
         ("1.0e020", "1.0e+020"),
         ("0e0", "0e+0"),
     ] {
-        let answer = format!(r#"{{"v":5,"ok":{written}}}"#);
+        let answer = format!(r#"{{"v":6,"ok":{written}}}"#);
         let reading = answered(op, answer.as_bytes()).expect("an answer");
         let out = reading_json(&reading)["ok"].to_string();
         assert_eq!(out, handed_on, "{written}");

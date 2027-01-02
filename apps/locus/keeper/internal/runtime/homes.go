@@ -12,6 +12,7 @@ import (
 	"net"
 	goruntime "runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -147,6 +148,7 @@ func NewHomes(ctx context.Context, service *Service, keeper Keeper, log Logger) 
 	}
 	h := &Homes{service: service, keeper: keeper, tls: config, locus: locus, log: log, keys: homekeys.New(keeper, service.o.ServiceID), serve: service.Serve, ctx: ctx,
 		homes: map[string]*home{}, untaken: map[refusal]time.Duration{}}
+	config.GetConfigForClient = h.meets
 	if service.o.homes != nil {
 		service.o.homes(h)
 	}
@@ -287,10 +289,21 @@ func (h *Homes) taken(home string) {
 	}
 }
 
+// meets tells the log of a home of another release as TLS begins, which refuses it:
+// it names this protocol at another version alone.
+func (h *Homes) meets(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+	protocol, _, _ := strings.Cut(locusstream.ALPN, "/")
+	speaks := func(its string) bool { return strings.HasPrefix(its, protocol+"/") }
+	if at := slices.IndexFunc(hello.SupportedProtos, speaks); at >= 0 && !slices.Contains(hello.SupportedProtos, locusstream.ALPN) && h.news("", "another release") {
+		h.log.Warn("a home of another release was refused: it speaks %q and this Locus %s; bring both to the same release", hello.SupportedProtos[at], locusstream.ALPN)
+	}
+	return nil, nil
+}
+
 // take takes one connection: it is a stranger's until its hello is taken,
 // and its home's stream until it is over. Anybody who reaches the port can
 // make one, so what is wrong with a stranger's is not logged but where it
-// names a home and does not prove it (news).
+// names a home and does not prove it (news), or is of another release (meets).
 func (h *Homes) take(it *stranger) {
 	defer it.Close()
 	defer h.entered(it)
@@ -416,7 +429,6 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	}
 	o := NewOpening(h.ctx, hello.Home, next, known.Key, h.keys.Clock)
 	o.reports, o.signs = it.reports, h.locus.Sign
-	h.service.begins(o)
 	it.opening, it.ended = o, nil
 	go h.listens(it, o)
 	go h.knows(it, o, known)

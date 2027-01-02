@@ -272,18 +272,19 @@ impl Home {
     }
 
     async fn disconnects(&self, server: &str) {
+        let seen = self.server_revision(server).await;
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ToolserverDelete>(
             &self.who,
-            raw(&json!({ "server": server })),
+            raw(&json!({ "server": server, "seen": seen })),
             |call| Box::pin(async move { ToolserverHandlers::delete(&*first, call).await }),
             sanctum::unrepeatable,
         );
         answered.await.unwrap();
     }
 
-    /// Has `server` be `program`, whatever it was.
-    pub(super) async fn moves(&self, server: &str, program: &str) {
+    /// The revision `server` is at now.
+    async fn server_revision(&self, server: &str) -> Value {
         let first = self.opus.clone();
         let listed = self.sanctum.gate().answer::<ToolserverInspect>(
             &self.who,
@@ -291,7 +292,12 @@ impl Home {
             |call| Box::pin(async move { ToolserverHandlers::inspect(&*first, call).await }),
             sanctum::unrepeatable,
         );
-        let seen = read(listed.await.unwrap().get())["server"]["revision"].take();
+        read(listed.await.unwrap().get())["server"]["revision"].take()
+    }
+
+    /// Has `server` be `program`, whatever it was.
+    pub(super) async fn moves(&self, server: &str, program: &str) {
+        let seen = self.server_revision(server).await;
         let first = self.opus.clone();
         let args = json!({ "server": server, "seen": seen, "at": { "program": program } });
         let moved = self.sanctum.gate().answer::<ToolserverUpdate>(

@@ -27,8 +27,8 @@ type signedSections struct {
 	Renew        json.RawMessage `json:"renew"`
 	Release      json.RawMessage `json:"release"`
 	Status       json.RawMessage `json:"status"`
-	Home         json.RawMessage `json:"home"`
-	Homes        json.RawMessage `json:"homes"`
+	RetireHome   json.RawMessage `json:"retire_home"`
+	Disks        json.RawMessage `json:"disks"`
 	RemoveDisk   json.RawMessage `json:"remove_disk"`
 	Open         json.RawMessage `json:"open"`
 	OpenTerminal json.RawMessage `json:"open_terminal"`
@@ -130,7 +130,7 @@ func signedOf(t *testing.T) map[string]json.RawMessage {
 	wiretest.Load(t, "locus_backends.json", &s)
 	return map[string]json.RawMessage{
 		"hello": s.Hello, "reconcile": s.Reconcile, "sync": s.Sync, "renew": s.Renew, "release": s.Release,
-		"status": s.Status, "home": s.Home, "homes": s.Homes, "remove_disk": s.RemoveDisk, "open": s.Open,
+		"status": s.Status, "retire_home": s.RetireHome, "disks": s.Disks, "remove_disk": s.RemoveDisk, "open": s.Open,
 		"open_terminal": s.OpenTerminal, "open_apart": s.OpenApart, "open_packs": s.OpenPacks, "send": s.Send, "recv": s.Recv,
 		"input": s.Input, "output": s.Output, "resize": s.Resize, "packs_hold": s.PacksHold,
 		"packs_put": s.PacksPut, "close": s.Close,
@@ -174,7 +174,7 @@ func TestTheProtocolsDataAndBoundsAreTheVectors(t *testing.T) {
 		"max_status_answer_bytes": MaxStatusAnswerBytes, "max_pack_part_bytes": MaxPackPartBytes, "max_programs": MaxPrograms,
 		"max_sessions": MaxSessions, "max_argv": MaxArgv, "max_refused_hosts": MaxRefusedHosts, "max_key_bytes": MaxKeyBytes, "max_command_bytes": MaxCommandBytes,
 		"max_nonces": MaxNonces, "nonce_window_ms": NonceWindowMs, "stderr_tail_bytes": StderrTailBytes, "stderr_end_bytes": StderrEndBytes,
-		"stderr_tail_slack_bytes": StderrTailSlackBytes, "crash_window_ms": CrashWindowMs, "max_crashes": MaxCrashes,
+		"stderr_tail_slack_bytes": StderrTailSlackBytes, "crash_window_ms": CrashWindowMs,
 		"max_lease_ms": MaxLeaseMs, "max_idle_ms": MaxIdleMs,
 	}
 	for name, want := range bounds {
@@ -232,7 +232,7 @@ func TestEverySignedMessageVerifiesHeaderFirstUnderItsKindsKey(t *testing.T) {
 	sections := signedOf(t)
 	k := NewKeys(rootKey(t, v.KeyHex))
 	builds := NewKeys(rootKey(t, v.BuildsKeyHex))
-	control := []string{"hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"}
+	control := []string{"hello", "reconcile", "sync", "renew", "release", "status", "retire_home", "disks", "remove_disk"}
 	invoke := []string{"open", "open_terminal", "open_apart", "open_packs", "send", "recv", "input", "output", "resize", "packs_hold", "packs_put", "close"}
 	for _, name := range append(append([]string{}, control...), invoke...) {
 		var c struct {
@@ -665,8 +665,8 @@ func TestTerminalMaskingBoundsByteComparisons(t *testing.T) {
 }
 
 // maskTree is a JSON value with every string in it masked, an object's
-// member names among them, as Prima's mask/2 masks a term: the masking
-// vector's input is a tree, which no service of this package masks.
+// member names among them: the masking vector's input is a tree, which no
+// service of this package masks.
 func maskTree(v any, values []string) any {
 	switch t := v.(type) {
 	case string:

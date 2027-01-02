@@ -11,41 +11,13 @@
 //! ```
 
 use prima::OfferId;
-use prima::identity::grammar::is_shown;
-use sanctum::cards::MAX_PATH_BYTES;
-
-/// Where every file of a person's is.
-const ROOT: &str = "data/";
-/// The most bytes one name of a path has, and how many names a path has.
-const MAX_NAME_BYTES: usize = 240;
-const MAX_NAMES: usize = 32;
+use prima::file::{ROOT, is_file, is_folder};
 
 /// The most bytes one file has.
 pub(crate) const MAX_FILE_BYTES: u64 = 20_000_000;
 /// The most files one athanor has. A person's storage is counted in bytes,
 /// and an empty file has none.
 pub(crate) const MAX_FILES: u64 = 100_000;
-
-/// Whether `name` says what it is to whoever reads it: it is no step to
-/// another folder, separates nothing, and has nothing in it that is read in
-/// another order than it is written. Another person is offered files by their
-/// names.
-fn is_name(name: &str) -> bool {
-    (1..=MAX_NAME_BYTES).contains(&name.len())
-        && name != "."
-        && name != ".."
-        && !name.contains('\\')
-        && is_shown(name)
-}
-
-/// Whether `path` names something under `data/`. It has no `/` at its end.
-fn is_path(path: &str) -> bool {
-    path.len() <= MAX_PATH_BYTES
-        && path.split('/').count() <= MAX_NAMES
-        && path
-            .strip_prefix(ROOT)
-            .is_some_and(|below| below.split('/').all(is_name))
-}
 
 /// The path of a file: `data/notes/today.md`.
 #[derive(Clone, PartialEq, Eq)]
@@ -74,7 +46,7 @@ pub(crate) enum Path {
 
 impl FilePath {
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        is_path(text).then(|| Self {
+        is_file(text).then(|| Self {
             text: text.to_owned(),
         })
     }
@@ -128,8 +100,7 @@ impl FilePath {
 
 impl FolderPath {
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        let named = text.strip_suffix('/');
-        (text == ROOT || text.len() <= MAX_PATH_BYTES && named.is_some_and(is_path)).then(|| Self {
+        is_folder(text).then(|| Self {
             text: text.to_owned(),
         })
     }
@@ -372,6 +343,8 @@ pub(crate) fn first<E>(
 
 #[cfg(test)]
 mod tests {
+    use prima::file::{MAX_NAME_BYTES, MAX_NAMES, MAX_PATH_BYTES};
+
     use super::*;
 
     #[test]

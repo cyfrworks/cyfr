@@ -210,9 +210,11 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [server]
+      required: [server, seen]
       properties:
         server: { $ref: "#/$defs/Name" }
+        # The revision it was disconnected at: one connected under its name since stays.
+        seen: { $ref: "#/$defs/Revision" }
     answers:
       deleted:
         type: object
@@ -223,7 +225,7 @@ operations:
     comes_to: { deleted: done }
     words:
       title: Disconnect this server
-      sentence: Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Automation → Programs with its folder.
+      sentence: Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Settings → Programs with its folder.
       labels: { server: Server }
 
   # One whose answer was lost is not called again: asked for once more under

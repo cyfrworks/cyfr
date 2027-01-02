@@ -50,6 +50,11 @@ test("each role of the kernel's look is the application's, value for value", () 
   assert.deepEqual([...own.keys()], ["--behind", "--on-tile"]);
   assert.deepEqual([...rules.matchAll(/#[0-9a-f]{3,8}\b|rgba?\(/g)].map(([found]) => found).filter((found) => ![...own.values()].some((value) => value.includes(found))), []);
   for (const [, name = ""] of rules.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(kernel.has(name) || own.has(name), name);
+  // Every role the application's rules name is one that is there: a name that nothing defines draws nothing, and says so nowhere.
+  const sheet = read("../app/static/app.css");
+  // A swatch has its colour from the page that draws it, on the element itself.
+  const defined = new Set(["--swatch", ...[...sheet.matchAll(/(--[\w-]+)\s*:/g)].map(([, name = ""]) => name)]);
+  assert.deepEqual([...new Set([...sheet.matchAll(/var\((--[\w-]+)[,)]/g)].map(([, name = ""]) => name))].filter((name) => !defined.has(name)), []);
   // Aqua is drawn in one file for both, by roles: the kernel has each of them, so that no picture of it is without a colour on a page of the kernel's.
   for (const [, name = ""] of read("../shared/src/aqua.ts").matchAll(/var\((--[\w-]+)\)/g)) assert.ok(kernel.has(name), name);
 });

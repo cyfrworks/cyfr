@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use prism_host::commands::{Command, MAIN, SYSTEM, document_of, handlers_of};
-use prism_host::release::declared;
+use prism_host::release::named;
 
 /// The commands `Command::ALL` names, in the form the framework asks for.
 const DECLARED: &[&str] = &{
@@ -35,7 +35,11 @@ fn main() {
     const DECLARES: &str = "../../../Cargo.toml";
     println!("cargo:rerun-if-changed={DECLARES}");
     let tree = std::fs::read_to_string(DECLARES).expect("the tree declares its release");
-    let release = declared(&tree).expect("the tree declares a release");
+    let tree: toml::Table = tree.parse().expect("it is TOML");
+    let version = tree["workspace"]["package"]["version"].as_str();
+    let release = version
+        .and_then(named)
+        .expect("the tree declares a release");
     println!("cargo:rustc-env=CYFR_RELEASE={release}");
 
     // Both documents and what they read, embedded as the framework expands its

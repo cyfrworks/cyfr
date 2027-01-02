@@ -348,49 +348,27 @@ func TestAnAssignTheKeeperDoesNotApplyInTimeIsUnsent(t *testing.T) {
 	}
 }
 
-// eventLine is an event frame a fake runner writes.
-func eventLine(t *testing.T, e runnerwire.Event) string {
-	line, err := runnerwire.Encode(e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(line)
-}
-
-// A runner's events are forwarded only when every execution they name is
-// of the subtree it holds or held last, one naming none only while it holds
-// one, and only within its budget; the rest are dropped and counted, the
-// first logged as it is dropped.
-func TestARunnersEventsAreForwardedForItsSubtreeWithinItsBudget(t *testing.T) {
+// A partial line is held to the bound: one of exactly the bound waits for
+// its newline, and one byte more is no frame.
+func TestAPartialLineIsHeldToTheBound(t *testing.T) {
 	r := newRig(t)
-	a := r.attempt(reagent(t, "echo.wasm"))
-	mine := runnerwire.Event{Name: "engine.authority_entered", Metadata: map[string]any{
-		"execution_id": a.Assignment.ExecutionID, "reference": "r:local.x:0.1.0"}}
-	other := runnerwire.Event{Name: "engine.authority_entered", Metadata: map[string]any{
-		"execution_id": "exec_elsewhere", "reference": "r:local.x:0.1.0"}}
-	lines := strings.Repeat(eventLine(t, mine), runnerwire.EventBurst+3) + eventLine(t, other)
-	file := t.TempDir() + "/events"
-	if err := os.WriteFile(file, []byte(lines), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	script := "head -n 1 <&3 >/dev/null; cat " + file + " >&3; exec sleep 60"
-	// The budget's clock stands still: however long the lines take to be
-	// read, none of it comes back.
-	began := time.Now()
-	h := r.start(fakeRunner(script), func(o *HandleOptions) { o.Clock = func() time.Time { return began } })
+	h := r.start(fakeRunner("exec sleep 60"))
 	r.until(h, RunnerReady)
-	if err := h.Assign(r.work(a)); err != nil {
-		t.Fatal(err)
+	spawn := r.keeper.last()
+	// The keeper's give_way changes nothing of the handle's: once its word of
+	// it is told, all that came before was handled.
+	write := func(data []byte) {
+		spawn.inject(keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamControl, Data: data})
+		spawn.inject(keeperclient.Event{Kind: keeperclient.EventGiveWay})
+		r.until(h, RunnerGiveWay)
 	}
-	waitFor(t, func() bool { return r.log.has("an event was dropped") })
-	r.settle(300 * time.Millisecond)
-	if n := len(r.forwarded.Take()); n != runnerwire.EventBurst {
-		t.Fatalf("%d events forwarded; the budget's burst is %d", n, runnerwire.EventBurst)
+	write(bytes.Repeat([]byte("a"), runnerLine))
+	if n := r.told(h, RunnerFailed); n != 0 {
+		t.Fatalf("a partial line of exactly the bound failed the runner")
 	}
-	h.Release(0)
-	r.until(h, RunnerReleased)
-	if !r.log.has(fmt.Sprintf("runner %s: 4 of its events were dropped, 1 not of a subtree it held and 3 past its budget", h.ID())) {
-		t.Fatalf("the drops' count; the log: %v", r.log.all())
+	write([]byte("a"))
+	if failed := r.until(h, RunnerFailed); !strings.Contains(failed.Err.Error(), "oversize_line") {
+		t.Fatalf("failed for %v", failed.Err)
 	}
 }
 

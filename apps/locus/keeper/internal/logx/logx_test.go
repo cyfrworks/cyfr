@@ -41,3 +41,14 @@ func TestAnUntrustedWordIsQuotedAndCut(t *testing.T) {
 		t.Fatalf("a long word is carried as %d bytes: %.80q", len(got), got)
 	}
 }
+
+// The operator's one setting of the format is read as the roles read it, white
+// space around it aside, and any other value is text.
+func TestTheFormatIsTheOperatorsSetting(t *testing.T) {
+	for value, want := range map[string]bool{"json": true, " json\t": true, "": false, "text": false, "JSON": false} {
+		t.Setenv("LOCUS_LOG_FORMAT", value)
+		if got := New("cyfr-locus").json; got != want {
+			t.Errorf("LOCUS_LOG_FORMAT=%q is JSON: %t, want %t", value, got, want)
+		}
+	}
+}

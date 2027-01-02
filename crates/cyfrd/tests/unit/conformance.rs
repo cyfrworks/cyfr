@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use arca::{Head, Lane};
 use prima::op::{Reduces, Replay, ScopeClass};
-use prima::testkit::contracts_json;
+use prima::testkit::{contracts_json, spelled};
 use prima::{
     Class, GateRejection, Generation, Ingress, Operation, PersonId, Plane, Refusal, RunId,
     SharedThreadId, Stage, Stream, TurnId,
@@ -28,26 +28,6 @@ use serde_json::Value;
 use serde_json::value::{RawValue, to_raw_value};
 
 use crate::generated::roster::{FAMILIES, catalog, examples as examples_of_all};
-
-/// `value` with each `{"$repeat": [what, times]}` written out.
-fn spelled(value: &Value) -> Value {
-    let Some([what, times]) = value["$repeat"].as_array().map(Vec::as_slice) else {
-        return match value {
-            Value::Array(items) => items.iter().map(spelled).collect(),
-            Value::Object(members) => {
-                let member = |(name, value): (&String, &Value)| (name.clone(), spelled(value));
-                members.iter().map(member).collect()
-            }
-            _ => value.clone(),
-        };
-    };
-    let times = usize::try_from(times.as_u64().unwrap()).unwrap();
-    match what {
-        Value::String(text) => text.repeat(times).into(),
-        Value::Array(items) => vec![spelled(&items[0]); times].into(),
-        _ => panic!("{what} is not repeated"),
-    }
-}
 
 fn raw(value: &Value) -> Arc<RawValue> {
     to_raw_value(&spelled(value)).unwrap().into()

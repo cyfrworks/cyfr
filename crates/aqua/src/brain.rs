@@ -80,7 +80,7 @@ const TOO_LONG: Refusal = Refusal::new(
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("question_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 fn model_input(
@@ -649,7 +649,7 @@ pub(crate) fn not_taken(how: &BrainNo) -> Refusal {
             signed_out: true, ..
         } => SIGNED_OUT,
         BrainNo::Uncertain => PERHAPS_TOLD,
-        BrainNo::NotDone { .. } | BrainNo::Unsupported | BrainNo::Skipped => BRAIN_FAILED,
+        BrainNo::NotDone { .. } | BrainNo::Unsupported => BRAIN_FAILED,
     }
 }
 

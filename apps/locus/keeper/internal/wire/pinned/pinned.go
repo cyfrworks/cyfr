@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package pinned is Prima.PinnedTarget in Go: the address CYFR validated
-// for one outbound request of a guest, as egress_pin answers it, and the
-// args that ask for one. Prima's module is the one definition, and
-// contracts/vectors/host_api.json holds this package to it.
+// Package pinned is the address CYFR validated for one outbound request of a
+// guest, as egress_pin answers it, and the args that ask for one. The home
+// makes it (prima::locus::host_api::Pin), and contracts/vectors/host_api.json
+// holds this package to its form.
 package pinned
 
 import (
@@ -51,8 +51,8 @@ var (
 	members   = []string{"id", "ip", "family", "scheme", "port", "host", "expires_at", "ask_no"}
 )
 
-// askNo is v as a guarded call's number (Prima.HostAPI.valid_ask_no?/1):
-// an integer from 1 to 2^53 − 1, and ok false for any other value.
+// askNo is v as a guarded call's number: an integer from 1 to 2^53 − 1, and ok
+// false for any other value.
 func askNo(v any) (n uint64, ok bool) {
 	n, ok = wirejson.Uint(v, wirejson.MaxSafeInteger)
 	return n, ok && n >= 1
@@ -62,15 +62,13 @@ func askNo(v any) (n uint64, ok bool) {
 // base64url text.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
-// Family is the family of an IP literal as Prima.PinnedTarget reads one,
-// and ok false for text that is no IP literal, which has none: text that
-// is not UTF-8 as a whole is none, as Prima reads it; 4 for a dotted quad
-// of four decimal octets without leading zeros, 6 for an IPv6 address,
-// which may carry a zone after its first % only when its first group is
-// fe80 or ff02, its second 0, and it embeds no IPv4 address; a zone that
-// begins with 0 is a decimal number up to 65535, and any other zone any
-// text. That is Erlang's inet:parse_strict_address/1, without the sign it
-// reads in a field, which Prima refuses before any zone.
+// Family is the family of an IP literal, and ok false for text that is no IP
+// literal, which has none: text that is not UTF-8 as a whole is none; 4 for a
+// dotted quad of four decimal octets without leading zeros, 6 for an IPv6
+// address, which may carry a zone after its first % only when its first group
+// is fe80 or ff02, its second 0, and it embeds no IPv4 address; a zone that
+// begins with 0 is a decimal number up to 65535, and any other zone any text.
+// No field has a sign.
 func Family(ip string) (family int, ok bool) {
 	if !utf8.ValidString(ip) {
 		return 0, false
@@ -122,11 +120,10 @@ func validHost(host string) bool {
 	return len(host) >= 1 && len(host) <= 253 && !strings.Contains(host, "\n") && hostname.MatchString(host)
 }
 
-// Read reads a pin as Prima.PinnedTarget.read/1 does: exactly its eight
-// members; an id; an IP literal and the family, an integer, that is its;
-// an http or https scheme; an integer port of 1 to 65535; a hostname or
-// bracketed IPv6 literal; an expiry of 0 to 2^53 − 1; and a request's
-// number.
+// Read reads a pin: exactly its eight members; an id; an IP literal and the
+// family, an integer, that is its; an http or https scheme; an integer port of
+// 1 to 65535; a hostname or bracketed IPv6 literal; an expiry of 0 to 2^53 −
+// 1; and a request's number.
 func Read(v any) (Pin, bool) {
 	o, ok := v.(map[string]any)
 	if !ok || len(o) != len(members) {
@@ -166,11 +163,11 @@ func Read(v any) (Pin, bool) {
 // its expiry.
 func (p Pin) Expired(now int64) bool { return now >= 0 && uint64(now) > p.ExpiresAt }
 
-// RequestArgs are the args of an egress_pin request for url with purpose
-// under the number askNo, naming the pin from (empty for none) for a
-// redirect and for nothing else, and carrying recheck, the keeper's
-// recheck of a request whose pin it holds, when recheck is true; or false
-// for a request Prima.PinnedTarget.read_request/1 would refuse.
+// RequestArgs are the args of an egress_pin request for url with purpose under
+// the number askNo, naming the pin from (empty for none) for a redirect and
+// for nothing else, and carrying recheck, the keeper's recheck of a request
+// whose pin it holds, when recheck is true; or false for a request that the
+// home would not read (prima::locus::host_api::read_egress_pin).
 func RequestArgs(url, purpose, from string, askNo uint64, recheck bool) (map[string]any, bool) {
 	args := map[string]any{"url": url, "purpose": purpose, "ask_no": wirejson.Number(strconv.FormatUint(askNo, 10))}
 	if from != "" {

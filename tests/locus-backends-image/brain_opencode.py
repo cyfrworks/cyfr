@@ -46,16 +46,14 @@ exactly its members.
 - A second run session of the same home at once binds a socket of its
   own: each session's ask is answered in its own session.
 - Each question of OpenCode's in a turn, leave to read a file and its
-  question tool's questions as an ACP form, goes out as one `question` in
-  its words and options, and its person's `reply` is its answer, once: a
-  choice, a form filled, a decline. A question it withdraws is `unasked`,
+  question tool's questions as an ACP form, goes out as one `question`,
+  the first in its words and options and the form by its words alone, and the
+  holder's `reply` is its answer, once: a choice, and the form declined. A
+  question it withdraws is `unasked`,
   and a Stop cancels a waiting one with the turn.
 - A new process, started resuming the session, holds it: the session's
   history, the start's tools and instructions, and `held` naming none.
 - A resume of a session no page of the store's listing has is `gone`, and a fresh start runs in the same driver.
-- `forget` has the program delete that session from its store, proved by
-  its listing, and leaves another session and the sign-in
-  the store holds; the running session is not forgotten.
 - A start naming an access the driver does not list ends the driver, its one
   line its `ending`, `unfit`.
 - Nothing of the program's standard error, its folder or its sign-in
@@ -334,11 +332,7 @@ def main():
                    "options": [{"id": "once", "label": "Allow once", "is": "allow_once"}, {"id": "always", "label": "Always allow", "is": "allow_always"},
                                {"id": "reject", "label": "Reject", "is": "reject_once"}],
                    "about": {"name": "read", "kind": "read", "detail": where}},
-                  {"kind": "form", "text": "Questions", "decline": True, "form": {"fields": [
-                      {"name": "q0", "title": "PM", "description": "Which package manager?", "type": "enum",
-                       "options": [{"value": "Bun", "label": "Bun"}, {"value": "npm", "label": "npm"}]},
-                      {"name": "q0_custom", "title": "PM (other)", "description": "Type your own answer", "type": "string"}]}},
-                  {"q0": "npm", "q0_custom": "FORM-VALUE-MINE"}, "FORM-VALUE-MINE")
+                  "Questions")
         seen += d.lines
 
         # ————— a new process resumes the session —————
@@ -368,24 +362,9 @@ def main():
         d = Driver(c, "brain-three")
         d.expect("hello", "another process says hello")
         d.send({"t": "start", "gen": 8, "config": {}, "tools": [FILES]})
-        third = d.expect("started", "a fresh start runs")["session"]
+        d.expect("started", "a fresh start runs")
         fresh_turn(d, "trn_brain_4", "stp_post_9", "say hello")
 
-        # ————— forget —————
-        before = store(c)
-        expect({first, second, third} <= set(before["sessions"]),
-               "every session is in the program's store (a positive control)", list(before["sessions"]))
-        d.send({"t": "forget", "id": "obx_1", "session": first})
-        expect(d.expect("forgot", "forget is answered") == {"t": "forgot", "id": "obx_1", "session": first},
-               "by its id and the session")
-        after = store(c)
-        expect(first not in after["sessions"] and {second, third} <= set(after["sessions"])
-               and after["signin"] == before["signin"],
-               "the program deleted the forgotten session, and another session and the sign-in stay",
-               list(after["sessions"]))
-        d.send({"t": "forget", "id": "obx_2", "session": third})
-        expect(d.expect("refused", "the running session is not forgotten")["id"] == "obx_2", "by its id")
-        expect(third in store(c)["sessions"], "the running session stays")
         seen += d.lines
         d.close()
 

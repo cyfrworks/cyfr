@@ -22,18 +22,18 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::super::homes::named;
-use super::answers::Told;
+use super::answers::{Healthy, Told};
 use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::{Does, Heard, Plays, Start};
 use crate::locus::backends::answer::{
-    Attested, Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer,
-    HomeState, HostReason, KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld,
-    PacksTaken, ProgramReport, ProgramState, ProgramSummary, ReadBy, Reading, Refused, RefusedHost,
-    Released, Renewal, Reported, Statuses, Synced, Uids, Written,
+    Attested, Closed, Disk, DiskAnswer, DiskState, Disks, Ended, EndedBy, Entry, Greeting,
+    HostReason, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken, ProgramReport,
+    ProgramState, ProgramSummary, ReadBy, Reading, Refused, RefusedHost, Released, Renewal,
+    Reported, RetiredHome, Statuses, Synced, Uids, Written,
 };
 use crate::locus::backends::message::{
-    Close, Control, Environment, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process,
-    Program, Say, Session, Sync, read_health,
+    Close, Control, Environment, Folder, Mode, Open, Owner, OwnerEpoch, Process, Program, Say,
+    Session, Sync, read_health,
 };
 use crate::locus::backends::{
     BackendsKey, CLOSE_WAIT_MS, CONTROL, Code, ControlHeader, INVOKE, InvokeHeader,
@@ -46,9 +46,8 @@ pub(crate) const MAX_SESSIONS: usize = 16;
 /// The most nonces of one version that are remembered at once.
 pub(crate) const MAX_NONCES: usize = 8_192;
 pub(crate) const CRASH_WINDOW_MS: u64 = 600_000;
-/// So many of a key's processes that ended badly within that fail it.
-pub(crate) const MAX_CRASHES: usize = 5;
-/// How long the next process of a key waits after that many.
+/// How long the next process of a key waits after so many that ended badly within that,
+/// the last of these after every one from there on.
 pub(crate) const RESTART_BACKOFF_MS: [u64; 5] = [1_000, 2_000, 4_000, 8_000, 16_000];
 
 type Refusal<T> = Result<T, Refused>;
@@ -280,7 +279,6 @@ struct Routed {
     lapsed: bool,
     /// When each key's processes ended badly.
     crashes: BTreeMap<Gate, Vec<u64>>,
-    failed: BTreeSet<Gate>,
     /// Of each program, how many did and how the last one ended.
     restarts: BTreeMap<String, (u64, String)>,
 }
@@ -350,8 +348,8 @@ struct Home {
     athanor: String,
     /// An open made it. One that was only spoken of is on no disk.
     made: bool,
-    /// A change of it is under way.
-    changing: bool,
+    /// It is being taken away.
+    retiring: bool,
     bytes: Option<u64>,
 }
 
@@ -360,7 +358,7 @@ impl Home {
         Self {
             athanor: athanor.to_owned(),
             made: false,
-            changing: false,
+            retiring: false,
             bytes: None,
         }
     }
@@ -401,6 +399,8 @@ pub(super) struct State {
     held: Vec<(Gate, u64)>,
     tickets: u64,
     homes: BTreeMap<String, Home>,
+    /// Whose disk there is. It stays when its last home is gone.
+    disks: BTreeSet<String>,
     removing: BTreeSet<String>,
     nonces: BTreeMap<OwnerVersion, BTreeMap<String, u64>>,
     /// Each person's packs that were handed over whole.
@@ -490,6 +490,7 @@ impl State {
             held: Vec::new(),
             tickets: 0,
             homes: BTreeMap::new(),
+            disks: BTreeSet::new(),
             removing: BTreeSet::new(),
             nonces: BTreeMap::new(),
             packs: HashMap::new(),
@@ -625,9 +626,6 @@ impl State {
         let crashes = owner.crashes.entry(gate.clone()).or_default();
         crashes.retain(|at| at + CRASH_WINDOW_MS > now);
         crashes.push(now);
-        if crashes.len() >= MAX_CRASHES {
-            owner.failed.insert(gate);
-        }
     }
 
     /// Nothing of a process is held any more.
@@ -747,7 +745,6 @@ impl State {
                     }
                     routed.lease_end = lease_end;
                     routed.sync.idle_ms = sync.idle_ms;
-                    routed.sync.athanor_memory_bytes = sync.athanor_memory_bytes;
                     return Ok(self.synced(&owner));
                 }
                 std::cmp::Ordering::Greater => {}
@@ -764,7 +761,6 @@ impl State {
                 lease_end,
                 lapsed: false,
                 crashes: BTreeMap::new(),
-                failed: BTreeSet::new(),
                 restarts: BTreeMap::new(),
             },
         );
@@ -794,9 +790,7 @@ impl State {
 
     fn program_state(&self, routed: &Routed, program: &str) -> ProgramState {
         let mut running = self.running_of(routed, program);
-        if routed.failed.iter().any(|gate| gate.program == program) {
-            ProgramState::Failed
-        } else if running.any(|it| it.stage == Stage::Running) {
+        if running.any(|it| it.stage == Stage::Running) {
             ProgramState::Running
         } else {
             ProgramState::Idle
@@ -954,9 +948,6 @@ impl State {
             return refused(Code::Unavailable);
         }
         let gate = Gate::of(&of.owner, process);
-        if routed.failed.contains(&gate) {
-            return refused(Code::ProgramFailed);
-        }
         let is_over = self.over.contains(&(of.clone(), process.clone()));
         if !process.lifetime.is_of(&self.began.boot) || is_over {
             return refused(Code::LifetimeOver);
@@ -999,7 +990,7 @@ impl State {
                 Some(home) if home.athanor != of.owner.athanor => {
                     return refused(Code::BadRequest);
                 }
-                Some(home) if home.changing => return refused(Code::Unavailable),
+                Some(home) if home.retiring => return refused(Code::Unavailable),
                 _ => {}
             }
         }
@@ -1056,6 +1047,7 @@ impl State {
         if let Some(home_id) = &process.home_id {
             let home = self.homes.entry(home_id.clone());
             home.or_insert_with(|| Home::of(&of.owner.athanor)).made = true;
+            self.disks.insert(of.owner.athanor.clone());
         }
         self.asked.places += 1;
         Ok(Step::Starts(self.running.len() - 1))
@@ -1171,22 +1163,27 @@ impl State {
         }
     }
 
-    /// Each kept home that is on a disk.
-    pub(super) fn kept(&self) -> Vec<KeptHome> {
-        let made = self.homes.iter().filter(|(_, home)| home.made);
-        let kept = made.map(|(home_id, home)| KeptHome {
-            athanor: home.athanor.clone(),
-            home_id: home_id.clone(),
-        });
-        kept.collect()
+    /// Each disk, and the kept homes on it.
+    pub(super) fn disks(&self) -> Vec<Disk> {
+        let disk = |athanor: &String| {
+            let its = self.homes.iter();
+            let its = its.filter(|(_, home)| home.made && home.athanor == *athanor);
+            Disk {
+                athanor: athanor.clone(),
+                home_ids: its.map(|(home_id, _)| home_id.clone()).collect(),
+            }
+        };
+        self.disks.iter().map(disk).collect()
     }
 
-    #[cfg(test)]
-    pub(super) fn homes_are(&mut self, homes: impl Iterator<Item = KeptHome>) {
-        for home in homes {
-            let mut one = Home::of(&home.athanor);
-            one.made = true;
-            self.homes.insert(home.home_id, one);
+    pub(super) fn disks_are(&mut self, disks: impl Iterator<Item = Disk>) {
+        for disk in disks {
+            for home_id in disk.home_ids {
+                let mut one = Home::of(&disk.athanor);
+                one.made = true;
+                self.homes.insert(home_id, one);
+            }
+            self.disks.insert(disk.athanor);
         }
     }
 }
@@ -1464,7 +1461,7 @@ impl Service {
         // awaited of the keeper but what a test has it say.
         let by_itself = !matches!(
             operation,
-            Operation::Hello | Operation::Home | Operation::Homes | Operation::RemoveDisk
+            Operation::Hello | Operation::RetireHome | Operation::Disks | Operation::RemoveDisk
         );
         if by_itself && let Err(refused) = self.keeper(operation, None).await? {
             return Some(Err(refused));
@@ -1514,19 +1511,9 @@ impl Service {
                 }
                 Ok(Answered::done(&Released(released)))
             }
-            Control::Reconcile { keep } => {
+            Control::Reconcile => {
                 let (mut state, now) = (self.state(), self.now());
-                let is_kept = |it: &OwnerVersion| {
-                    let kept = keep
-                        .iter()
-                        .any(|kept| kept.owner == it.owner && kept.epoch == it.epoch);
-                    kept && it.generation == header.generation
-                };
-                let routed = state.owners.values().map(|it| &it.version);
-                let gone: Vec<Owner> = routed
-                    .filter(|it| !is_kept(it))
-                    .map(|it| it.owner.clone())
-                    .collect();
+                let gone: Vec<Owner> = state.owners.keys().cloned().collect();
                 let released = gone.iter().filter_map(|owner| state.retire(owner, now));
                 let released = released.collect();
                 Ok(Answered::done(&Released(released)))
@@ -1551,15 +1538,12 @@ impl Service {
                 }
                 Ok(answered)
             }
-            Control::Home {
-                change,
-                athanor,
-                home_id,
-                ..
-            } => self.home(change, &athanor, &home_id).await?,
-            Control::Homes => {
+            Control::RetireHome { athanor, home_id } => {
+                self.retire_home(&athanor, &home_id).await?
+            }
+            Control::Disks => {
                 let said = self.keeper(operation, None).await?;
-                said.map(|()| Answered::done(&KeptHomes(self.state().kept())))
+                said.map(|()| Answered::done(&Disks(self.state().disks())))
             }
             Control::RemoveDisk { athanor } => self.remove_disk(&athanor).await?,
         })
@@ -1584,12 +1568,7 @@ impl Service {
         Answered::done(&Renewal { renewed, unknown })
     }
 
-    async fn home(
-        &self,
-        change: HomeChange,
-        athanor: &str,
-        home_id: &str,
-    ) -> Option<Refusal<Answered>> {
+    async fn retire_home(&self, athanor: &str, home_id: &str) -> Option<Refusal<Answered>> {
         let inside = |it: &Running| {
             it.start.of.owner.athanor == athanor
                 && it.start.process.home_id.as_deref() == Some(home_id)
@@ -1597,13 +1576,13 @@ impl Service {
         {
             let (mut state, now) = (self.state(), self.now());
             let home = state.homes.get(home_id);
-            let is_busy = home.is_some_and(|it| it.athanor != athanor || it.changing);
+            let is_busy = home.is_some_and(|it| it.athanor != athanor || it.retiring);
             let is_removed = state.removing.contains(athanor);
             if is_busy || is_removed || state.is_preparing(athanor, Some(home_id)) {
                 return Some(refused(Code::Conflict));
             }
             let home = state.homes.entry(home_id.to_owned());
-            home.or_insert_with(|| Home::of(athanor)).changing = true;
+            home.or_insert_with(|| Home::of(athanor)).retiring = true;
             state.end_all(now, Cause::Other, inside);
         }
         self.changes();
@@ -1612,28 +1591,16 @@ impl Service {
             (!live.any(inside)).then_some(())
         });
         let _ended = ended.await?;
-        let said = self.keeper(Operation::Home, None).await?;
+        let said = self.keeper(Operation::RetireHome, None).await?;
         let mut state = self.state();
         if let Some(home) = state.homes.get_mut(home_id) {
-            home.changing = false;
+            home.retiring = false;
         }
-        if let Err(refused) = said {
-            return Some(Err(refused));
-        }
-        let state = match change {
-            HomeChange::Reset => {
-                if let Some(home) = state.homes.get_mut(home_id) {
-                    home.bytes = None;
-                }
-                HomeState::Empty
-            }
-            HomeChange::Retire => {
-                state.homes.remove(home_id);
-                HomeState::Absent
-            }
-        };
-        let home_id = home_id.to_owned();
-        Some(Ok(Answered::done(&HomeAnswer { home_id, state })))
+        Some(said.map(|()| {
+            state.homes.remove(home_id);
+            let home_id = home_id.to_owned();
+            Answered::done(&RetiredHome { home_id })
+        }))
     }
 
     async fn remove_disk(&self, athanor: &str) -> Option<Refusal<Answered>> {
@@ -1642,8 +1609,8 @@ impl Service {
         {
             let (mut state, now) = (self.state(), self.now());
             let mut homes = state.homes.values().filter(|it| it.athanor == athanor);
-            let is_changing = homes.any(|it| it.changing);
-            if is_changing || state.removing.contains(athanor) || state.is_preparing(athanor, None)
+            let is_retiring = homes.any(|it| it.retiring);
+            if is_retiring || state.removing.contains(athanor) || state.is_preparing(athanor, None)
             {
                 return Some(refused(Code::Conflict));
             }
@@ -1672,6 +1639,7 @@ impl Service {
         state.removing.remove(athanor);
         Some(said.map(|()| {
             state.homes.retain(|_, home| home.athanor != athanor);
+            state.disks.remove(athanor);
             state.packs.retain(|(of, _), _| of != athanor);
             Answered::done(&DiskAnswer {
                 athanor: athanor.to_owned(),

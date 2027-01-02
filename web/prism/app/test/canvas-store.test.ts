@@ -336,6 +336,50 @@ test("a form is private until it is sent: typing calls nothing, and sending is o
   assert.deepEqual([store.draft("signup")?.trouble, home.asked("canvas.act").length], ["Still needed: Your name.", 1]);
 });
 
+test("what is filled in in a form lies with the thread: another view of its canvas finds it, and a reading that starts over there keeps none of it", async () => {
+  const answers = { "canvas.read": page(4, [form(fixtureDigest(1))]), "canvas.act": { acted: { revision: 5, told: true } } };
+  const kept = new Map();
+  const first = new CanvasStore(new FakeHome(answers), THREAD, () => {}, () => false, kept);
+  first.open();
+  await settle();
+  first.fill("signup", seen(first, "signup"), "name", { words: "Ana" });
+  first.end();
+  // The thread is opened again: the form is read anew, and what was typed for it stands in it.
+  const home = new FakeHome(answers);
+  const again = new CanvasStore(home, THREAD, () => {}, () => false, kept);
+  again.open();
+  await settle();
+  assert.deepEqual([...(again.draft("signup")?.values ?? [])], [["name", { words: "Ana" }]]);
+  assert.equal(await again.send("signup", seen(again, "signup") as never), "acted");
+  assert.deepEqual([home.asked("canvas.act").at(-1)?.did, kept.size], [{ sent: [{ key: "name", value: { words: "Ana" } }] }, 0]);
+  // A reading that starts over in the same view is another: what was typed under the one before is not its own.
+  again.fill("signup", seen(again, "signup"), "name", { words: "Ben" });
+  again.open();
+  await settle();
+  assert.equal(again.draft("signup"), undefined);
+  // A form that was sent, and left before the home answered, is not found filled in by whoever opens the thread again: it is sent once.
+  for (const typedSince of [false, true]) {
+    const slow = new FakeHome({ ...answers, "canvas.act": () => new Promise(() => {}) });
+    const sent = new CanvasStore(slow, THREAD, () => {}, () => false, kept);
+    sent.open();
+    await settle();
+    sent.fill("signup", seen(sent, "signup"), "name", { words: "Cy" });
+    void sent.send("signup", seen(sent, "signup") as never);
+    await settle();
+    assert.equal(sent.draft("signup")?.sending, true);
+    // What was typed into it since was sent to nobody, and is kept.
+    if (typedSince) sent.fill("signup", seen(sent, "signup"), "name", { words: "Cyd" });
+    sent.end();
+    const back = new CanvasStore(new FakeHome(answers), THREAD, () => {}, () => false, kept);
+    back.open();
+    await settle();
+    assert.deepEqual([...(back.draft("signup")?.values ?? [])], typedSince ? [["name", { words: "Cyd" }]] : []);
+    assert.equal(back.draft("signup")?.sending ?? false, false);
+    back.end();
+    kept.clear();
+  }
+});
+
 test("a form that changes under a draft keeps what was typed, lays it against the new fields, and lists what has no field as not sent", async () => {
   const { home, store } = opened({ "canvas.read": page(4, [form(fixtureDigest(1))]), "canvas.act": { acted: { revision: 9, told: true } } });
   await settle();

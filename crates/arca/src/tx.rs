@@ -143,8 +143,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::str::FromStr;
 
 use prima::{AthanorId, Mark, PersonId, RestoreId, ScopeId, Seq, SharedThreadId};
+use serde::de::DeserializeOwned;
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
 use crate::db::defect;
@@ -214,6 +216,39 @@ impl<'r> Row<'r> {
             Ok(value)
         } else {
             Err(StoreError::Internal)
+        }
+    }
+
+    /// A number that is never less than none.
+    pub fn number(&self, name: &'static str) -> Result<u64, StoreError> {
+        u64::try_from(self.integer(name)?).map_err(|_| StoreError::Corrupt { statement: name })
+    }
+
+    pub fn flag(&self, name: &str) -> Result<bool, StoreError> {
+        Ok(self.integer(name)? == 1)
+    }
+
+    /// A text that reads as a `T`.
+    pub fn parsed<T: FromStr>(&self, name: &'static str) -> Result<T, StoreError> {
+        let read = self.text(name)?.parse();
+        read.map_err(|_| StoreError::Corrupt { statement: name })
+    }
+
+    /// A text that is the JSON of a `T`.
+    pub fn json<T: DeserializeOwned>(&self, name: &'static str) -> Result<T, StoreError> {
+        let read = serde_json::from_str(self.text(name)?);
+        read.map_err(|_| StoreError::Corrupt { statement: name })
+    }
+
+    /// What `read` makes of the column `name`, unless it holds nothing.
+    pub fn unless_null<T>(
+        &self,
+        name: &str,
+        read: impl FnOnce() -> Result<T, StoreError>,
+    ) -> Result<Option<T>, StoreError> {
+        match self.get(name)? {
+            Value::Null => Ok(None),
+            Value::Integer(_) | Value::Text(_) | Value::Blob(_) => read().map(Some),
         }
     }
 }
