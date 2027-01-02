@@ -141,7 +141,10 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
   // it can sleep, and is a file.
   const over = await mkdtemp(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-desk-`));
   await writeFile(join(over, "sleeps"), "freeze mem\n");
-  await run("docker", ["run", "--detach", "--name", name, "--user", "root", ...home.beside, "--memory", "4g", "--pids-limit", 2000, "--shm-size", "1g",
+  // Of the tasks that the container may have, its systemd gives 15 in a hundred
+  // to a program and 33 to its person. A browser has more threads the more
+  // processors there are: of 16, some hundreds.
+  await run("docker", ["run", "--detach", "--name", name, "--user", "root", ...home.beside, "--memory", "4g", "--pids-limit", 20_000, "--shm-size", "1g",
     "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--security-opt", "apparmor=unconfined", "--security-opt", "seccomp=unconfined",
     "--security-opt", "systempaths=unconfined", "--cgroupns", "private",
     "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/devices/virtual/tty", "--volume", `${join(over, "sleeps")}:/sys/power/state`, "--env", "container=docker",
