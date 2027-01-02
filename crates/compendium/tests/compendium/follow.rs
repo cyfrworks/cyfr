@@ -610,7 +610,7 @@ async fn a_stored_version_that_is_allowed_no_more_costs_itself_alone() {
     assert_eq!(inspects("r:local.b:1.0.0").await, Ok(()));
     assert_eq!(open.runs(hers, "r:local.a").await, None);
     assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
-    open.removes(&alice, "r:local.a:1.0.0").await;
+    open.removes(&alice, "r:local.a").await;
     open.closes().await;
 }
 
