@@ -90,7 +90,7 @@ fn nothing_is_signed_once_the_program_ends() {
                 let now = app.now();
                 let acts = ends(&mut app.homes, now);
                 app.done(acts);
-                assert_eq!(app.did(), ["say \"unsent\""]);
+                assert_eq!(app.comes(), ["say \"unsent\""]);
                 app.pass(READS_MS);
             }
             if is_signed_before {
