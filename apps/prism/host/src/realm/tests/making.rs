@@ -12,7 +12,7 @@ use super::*;
 use crate::testkit::{Fails, FakeAccounts, FakePasskey, Lets};
 
 /// Somebody at a computer that knows nobody, whose system has a window for passkeys.
-struct New {
+struct Newcomer {
     app: App,
     accounts: FakeAccounts,
     passkey: FakePasskey,
@@ -26,8 +26,8 @@ fn named(name: &str) -> Json {
     act("make", &json!({"name": name, "terms": "v1"}))
 }
 
-impl New {
-    fn new() -> Self {
+impl Newcomer {
+    fn arrives() -> Self {
         let mut app = App::signed_out_on(true);
         let mut carol = FakeHome::new(origin("carol"), crate::keys::PublicKey([0; 32]));
         carol.lets = Lets::Wait;
@@ -42,7 +42,7 @@ impl New {
 
     /// The same, as they say on the first page that they are new.
     fn begins() -> Self {
-        let mut new = Self::new();
+        let mut new = Self::arrives();
         let says = json!({"page": "sign_in", "act": {"new": {}}});
         new.app.submits(&says);
         new.answers();
@@ -128,7 +128,7 @@ impl New {
 /// computer in there, and nobody gives anything twice.
 #[test]
 fn somebody_new_is_in_at_the_home_they_gave_by_two_touches() {
-    let mut new = New::new();
+    let mut new = Newcomer::arrives();
     new.app
         .submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     assert_eq!(new.page()["first"], true);
@@ -228,7 +228,7 @@ fn somebody_new_is_in_at_the_home_they_gave_by_two_touches() {
 #[test]
 fn whoever_stopped_halfway_finishes_by_their_passkey() {
     for is_accepted in [false, true] {
-        let mut new = New::begins();
+        let mut new = Newcomer::begins();
         new.has_code();
         new.app.submits(&act("saved", &json!({})));
         new.app.submits(&act("yes", &json!({})));
@@ -271,7 +271,7 @@ fn whoever_stopped_halfway_finishes_by_their_passkey() {
 /// that page alone, and it goes on once there is some.
 #[test]
 fn nothing_is_sent_that_could_not_be_written_down() {
-    let mut new = New::begins();
+    let mut new = Newcomer::begins();
     new.has_code();
     new.app.sets_the_folder();
     new.app.folder.fails(Some(Fails::FULL));
@@ -295,7 +295,7 @@ fn nothing_is_sent_that_could_not_be_written_down() {
 /// else may be there. It is the same one then.
 #[test]
 fn the_code_is_covered_by_a_lock() {
-    let mut new = New::begins();
+    let mut new = Newcomer::begins();
     let code = new.has_code();
     new.app.enters(DeviceState::Locked);
     new.app.enters(DeviceState::Unlocked);
@@ -312,7 +312,7 @@ fn the_code_is_covered_by_a_lock() {
 #[test]
 fn whoever_closes_its_window_ends_the_app() {
     for is_saved in [false, true] {
-        let mut new = New::begins();
+        let mut new = Newcomer::begins();
         new.has_code();
         if is_saved {
             new.app.submits(&act("saved", &json!({})));
@@ -332,7 +332,8 @@ fn whoever_closes_its_window_ends_the_app() {
 /// nobody. They are at the first page again.
 #[test]
 fn whoever_lets_go_of_it_leaves_nothing() {
-    let steps: [(&str, fn(&mut New)); 4] = [
+    type Goes = fn(&mut Newcomer);
+    let steps: [(&str, Goes); 4] = [
         ("name", |_| {}),
         ("passkey", |new| {
             new.app.submits(&named("ada"));
@@ -346,7 +347,7 @@ fn whoever_lets_go_of_it_leaves_nothing() {
         }),
     ];
     for (step, goes) in steps {
-        let mut new = New::begins();
+        let mut new = Newcomer::begins();
         goes(&mut new);
         assert_eq!(new.step(), step);
         let late = new.app.questions.pop_front();
@@ -380,7 +381,7 @@ fn whoever_lets_go_of_it_leaves_nothing() {
 /// person could not use. Where the system makes no passkey the browser is the way.
 #[test]
 fn what_a_computer_cannot_do_is_said_before_there_is_an_account() {
-    let mut new = New::begins();
+    let mut new = Newcomer::begins();
     new.app.holder.goes_away();
     new.app.submits(&named("ada"));
     assert_eq!(
