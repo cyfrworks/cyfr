@@ -14,6 +14,7 @@ use arca::{
 use compendium::{DELIVERY_ARGUMENT, takes_delivery};
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
+use prima::locus::host_api::is_token;
 use prima::{Class, OpName, Operation, Reason, Refusal, Revision, ScopeSet, StandingId, b64};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
@@ -177,12 +178,6 @@ pub(crate) fn path(slug: &str) -> String {
     format!("/hooks/{slug}")
 }
 
-/// Whether `name` is one a header has (RFC 9110).
-fn is_header(name: &str) -> bool {
-    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    !name.is_empty() && name.bytes().all(token)
-}
-
 /// How a delivery says who sent it, with each header's name as it is
 /// compared.
 fn sent(said: &Sent) -> Result<Sent, Refusal> {
@@ -192,8 +187,8 @@ fn sent(said: &Sent) -> Result<Sent, Refusal> {
     );
     let prefix = said.prefix.clone().filter(|prefix| !prefix.is_empty());
     let shown = |prefix: &String| prefix.bytes().all(|b| (b' '..=b'~').contains(&b));
-    let read = is_header(&header)
-        && is_header(&delivery)
+    let read = is_token(&header)
+        && is_token(&delivery)
         && header != delivery
         && prefix.as_ref().is_none_or(shown);
     let sent = Sent {

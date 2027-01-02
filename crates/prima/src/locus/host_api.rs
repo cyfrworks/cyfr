@@ -804,10 +804,15 @@ pub fn is_call_id(text: &str) -> bool {
     b64::decode_url(text).is_some_and(|bytes| bytes.len() == 16)
 }
 
-/// A header's name: an HTTP token.
-pub fn is_header_name(text: &str) -> bool {
+/// An HTTP token (RFC 9110), which a header's name is.
+pub fn is_token(text: &str) -> bool {
     let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    (1..=MAX_HEADER_NAME_BYTES).contains(&text.len()) && text.bytes().all(token)
+    !text.is_empty() && text.bytes().all(token)
+}
+
+/// A header's name, as far as a request or its answer carries one.
+pub fn is_header_name(text: &str) -> bool {
+    text.len() <= MAX_HEADER_NAME_BYTES && is_token(text)
 }
 
 /// A header's value, in which a tab is the one control character.
