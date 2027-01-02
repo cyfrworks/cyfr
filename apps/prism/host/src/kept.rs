@@ -8,10 +8,8 @@
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
 //! none. An account goes with all that is kept of it where its person says so, and
-//! with nothing else: one whose log lists the device no more is signed out, and
-//! its homes are there once they sign in to it again. What a home calls this
-//! device is kept with the key it was given to: by another key the device is a new
-//! one there.
+//! with nothing else. What a home calls this device is kept with the key it was given
+//! to: by another key the device is a new one there.
 //!
 //! A home that has let the device in is kept with its own key, by which it is
 //! known from then on (`whose`). One without that is a new one still: what such

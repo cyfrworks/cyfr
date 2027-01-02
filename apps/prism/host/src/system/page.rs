@@ -377,8 +377,8 @@ pub enum Notice {
     NotConfirmed,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
-    /// A sign-in came back that this app did not ask for, and was dropped. The
-    /// account service is at `accounts`, whose page lists its person's devices.
+    /// What a passkey signed came back that this app did not ask for, and was
+    /// dropped. The account service is at `accounts`.
     Unasked { accounts: String },
     /// The program is this release since this start, and was an older one
     /// before.

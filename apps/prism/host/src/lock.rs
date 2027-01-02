@@ -249,9 +249,9 @@ mod tests {
         );
     }
 
-    /// Rule 7: a key an account lists signs nobody in, and signs nothing.
+    /// Rule 7: a key signs nobody in by itself, and signs nothing until then.
     #[test]
-    fn a_listed_key_signs_nothing_until_its_person_is_signed_in() {
+    fn a_key_signs_nothing_until_its_person_is_signed_in() {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let (mut keys, holder) = keys(&watch);
         let proof = asked(&holder);

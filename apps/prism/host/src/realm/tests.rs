@@ -3464,8 +3464,8 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
     }
 }
 
-/// Rule 7: whatever the account's log lists and whatever a caller holds, no
-/// home is dialed and nothing is signed before its person says who they are.
+/// Rule 7: whatever key the device has and whatever a caller holds, no home is dialed
+/// and nothing is signed before its person says who they are.
 #[test]
 fn whoever_is_signed_out_since_nothing_kept_reads_is_told_so() {
     let watch = Arc::new(FakeLockWatch::unlocked());

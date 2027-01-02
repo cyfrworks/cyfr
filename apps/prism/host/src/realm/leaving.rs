@@ -487,8 +487,8 @@ fn not_removed(why: HolderError) -> GateRejection {
     let message = if why == HolderError::Locked {
         "This computer’s keyring is locked, so nothing was removed. Unlock it and try again."
     } else {
-        "This app’s key couldn’t be deleted here, so nothing was removed. In your browser, \
-         remove this computer from your account’s devices, then try again."
+        "This app’s key couldn’t be deleted here, so nothing was removed. To shut this \
+         computer out all the same, remove it under Security in each of your CYFRs."
     };
     refused(Class::Unavailable, "key_not_deleted", message)
 }

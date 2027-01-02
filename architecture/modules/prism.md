@@ -1150,7 +1150,7 @@ The application has no legitimate network path. `web/prism/test/isolation.mjs` (
 4. A return link is never evidence. Completion is decided by the account's log, or by the home under the asking session.
 5. Nothing is sent to a home whose catalog digest differs.
 6. One realm serves one home. Nothing of a realm outlasts it except the draft, the name of the page its person was on and the ID of the thread they had open there, which its host returns to that same home in its first message.
-7. A listed key signs nobody in. Connecting takes a completed attempt, signed for by a passkey of the account.
+7. A key signs nobody in by itself. That takes a passkey's word, held to the account's log: over the app's own attempt, or over what the home asks that is given first. Until then a key of nobody's says `hello` to that one home and does nothing else.
 8. Widening a capability file, the declared command list, the `kernel_only` or `door: http` lists, the glTF extension list, the build inventory, or the application's npm list is a stated decision recorded in [SECURITY.md](../SECURITY.md) first.
 
 ## 6. Testing and speed budget
