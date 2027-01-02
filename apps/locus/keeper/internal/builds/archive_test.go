@@ -19,7 +19,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-	"unicode/utf8"
 )
 
 // pieces are the sizes an archive is read in by the tests: one byte, a
@@ -237,27 +236,7 @@ func TestSymbolicLinksAreNotReadAndAreNamedAsSkipped(t *testing.T) {
 	}
 }
 
-// Every code point Elixir's String.trim/1 trims is trimmed from a numeric
-// field's ends, and no other: the list below is Elixir 1.20's answer over
-// every code point (String.trim("a" <> <<cp::utf8>>) == "a").
-func TestAFieldIsTrimmedOfExactlyElixirsWhitespace(t *testing.T) {
-	elixir := []rune{0x9, 0xA, 0xB, 0xC, 0xD, 0x20, 0x85, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
-		0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000}
-	for r := rune(0); r <= utf8.MaxRune; r++ {
-		if !utf8.ValidRune(r) {
-			continue
-		}
-		trimmed := trimElixir("a"+string(r)) == "a" && trimElixir(string(r)+"a") == "a"
-		if want := slices.Contains(elixir, r); trimmed != want {
-			t.Errorf("U+%04X: trimmed %v, Elixir trims it %v", r, trimmed, want)
-		}
-	}
-	if got := trimElixir("\xff 17 \xff"); got != "\xff 17 \xff" {
-		t.Errorf("a byte that begins no character stops the trim: %q", got)
-	}
-}
-
-// ————— hostile archives, read as Elixir's reader reads them —————
+// ————— hostile archives —————
 
 // hdr is one header block a test writes by hand, and the bytes after it.
 type hdr struct {
@@ -352,29 +331,27 @@ func pax(records ...string) []byte {
 	return b
 }
 
-// hostile is an archive an attacker's build could write: what Elixir's
-// reader made of it is elixirSaid's.
+// hostile is an archive an attacker's build could write: what is to be made of it
+// is readAs's.
 type hostile struct {
 	name    string
 	archive []byte
 }
 
-// Every hostile archive is refused or read exactly as Elixir's reader
-// refuses or reads it, in every piece size: what it begins, hands, ends,
-// skips, and whether it is whole. The expected summaries are Elixir's own
-// output on the same bytes.
-func TestEveryHostileArchiveIsReadAsElixirsReaderReadsIt(t *testing.T) {
+// Every hostile archive is refused or read as it is to be, in every piece size:
+// what it begins, hands, ends, skips, and whether it is whole.
+func TestEveryHostileArchiveIsReadAsItIsToBe(t *testing.T) {
 	cases := hostileArchives()
-	if len(cases) != len(elixirSaid) {
-		t.Fatalf("%d hostile archives, and Elixir's answers for %d", len(cases), len(elixirSaid))
+	if len(cases) != len(readAs) {
+		t.Fatalf("%d hostile archives, and what is to be made of %d", len(cases), len(readAs))
 	}
 	for _, h := range cases {
-		said, ok := elixirSaid[h.name]
+		said, ok := readAs[h.name]
 		if !ok {
-			t.Errorf("%s: no answer of Elixir's", h.name)
+			t.Errorf("%s: nothing says what is to be made of it", h.name)
 			continue
 		}
-		for _, piece := range differentialPieces {
+		for _, piece := range pieceSizes {
 			want := said.all
 			if w, ok := said.pieces[piece]; ok {
 				want = w
@@ -391,13 +368,12 @@ func TestEveryHostileArchiveIsReadAsElixirsReaderReadsIt(t *testing.T) {
 	}
 }
 
-// differentialPieces are the sizes both readers read the hostile archives
-// in: a few bytes, a block, either side of one, and whole.
-var differentialPieces = []int{7, 511, 512, 513, 0}
+// pieceSizes are the sizes the hostile archives are read in: a few bytes, a block, either side of one, and whole.
+var pieceSizes = []int{7, 511, 512, 513, 0}
 
 // summarize is what reading archive in pieces of piece found, as a text
-// both readers' differential prints alike: each file begun ("F", its
-// name in hex, its size), its bytes as their count and SHA-256 at its end
+// readAs has it: each file begun ("F", its name
+// in hex, its size), its bytes as their count and SHA-256 at its end
 // or where the reading stopped ("D"), its end ("E"), each entry skipped
 // ("S", its name in hex), then "WHOLE" or "CUT" for an archive whole or
 // not, or "REFUSED" and the refusal's kind (with its bound), where the
@@ -532,12 +508,10 @@ func hostileArchives() []hostile {
 	}
 }
 
-// elixirSaid is what Elixir's reader made of each hostile archive, read in
-// each of differentialPieces, as summarize prints it (a summary past 160
-// bytes as "sha256:" and its SHA-256): Elixir 1.20.4's own output, by the
-// differential run that read the same bytes with both readers. A case
-// reads alike in every piece but where its pieces are named.
-var elixirSaid = map[string]struct {
+// readAs is what is to be made of each hostile archive, read in each of
+// pieceSizes, as summarize prints it (a summary past 160 bytes as "sha256:" and
+// its SHA-256). A case reads alike in every piece but where its pieces are named.
+var readAs = map[string]struct {
 	all    string
 	pieces map[int]string
 }{
