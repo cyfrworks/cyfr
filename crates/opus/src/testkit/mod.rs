@@ -67,6 +67,7 @@ pub const BEFORE_RIGHTS: &str = "
     )) WHERE source_id IN (SELECT n.source_id FROM opus_notes n);
     DROP TABLE opus_notes;
     DROP TABLE opus_armed;
+    ALTER TABLE opus_deliveries ADD COLUMN digest TEXT NOT NULL DEFAULT 'of it';
     ALTER TABLE opus_runs DROP COLUMN began_after;
     ALTER TABLE opus_schedules DROP COLUMN defined;
     ALTER TABLE opus_feeds DROP COLUMN defined;

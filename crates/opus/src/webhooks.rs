@@ -435,15 +435,11 @@ impl Delivery {
                 None
             }
         };
-        let (digest, run) = (
-            self.digest.to_string(),
-            begun.as_ref().map(|begun| begun.id.to_string()),
-        );
+        let run = begun.as_ref().map(|begun| begun.id.to_string());
         let [standing, delivery] = which;
         let taken = [
             standing,
             delivery,
-            ("digest", Value::Text(&digest)),
             ("received_at", stored(tx.now().0)),
             ("run_id", text(&run)),
         ];
