@@ -7,11 +7,13 @@ use std::collections::BTreeSet;
 
 use crate::Secret;
 use crate::digest::Digest;
-use crate::identity::sign_in::{DeviceAnswer, Purpose};
+use crate::identity::State;
+use crate::identity::grammar::Home;
+use crate::identity::sign_in::{DeviceAnswer, Purpose, Request, Unanswered};
 use crate::json::Value;
 use crate::testkit::{integer, text, vectors};
 
-use super::{Json, Said, home, key, refusal, said, value};
+use super::{Curves, Json, Said, home, key, refusal, said, value};
 use crate::device::came::Came;
 use crate::device::hello;
 use crate::device::whose::HomeKey;
@@ -73,6 +75,8 @@ fn the_protocol_its_types_and_its_closes() {
             "keys",
             "messages",
             "refusals",
+            "openings",
+            "admission",
             "ways_cases",
             // hello.rs.
             "hellos",
@@ -288,6 +292,164 @@ fn a_first_connection_is_one_devices() {
         FromHome::read(&first("standing")),
         Ok(FromHome::Standing(standing))
     );
+}
+
+/// An older release is told that it is that, whatever else it says, and whichever way it
+/// begins. Nothing else is said so.
+#[test]
+fn what_opens_a_channel_is_looked_at_for_its_release_first() {
+    let mut came = BTreeSet::new();
+    for case in vectors("device").cases("openings") {
+        let message = value(&case["message"]);
+        let (wanted, name) = match case.get("close") {
+            Some(close) => (Err(text(close)), &case["name"]),
+            None => (Ok(text(&case["opens"])), &case["name"]),
+        };
+        let opens = FromDevice::opens(&message);
+        let said = opens.as_ref().map(FromDevice::kind).map_err(|it| it.name());
+        assert_eq!(said, wanted, "{name}");
+        if let Ok(opens) = opens {
+            let shown = |code: &Secret<String>| code.expose_secret().clone();
+            assert_eq!(opens.to_json(&shown), message, "{name}");
+        }
+        came.insert(wanted);
+    }
+    let all = [Ok("connect"), Ok("hello"), Ok("renew")];
+    let all = all.into_iter().chain([Err("malformed"), Err("too_old")]);
+    assert_eq!(came, all.collect());
+}
+
+/// What the home asks the device's person, where that is for this very device: its own
+/// key, the number that it drew, and the address it went to.
+fn is_its(request: &Request, said: &FromDevice, attempt: &FromDevice, at: &Home) -> Json {
+    let (FromDevice::Hello(hello), FromDevice::LetIn { attempt }) = (said, attempt) else {
+        panic!("{said:?}, {attempt:?}");
+    };
+    let Purpose::LetIn {
+        kid, attempt: its, ..
+    } = request.purpose
+    else {
+        return "purpose".into();
+    };
+    if request.audience != *at {
+        "audience".into()
+    } else if kid != hello.kid() {
+        "kid".into()
+    } else if its != *attempt {
+        "attempt".into()
+    } else {
+        Json::Null
+    }
+}
+
+/// From the hello to the certificate it is one device, one person and one home, and a
+/// message of another in the place of one of these is refused by whoever hears it.
+#[test]
+fn a_first_admission_is_of_one_device_and_one_person() {
+    use FromDevice as Glass;
+    use FromHome as AtHome;
+    let vectors = vectors("device");
+    let all = vectors.section("admission");
+    let sign_in = crate::testkit::vectors("sign_in");
+    let log: Vec<Value> = sign_in.section("identity")["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(value)
+        .collect();
+    let account = State::walk(&log, &Curves).unwrap();
+    assert_eq!(account.identifier.to_string(), text(&all["account"]));
+    let (at, now) = (home(&all["home"]), integer(&all["now_ms"]));
+    let device = key(&sign_in.section("keys")[text(&all["device"])]);
+
+    let steps = all["steps"].as_array().unwrap();
+    let said = |nth: usize| {
+        assert_eq!(steps[nth]["sender"], "glass", "{nth}");
+        FromDevice::read(&value(&steps[nth]["message"])).unwrap()
+    };
+    let heard = |nth: usize| {
+        assert_eq!(steps[nth]["sender"], "home", "{nth}");
+        FromHome::read(&value(&steps[nth]["message"])).unwrap()
+    };
+    assert_eq!(steps.len(), 8);
+    let (hello, lets, answer) = (said(0), said(4), said(6));
+    let (
+        Glass::Hello(first),
+        AtHome::SignInRequest(asked),
+        Glass::SignInAnswer(proof),
+        AtHome::Waits(_),
+        AtHome::LetInRequest(request),
+        Glass::LetInAnswer(answered),
+        AtHome::Admitted {
+            client_id,
+            certificate,
+            standing,
+            home_key,
+        },
+    ) = (
+        &hello,
+        heard(1),
+        said(2),
+        heard(3),
+        heard(5),
+        &answer,
+        heard(7),
+    )
+    else {
+        panic!("{steps:?}");
+    };
+    assert_eq!(first.key, device.verifying_key().to_bytes());
+    assert!(matches!(first.admission, Some(Admission::Invitation(_))));
+    let came = Came::to(&at, None, first.reads).unwrap();
+    assert_eq!(
+        hello::verify(&proof, (&asked, &came), &first.key, now, &Curves),
+        Ok(())
+    );
+    assert_eq!(is_its(&request, &hello, &lets, &at), Json::Null);
+    let by = answered.verify(&request, &account, &at, now, &Curves);
+    assert!(by.is_ok(), "{by:?}");
+
+    // The certificate is of that key, and of whoever that passkey is of.
+    let issued = crate::testkit::vectors("device_cert");
+    let installation = key(&issued.section("keys")["installation"]);
+    let terms = certificate.terms();
+    let of = (terms.kid, terms.identifier, terms.head);
+    assert_eq!(of, (first.kid(), answered.identifier, account.head));
+    assert_eq!(terms.audience, at);
+    assert_eq!(*certificate, terms.clone().issue(&installation).unwrap());
+    let same = (&client_id, &standing.client_id, standing.expires_at);
+    assert_eq!(same, (&terms.client_id, &terms.client_id, terms.expires_at));
+    let proof = crate::testkit::vectors("home_proof");
+    let known = key(&proof.section("keys")["home_1"]).verifying_key();
+    assert_eq!(home_key.as_bytes(), &known.to_bytes());
+
+    for case in all["refused"].as_array().unwrap() {
+        let (name, message) = (&case["name"], value(&case["message"]));
+        let why: Json = match text(&case["by"]) {
+            "glass" => {
+                let Ok(FromHome::LetInRequest(other)) = FromHome::read(&message) else {
+                    panic!("{name}");
+                };
+                assert_eq!(case["step"], 5);
+                is_its(&other, &hello, &lets, &at)
+            }
+            _ => match FromDevice::read(&message) {
+                Ok(FromDevice::LetInAnswer(other)) => {
+                    assert_eq!(case["step"], 6);
+                    let asked = case
+                        .get("asked")
+                        .map(|it| Request::read(&value(it)).unwrap());
+                    let asked = asked.as_ref().unwrap_or(&request);
+                    let now = case.get("now_ms").map_or(now, integer);
+                    let why = other.verify(asked, &account, &at, now, &Curves);
+                    why.map(drop).map_err(Unanswered::name).unwrap_err().into()
+                }
+                Ok(other) => panic!("{name}: {other:?}"),
+                Err(_) => "malformed".into(),
+            },
+        };
+        assert_eq!(why, case["error"], "{name}");
+    }
 }
 
 fn ways(message: &Json) -> Ways {
