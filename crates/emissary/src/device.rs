@@ -283,16 +283,18 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         self.within.as_ref().map(|within| within.ends.clone())
     }
 
-    /// The next thing a device sends, for as long as `within` lasts, the
-    /// home takes anything new and the installation the channel came
-    /// through may hold it. Whoever stops waiting for it loses nothing.
+    /// The next thing a device sends that is not let in, for as long as `within`
+    /// lasts, the home takes anything new and the installation the channel came
+    /// through may hold it. Whoever stops waiting for it loses nothing. Of a stay
+    /// that is over nothing of the device's ends: it comes again, with what it
+    /// brought.
     async fn heard_within(&mut self, within: Instant) -> Result<Incoming, Over> {
         let closing = self.home.closing();
         let heard = tokio::select! {
             heard = self.inbox.recv() => heard,
             () = sleep_until(within) => return Err(Some(Close::Unproven)),
             () = closing.cancelled() => return Err(Some(Close::Closing)),
-            () = ended(self.at.tracked.as_mut()) => return Err(Some(Close::StandingEnded)),
+            () = ended(self.at.tracked.as_mut()) => return Err(Some(Close::TryAgain)),
         };
         match heard {
             Some(Ok(heard)) => Ok(heard),

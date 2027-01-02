@@ -389,7 +389,7 @@ async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
     // The home is set up through one: the other's channel closes at once,
     // and the link service is told to drop it.
     house.set_up_through(peer(1)).await;
-    assert_eq!(closes(&mut goes).await, Some(Close::StandingEnded.code()));
+    assert_eq!(closes(&mut goes).await, Some(Close::TryAgain.code()));
     assert_eq!(answers(&mut control).await, FromEndpoint::Drop(peer(2)));
     stays.hears_nothing().await;
     control.hears_nothing().await;
@@ -438,10 +438,7 @@ async fn an_invitation_that_is_used_up_ends_what_a_stranger_held_by_it() {
     // home is open to nobody new, the channel closes at once, and the link
     // service is told to drop the installation.
     house.joins_by(&code, &carol()).await;
-    assert_eq!(
-        closes(&mut joining).await,
-        Some(Close::StandingEnded.code())
-    );
+    assert_eq!(closes(&mut joining).await, Some(Close::TryAgain.code()));
     assert_eq!(answers(&mut control).await, FromEndpoint::Drop(peer(2)));
 }
 
@@ -488,6 +485,6 @@ async fn a_peer_is_let_go_whatever_else_its_channels_carry_meanwhile() {
         };
         let comes = carol();
         let (_, closed) = tokio::join!(house.joins_by(&code, &comes), chatter);
-        assert_eq!(closed, Some(Close::StandingEnded.code()));
+        assert_eq!(closed, Some(Close::TryAgain.code()));
     }
 }

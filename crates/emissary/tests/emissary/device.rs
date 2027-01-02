@@ -458,7 +458,7 @@ async fn a_device_that_waits_through_the_link_goes_as_nobody_new_may_come() {
     device.waits().await;
     device.socket.hears_nothing().await;
     house.joins_by(&code, &carol()).await;
-    assert_eq!(device.closes().await, Close::StandingEnded.code());
+    assert_eq!(device.closes().await, Close::TryAgain.code());
 
     // By one that is open she lets it in, and the installation is hers.
     house.invites(&cookie).await;
@@ -467,6 +467,37 @@ async fn a_device_that_waits_through_the_link_goes_as_nobody_new_may_come() {
     device.admitted().await;
     let reach = house.sanctum.link().reach(&peer(2)).await.unwrap();
     assert!(matches!(reach, sanctum::Reach::Standing(_)));
+}
+
+/// Somebody new who takes longer with their passkey than a stranger may stay is told
+/// to come again, and not that they are let in no more: so their app brings the
+/// invitation again, and what they signed lets them in by that.
+#[tokio::test]
+async fn whoever_is_longer_at_their_passkey_comes_again_with_their_invitation() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let code = house.invites(&cookie).await;
+    let brings = || Some(Admission::Invitation(Secret::new(code.clone())));
+    let port = std::num::NonZeroU16::new(4000).unwrap();
+    let link = house.sanctum.link().channel_open(port, "tc1").await;
+    let link = link.unwrap().unwrap();
+    let report = || vec![(peer(2), prima::link::Path::Relay)];
+
+    let mut device = Device::opens_through(&house, bob(), peer(2)).await;
+    device.signs_in(brings()).await;
+    device.waits().await;
+    let asked = device.asks_to_be_let_in().await;
+    link.reconcile(report()).await;
+    house.clock.advance_ms(30_000);
+    link.reconcile(report()).await;
+    assert_eq!(device.closes().await, Close::TryAgain.code());
+
+    let mut device = Device::opens_through(&house, bob(), peer(2)).await;
+    device.signs_in(brings()).await;
+    device.waits().await;
+    let answer = Box::new(bob().passkey_answers(&asked));
+    device.says(FromDevice::LetInAnswer(answer)).await;
+    device.admitted().await;
 }
 
 /// A device that waits says two things and nothing else. What was signed on one
