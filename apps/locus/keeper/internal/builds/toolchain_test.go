@@ -255,7 +255,7 @@ func TestABuildIsGivenTheThreeNamesAndNoOther(t *testing.T) {
 }
 
 // The probe's environment is the role's less RUSTUP_TOOLCHAIN, with a
-// build's names set over it, as System.cmd/3 sets them.
+// build's names set over it.
 func TestTheProbeTakesTheRolesEnvironmentLessItsToolchain(t *testing.T) {
 	got := probeEnvironment([]string{"PATH=/bin", "RUSTUP_TOOLCHAIN=nightly", "RUSTUP_HOME=", "LANG=C", "X=y=z"},
 		map[string]string{"RUSTUP_HOME": "/h/.rustup", "LANG": "C"})

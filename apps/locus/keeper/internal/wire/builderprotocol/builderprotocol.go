@@ -2,13 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package builderprotocol is the builds service's side of
-// Prima.BuilderProtocol, the wire between CYFR's build client and the
-// builds role: the header's check, the request and the
-// health request read, every answer line written, and the refusals with
-// their statuses and sentences. Prima's module is the one definition;
-// contracts/vectors/locus_builds.json holds this package to it. Signing a
-// request is CYFR's and reading the answer's lines is the client's: neither
-// is here.
+// the wire between CYFR's build client and the builds role: the header's check,
+// the request and the health request read, every answer line written, and the
+// refusals with their statuses and sentences.
+// contracts/vectors/locus_builds.json pins it, and holds this package and the
+// client (crates/opus/src/locus/builds.rs) to it. Signing a request is CYFR's
+// and reading the answer's lines is the client's: neither is here.
 //
 // A request's header names the home it is of by that home's own id, and is
 // signed under the key the builds role is given of that home
@@ -16,7 +15,7 @@
 // and then held to that home's key (VerifyHeader). Its body names an athanor as
 // that home knows it.
 //
-// A body is read as Prima reads it (wirejson): the version first, only
+// A body is read in this order (wirejson): the version first, only
 // the integer Version; then exactly the shape's members, an unknown one
 // before a missing one, the unknown one named the lesser in byte order
 // and the missing one in the shape's order; then each member in the
@@ -24,8 +23,8 @@
 // entry's members, path and name first, and the encoded bound, before any
 // of them is decoded; its libraries, the one member a reagent's request
 // may leave out and a tincture's never names, after them, each whole
-// before the next. A line is written only when Prima's encoder would
-// write it, and as its bytes.
+// before the next. A line is written only when it is one of the
+// wire's, and as the vectors' bytes.
 //
 // Nothing a request carries reaches an error's text but through
 // ReadError.Sentence, the sentence the wire answers with, which quotes
@@ -68,9 +67,8 @@ const (
 	// with them its libraries' bytes and their WIT's.
 	MaxSourceBytes = 1_048_576
 	MaxSourceFiles = 512
-	// MaxLibraries is the most libraries a request names
-	// (Prima.Manifest.Embeds.max/0), and MaxLibraryWitFiles the most WIT
-	// files one of them carries.
+	// MaxLibraries is the most libraries a request names, and
+	// MaxLibraryWitFiles the most WIT files one of them carries.
 	MaxLibraries       = 2
 	MaxLibraryWitFiles = 64
 	MaxRequestBytes    = 2_000_000
@@ -79,11 +77,10 @@ const (
 	MaxOutputPathBytes = 1024
 	MaxOutputLineBytes = 1_048_576
 	// MaxChunkBytes is the most bytes one output line's chunk carries: the
-	// largest whose base64 fits an output line at its longest (Prima's
-	// max_chunk_bytes/0, derived there from the encoder).
+	// largest whose base64 fits an output line at its longest.
 	MaxChunkBytes = 784_845
 	// MaxResultLineBytes is the most bytes a result line spans with its
-	// newline (Prima's max_result_line_bytes/0).
+	// newline.
 	MaxResultLineBytes = 1_079_592
 	MaxLineSize        = 1_079_592
 	// MaxLineBytes is the most bytes one progress message or refusal
@@ -108,7 +105,7 @@ const (
 // prefix (macenvelope.Label of Service).
 const Label = macenvelope.Domain + "/" + Service
 
-// languages are the toolchain languages, in Prima's order; languageFor
+// languages are the toolchain languages, in the vectors' order; languageFor
 // pairs each build target, a reagent or a tincture, with the language it
 // is built from; stages are the stages a progress line names.
 var (
@@ -183,7 +180,7 @@ func HomeOf(header string, now int64) (home, reason string) {
 
 // VerifyHeader verifies a request's x-cyfr-auth header under its home's
 // request key at now (Unix ms), before the body is read: its fields and the
-// body hash it names, or the reason it is refused, in Prima's order,
+// body hash it names, or the reason it is refused, in this order,
 // "unknown_version" (a version token other than v1), "malformed" (a home that
 // is no home's id among it), "outside_window", "bad_mac". The zero Key verifies
 // nothing.
@@ -207,8 +204,8 @@ func VerifyBody(bodyHash string, body []byte) bool {
 
 // ————— reading —————
 
-// ReadError is why a body does not read, or why a line is not written:
-// Prima's read_error, by its Kind.
+// ReadError is why a body does not read, or why a line is not written,
+// by its Kind.
 //   - "not_json", "version" (Client the version presented when it is a
 //     positive integer, its decimal text; "" otherwise);
 //   - "unknown_field", "missing_field", "invalid_field": Name the member,
@@ -229,9 +226,8 @@ type ReadError struct {
 	Client     string
 }
 
-// Sentence is why the body did not read, for the other end
-// (Prima.BuilderProtocol.describe/1). A version is answered as
-// protocol_mismatch and has none.
+// Sentence is why the body did not read, for the other end. A version is
+// answered as protocol_mismatch and has none.
 func (e *ReadError) Sentence() string {
 	n := strconv.FormatInt
 	switch e.Kind {
@@ -272,10 +268,10 @@ func (e *ReadError) Sentence() string {
 	return ""
 }
 
-// Refusal is the refusal a body that does not read is answered with
-// (Prima.BuilderProtocol.refusal_for/1): protocol_mismatch naming both
-// versions for one at another version, malformed with Sentence for any
-// other. Bounded then cuts the sentence to the wire's bound.
+// Refusal is the refusal a body that does not read is answered with:
+// protocol_mismatch naming both versions for one at another version, malformed
+// with Sentence for any other. Bounded then cuts the sentence to the wire's
+// bound.
 func (e *ReadError) Refusal() Refusal {
 	if e.Kind == "version" {
 		return ProtocolMismatch(e.Client)
@@ -331,7 +327,7 @@ type Request struct {
 var requestFields = []string{"version", "athanor_id", "language", "target_type", "deadline", "sources"}
 
 // ReadRequest reads a build request's body strictly: its size, then
-// every member and bound, in Prima's order.
+// every member and bound, in the package's order.
 func ReadRequest(body []byte) (Request, *ReadError) {
 	wire, err := object(body)
 	if err != nil {
@@ -401,7 +397,7 @@ func object(body []byte) (map[string]any, *ReadError) {
 }
 
 // whole is v's decimal digits when it is a non-negative integer of any
-// size: Prima's reader reads -0 as 0.
+// size: -0 is 0.
 func whole(v any) (string, bool) {
 	n, ok := v.(wirejson.Number)
 	if !ok || !n.Integer() {
@@ -417,9 +413,7 @@ func whole(v any) (string, bool) {
 }
 
 // exact refuses a member names lacks, the lesser in byte order, before a
-// member of names that wire lacks, the first in names' order. Prima names
-// the lesser of an object of at most 32 members, and one of its own past
-// that; this names the lesser at every size.
+// member of names that wire lacks, the first in names' order.
 func exact(wire map[string]any, names []string, at string) *ReadError {
 	var unknown []string
 	for name := range wire {
@@ -551,8 +545,8 @@ func libraries(v any, total int64) ([]Library, *ReadError) {
 	return read, nil
 }
 
-// library reads one library as Prima reads it, adding its bytes and its
-// WIT's to total. Its bytes' text is named name.base64, as Prima names it.
+// library reads one library, adding its bytes and its WIT's to total. Its
+// bytes' text is named name.base64.
 func library(item any, name string, read []Library, total *int64) (Library, *ReadError) {
 	entry, ok := item.(map[string]any)
 	if !ok {
@@ -593,8 +587,7 @@ func library(item any, name string, read []Library, total *int64) (Library, *Rea
 }
 
 // witName is whether a library's WIT file's path, one safePath admits,
-// is registration's WIT file (Prima.ReagentFeatures.wit_path?/1: a safe
-// relative path ending .wit) in one segment, a file at the top of its
+// ends .wit and is one segment, a file at the top of its
 // package's folder.
 func witName(path string) bool {
 	return strings.HasSuffix(path, ".wit") && !strings.Contains(path, "/")
@@ -654,15 +647,13 @@ func libraryWit(v any, name string, total *int64) ([]Source, *ReadError) {
 	return out, nil
 }
 
-// semver is a reference's version, strict semver as Prima.EntryRef reads
-// it.
+// semver is a reference's version, in strict semver.
 var semver = regexp.MustCompile(`\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?\z`)
 
-// pinnedReagent is whether ref is a reagent's reference at its version as
-// Prima.EntryRef parses it and spells it back the same: the kind r, a
-// version after the last colon in strict semver, and before it a
-// namespace and a name split at the last dot, neither empty. What Prima's
-// parse trims is whitespace at an end, where such a reference has none.
+// pinnedReagent is whether ref is a reagent's reference at its version: the
+// kind r, a version after the last colon in strict semver, and before it a
+// namespace and a name split at the last dot, neither empty. A home holds both
+// to their grammars (crates/prima/src/entry.rs), which this does not.
 func pinnedReagent(ref string) bool {
 	rest, ok := strings.CutPrefix(ref, "r:")
 	i := strings.LastIndex(rest, ":")
@@ -702,7 +693,7 @@ func line(members map[string]any) []byte {
 	members["version"] = Version
 	b, err := wirejson.Write(members)
 	if err != nil {
-		// Every member was checked as Prima checks it before it is written.
+		// Every member was checked before it is written.
 		panic("builderprotocol: an unwritable line: " + err.Error())
 	}
 	return b
@@ -736,9 +727,9 @@ func OutputPath(path string) *ReadError {
 	return err
 }
 
-// ReagentOutput is whether path may be among a reagent build's outputs
-// (Prima.BuilderProtocol.reagent_output?/1): its WASM, its lockfile, or a
-// WIT file under ReagentWit, a path that begins wit/ and ends .wit.
+// ReagentOutput is whether path may be among a reagent build's outputs:
+// its WASM, its lockfile, or a WIT file under ReagentWit, a path that begins
+// wit/ and ends .wit.
 func ReagentOutput(path string) bool {
 	return path == ReagentWasm || path == ReagentLockfile ||
 		strings.HasPrefix(path, ReagentWit+"/") && strings.HasSuffix(path, ".wit")
@@ -902,7 +893,7 @@ func MemoryBy(cause string) Refusal { return Refusal{"memory", map[string]any{"c
 
 // NoMemory is the keeper's refusal of the build's place for room, its
 // held as the keeper gave it; EncodeRefusal writes it only when the held is
-// one Prima.LocusPool.read_held/1 reads (protocol.Held.Valid).
+// one that is read (protocol.Held.Valid).
 func NoMemory(held protocol.Held) Refusal { return Refusal{"no_memory", held} }
 
 // Unavailable is what the builder lacks to build, a sentence.
@@ -942,8 +933,7 @@ func Bounded(r Refusal) Refusal {
 }
 
 // EncodeRefusal is the one line of a refusal, without its newline, when
-// its reason is of its class's shape (Prima's reason/2), and
-// invalid_field "reason" otherwise.
+// its reason is of its class's shape, and invalid_field "reason" otherwise.
 func EncodeRefusal(r Refusal) ([]byte, *ReadError) {
 	if _, ok := statuses[r.class]; !ok {
 		return nil, field("invalid_field", "class")
@@ -995,9 +985,9 @@ func reasonOf(r Refusal) bool {
 }
 
 // Sentence is text as a refusal's sentence: its bytes that are no UTF-8
-// replaced, a U+FFFD for each maximal invalid subpart as Elixir's
-// String.replace_invalid/1 replaces them, cut between characters to at
-// most MaxLineBytes bytes, and never empty.
+// replaced, a U+FFFD for each maximal invalid subpart
+// (ReplaceInvalid), cut between characters to at most MaxLineBytes bytes, and
+// never empty.
 func Sentence(text string) string {
 	if s, _ := Head(ReplaceInvalid(text), MaxLineBytes); s != "" {
 		return s
@@ -1020,10 +1010,9 @@ func Head(s string, max int) (string, string) {
 
 // ReplaceInvalid is s with each maximal subpart of an ill-formed UTF-8
 // sequence replaced by one U+FFFD, as Unicode's practice for
-// substitution and Elixir's String.replace_invalid/1 replace them: the
-// longest prefix of a well-formed sequence that is cut short is one
-// subpart, and any other byte that begins none is one of its own. Go's
-// strings.ToValidUTF8 replaces a whole run at once and utf8.DecodeRune a
+// substitution has it: the longest prefix of a well-formed sequence that is cut
+// short is one subpart, and any other byte that begins none is one of its own.
+// Go's strings.ToValidUTF8 replaces a whole run at once and utf8.DecodeRune a
 // byte at a time, so neither is used.
 func ReplaceInvalid(s string) string {
 	if utf8.ValidString(s) {

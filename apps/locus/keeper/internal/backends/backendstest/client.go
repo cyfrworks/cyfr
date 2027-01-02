@@ -2,9 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package backendstest is a client of the backends wire for tests, one home's,
-// signing as CYFR signs (Prima.LocusBackends): control messages under the control
-// key, session messages and closes under their owner version's key; and of its
-// teller, which seals a sync's environment to the key the service's hello named.
+// signing as a home signs (crates/opus/src/locus/backends): control messages
+// under the control key, session messages and closes under their owner
+// version's key; and of its teller, which seals a sync's environment to the key
+// the service's hello named.
 package backendstest
 
 import (

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package locusroles is the rows of Prima.LocusRoles in Go for the roles
-// Go serves, the runtime, builds and backends: the facts of each, which the
-// core, the image and the keeper's flags agree on. Prima's module is the
-// one definition, and contracts/vectors/locus_roles.json holds this package to
-// each row, every member of it. The release's facts are the compose file's
+// Package locusroles is the roles Go serves, the runtime, builds and
+// backends: the facts of each, which the image and the keeper's flags agree
+// on. contracts/vectors/locus_roles.json has a row for each and holds this
+// package to every member of it. The release's facts are the compose file's
 // and the image's: no Go role reads them.
 package locusroles
 

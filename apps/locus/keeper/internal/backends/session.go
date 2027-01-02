@@ -36,8 +36,7 @@ const (
 )
 
 // cause is why the service ended a session: none where its process ended
-// by itself. An ending the service made blames no program (Prima's text,
-// "Crashes").
+// by itself. An ending the service made blames no program.
 type cause int
 
 const (

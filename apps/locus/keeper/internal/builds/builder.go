@@ -40,7 +40,7 @@
 // # A reagent that embeds libraries
 //
 // A reagent's request may name the libraries it embeds
-// (Prima.Manifest.Embeds), each its bytes and its own package's WIT. The
+// (at most builderprotocol.MaxLibraries), each its bytes and its own package's WIT. The
 // build lays the Nth library's WIT, in the request's order, at
 // wit/deps/embeds-N/, where the reagent's world imports it as any WIT
 // dependency, and its bytes beside them in the archive, which the script
@@ -52,8 +52,7 @@
 // in its home like Cargo; the composed component is the reagent.wasm the
 // build answers. wac is found on the PATH as cargo is, and a build with
 // libraries where it is not is refused unavailable before anything runs.
-// A build without libraries runs and answers as one did before libraries
-// were named, and needs no wac.
+// A build without libraries needs no wac.
 //
 // # What a build sees
 //
@@ -118,8 +117,7 @@ const (
 	// it shadows none, and the script moves it out before Cargo runs.
 	libraryWasm = "library.wasm"
 	// packageManifest and lockfile are the npm manifest and the lockfile a
-	// tincture installs from (Compendium.Tincture.Rules.lockfile/0 names
-	// the same file on the control plane).
+	// tincture installs from.
 	packageManifest = "package.json"
 	lockfile        = "package-lock.json"
 )

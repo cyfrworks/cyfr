@@ -94,7 +94,7 @@ func loadVectors(t *testing.T) vectors {
 }
 
 // athanorPattern holds the shared grammar of an athanor's id, which the
-// cyfr command and Prima hold too.
+// cyfr command holds too.
 func TestAthanorIDsAreTheSharedGrammar(t *testing.T) {
 	ids := loadVectors(t).AthanorIDs
 	if len(ids.Valid) == 0 || len(ids.Invalid) == 0 {
@@ -340,7 +340,7 @@ func TestTheHomesNoDiskHoldsVectorsParse(t *testing.T) {
 }
 
 // A kept spawn's home fields and a spawn's pty size are decoded; a spawn
-// that names scratch and no pty is today's spawn.
+// that names scratch and no pty is as one that names neither.
 func TestHomeFieldsAreDecoded(t *testing.T) {
 	v := loadVectors(t)
 	kept, err := ParseRequest(v.HomeRequests[0])
@@ -1053,8 +1053,8 @@ func TestACursorEncodesAsTheCursorItIs(t *testing.T) {
 	}
 }
 
-// Every line the shared vectors' invalid_replies hold is refused, as
-// Prima's reader refuses it, and the refusal names no value of it.
+// Every line the shared vectors' invalid_replies hold is refused,
+// and the refusal names no value of it.
 func TestSharedInvalidRepliesAreRefused(t *testing.T) {
 	refused := loadVectors(t).InvalidReplies
 	if len(refused) < 60 {

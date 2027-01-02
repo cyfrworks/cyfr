@@ -15,17 +15,14 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
-// Every writer here writes an answer as Prima's encode_answer/2,
-// encode_session_answer/2 and encode_close_answer/1 write it: its members
-// in the order of their names' bytes (wirejson), "version" among them, an
-// absent member not written. Each refuses, with a *ReadError, what Prima's
-// encoder refuses and where it refuses it, since Prima's encoder reads
-// the answer back before it writes it: the first member, in Prima's
-// order, that its reader would not read; then an answer past its bound
+// Every writer here writes an answer's members in the order of their names'
+// bytes (wirejson), "version" among them, an absent member not written. Each
+// refuses, with a *ReadError, what is no answer of this wire, which a home
+// does not read (crates/opus/src/locus/backends/answer.rs): by the first
+// member that is not as it has to be; then an answer past its bound
 // (a status answer past MaxStatusAnswerBytes is too_large status_answer,
 // refused whole, which Refusal answers status_too_large). Text that is no
-// UTF-8, which Jason refuses to write, is refused as
-// wirejson.ErrUnwritable.
+// UTF-8 is refused as wirejson.ErrUnwritable.
 
 // ————— control answers —————
 
@@ -274,8 +271,8 @@ func WriteStatus(a StatusAnswer) ([]byte, error) {
 	return c.write(map[string]any{"owners": owners}, "status_answer", MaxStatusAnswerBytes)
 }
 
-// programReport is Prima's program_report/2, in its order: the stderr a
-// report carries is checked against its home, read just before it.
+// programReport checks a program's report: the stderr it carries is checked
+// against its home, read just before it.
 func (c *checker) programReport(r ProgramReport, p string) map[string]any {
 	c.wantProgramName(r.Name, p+"name")
 	c.wantOneOf(r.Status, programStatuses, p+"status")
@@ -547,7 +544,7 @@ func (c *checker) refusedHosts(m map[string]any, hosts []protocol.RefusedHost) {
 }
 
 // ended checks and sets what a recv's and an output's answers carry after
-// their lines or chunks, in Prima's order: dropped, running, an exit
+// their lines or chunks, in this order: dropped, running, an exit
 // status only of a session no longer running, then ended_by.
 func (c *checker) ended(m map[string]any, dropped uint64, running bool, exitCode *int, endedBy string) {
 	c.wantCount(dropped, "dropped")
@@ -563,8 +560,7 @@ func (c *checker) ended(m map[string]any, dropped uint64, running bool, exitCode
 	optionalText(m, "ended_by", endedBy)
 }
 
-// endedBy is Prima's ended_by/2: a cause, present, only of a session that
-// ended.
+// endedBy checks a cause: present, only of a session that ended.
 func (c *checker) endedBy(cause string, running bool) {
 	if cause != "" && (running || !slices.Contains(endCauses, cause)) {
 		c.fail("invalid_field", "ended_by")
@@ -577,8 +573,8 @@ func WritePacksHold(a PacksAnswer) ([]byte, error) { return writePacks(a, holdSt
 // WritePacksPut writes a packs_put's answer.
 func WritePacksPut(a PacksAnswer) ([]byte, error) { return writePacks(a, putStates) }
 
-// writePacks is Prima's packs_state/2: held names the generation held,
-// and no other state names one.
+// writePacks writes the state of a person's packs: held names the generation
+// held, and no other state names one.
 func writePacks(a PacksAnswer, states []string) ([]byte, error) {
 	c := &checker{}
 	c.wantOneOf(a.State, states, "state")
@@ -605,8 +601,7 @@ func WriteClosed() []byte {
 
 // WriteRefusal writes the body a refusal is answered with,
 // {"version": 15, "error": code}, at its status (Status). code is one of
-// the wire's codes; another is a fault of its caller, which Prima's
-// code/1 refuses too.
+// the wire's codes; another is a fault of its caller.
 func WriteRefusal(code string) []byte {
 	if _, ok := statuses[code]; !ok {
 		panic("locusbackends: " + code + " is no refusal code")
@@ -614,9 +609,9 @@ func WriteRefusal(code string) []byte {
 	return mustWrite(map[string]any{"version": Version, "error": code})
 }
 
-// WriteCapacity writes a capacity refusal for room, held beside its code
-// as Prima.LocusPool.encode_held/1 writes it: a holding's subject absent
-// where it has none. It is answered at capacity's status.
+// WriteCapacity writes a capacity refusal for room, held beside its code:
+// a holding's subject absent where it has none. It is answered at capacity's
+// status.
 func WriteCapacity(held protocol.Held) ([]byte, error) {
 	mine := make([]any, len(held.Mine))
 	for i, h := range held.Mine {

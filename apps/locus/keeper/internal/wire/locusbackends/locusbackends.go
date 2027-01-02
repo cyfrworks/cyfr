@@ -2,14 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package locusbackends is the backends service's side of
-// Prima.LocusBackends, the wire between CYFR's programs controller and the
-// backends role: the keys and the header's check, every control, session and
-// close body read and every answer written, the refusals with their statuses,
-// lifetimes, masking, and the pure rules a session is held to (its buffer, its
-// stderr tail, its spawn and the keeper's refusals of it). Prima's module is
-// the one definition;
-// contracts/vectors/locus_backends.json holds this package to it. Signing a
-// message and reading an answer are CYFR's: neither is here.
+// the wire between CYFR's programs controller and the backends role: the keys
+// and the header's check, every control, session and close body read and every
+// answer written, the refusals with their statuses, lifetimes, masking, and the
+// pure rules a session is held to (its buffer, its stderr tail, its spawn and
+// the keeper's refusals of it). contracts/vectors/locus_backends.json pins it,
+// and holds this package and a home's side (crates/opus/src/locus/backends) to
+// it. Signing a message and reading an answer are CYFR's: neither is here.
 //
 // Every header names the home it is of by that home's own id, and every key is
 // that home's at the service: whose a header is, is read first (HomeOfControl,
@@ -30,7 +29,7 @@
 // (package recipient), whose public half a hello is answered with, vouched for by
 // the Locus. The home carries it, and has nothing that opens it.
 //
-// A body is read as Prima reads it (wirejson): its bound first, then the
+// A body is read in this order (wirejson): its bound first, then the
 // version before the type, then exactly the type's members, then each
 // member. A refusal is a code alone. An error names a member by its path,
 // or a variable by its name, the names a body chose among them, and never
@@ -258,7 +257,7 @@ type Control struct {
 	Ts              uint64
 }
 
-// The reasons a header is refused, in the order Prima checks them: a
+// The reasons a header is refused, in the order they are checked: a
 // version token other than v1, a header that does not parse (or names a home
 // by what is no home's id, or an owner no key derives for), a ts further than
 // WindowMs from now, and a MAC that is not the key's.
@@ -334,7 +333,7 @@ func (k Keys) VerifyInvoke(header string, now int64) (Invoke, string, string) {
 	m := p.Message
 	o := Owner{Athanor: m["athanor"].(string), Server: m["server"].(string), Generation: m["generation"].(uint64), Epoch: m["epoch"].(uint64)}
 	// A parsed header's fields are valid field values, so its owner
-	// derives; one that would not is malformed, as Prima's.
+	// derives; one that would not is malformed.
 	key, err := k.Owner(o)
 	if err != nil {
 		return Invoke{}, "", Malformed

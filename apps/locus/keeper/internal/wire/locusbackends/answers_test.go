@@ -212,7 +212,7 @@ func TestTheHealthAnswerIsTheVersionAlone(t *testing.T) {
 	}
 }
 
-func TestEachWriterRefusesWhatPrimasReaderRefusesWhereItRefusesIt(t *testing.T) {
+func TestEachWriterRefusesWhatIsNoAnswerByItsFirstWrongMember(t *testing.T) {
 	v := loadCodec(t)
 	status := typedAnswer[StatusAnswer](t, v.Status.Answer)
 	kept := typedAnswer[StatusAnswer](t, v.Status.AnswerKept)

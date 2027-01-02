@@ -176,9 +176,8 @@ func TestEveryBuildsRefusalOfTheVectorIsItsMessage(t *testing.T) {
 	}
 }
 
-// A bind that is not UTF-8 is refused as one that does not parse, as
-// Prima.PinnedTarget.parse_ip/1 refuses it, and shown as inspect/1 shows
-// it, its bytes: JSON carries no such text, so the vector holds no case
+// A bind that is not UTF-8 is refused as one that does not parse, and
+// shown by its bytes: JSON carries no such text, so the vector holds no case
 // of it.
 func TestABindThatIsNotUTF8IsRefused(t *testing.T) {
 	_, err := Builds(environ(map[string]string{"LOCUS_BUILDS_BIND": "fe80::1%" + "\xff"}))

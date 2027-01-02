@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package locuspool is Prima.LocusPool's pool wire in Go, as the Go
-// services serve it: the route each service answers its role's report on,
-// CYFR's signed request, the report the role's keeper gives, and the
-// answer written for CYFR. Prima's module is the one definition, and
-// contracts/vectors/locus_pool.json's wire holds this package to it.
+// Package locuspool is the pool wire, as the Go services serve it: the route
+// each service answers its role's report on, CYFR's signed request, the report
+// the role's keeper gives, and the answer written for CYFR.
+// contracts/vectors/locus_pool.json's wire pins it, and holds this package and
+// a home's side (crates/opus/src/locus/pool.rs) to it.
 //
 // A request is POST Route, its body {"v": 2, "after": rev} within
-// MaxRequestBytes, signed in macenvelope.AuthHeader as Prima.MacEnvelope
-// signs: the prefix cyfr-locus/v1/SERVICE/pool, the kind pool, the fields home,
-// whose request it is, and ts within WindowMs of the listener's clock, and the
-// body's hash, under that home's pool key at the service, derived over the same
-// label from the key the service holds of the home (HeldPoolKey). The report is
-// of that home alone. No nonce is kept: the call reads only. The
-// answer is {"v": 2, "report": report}, plain.
+// MaxRequestBytes, signed in macenvelope.AuthHeader as package
+// macenvelope signs: the prefix cyfr-locus/v1/SERVICE/pool, the kind pool, the
+// fields home, whose request it is, and ts within WindowMs of the listener's
+// clock, and the body's hash, under that home's pool key at the service,
+// derived over the same label from the key the service holds of the home
+// (HeldPoolKey). The report is of that home alone. No nonce is kept: the call
+// reads only. The answer is {"v": 2, "report": report}, plain.
 package locuspool
 
 import (
@@ -74,8 +74,7 @@ func envelope(service string) macenvelope.Envelope {
 }
 
 // HeldPoolKey is a home's pool key at service, derived over its pool label from
-// the key the service holds of the home: at builds its request key (as
-// Prima.LocusPool.pool_key/2 derives it).
+// the key the service holds of the home: at builds its request key.
 func HeldPoolKey(service string, held macenvelope.Key) macenvelope.Key {
 	return macenvelope.Derive(held, envelope(service).Prefix)
 }
@@ -109,9 +108,8 @@ func VerifyHeader(service string, poolKey macenvelope.Key, header string, now in
 }
 
 // AthanorID is whether id is an athanor's id as every Locus wire gives
-// it: 1 to 256 bytes of printable ASCII without spaces
-// (Prima.RunnerControl.athanor_id_pattern/0). It is the one Go definition
-// the wires read; the pattern stays this package's.
+// it: 1 to 256 bytes of printable ASCII without spaces. It is the one Go
+// definition the wires read; the pattern stays this package's.
 func AthanorID(id string) bool { return athanor.MatchString(id) }
 
 // VerifyBody is nil when body is the one a verified header hashed, and
@@ -174,19 +172,18 @@ type Report struct {
 var (
 	boot = regexp.MustCompile(`\A[0-9a-f]{32}\z`)
 	// athanor is an athanor id's grammar on every Locus wire, 1 to 256 bytes
-	// of printable ASCII without spaces (Prima.RunnerControl.athanor_id_pattern/0).
+	// of printable ASCII without spaces.
 	athanor = regexp.MustCompile(`\A[\x21-\x7e]{1,256}\z`)
-	// subject is the keeper's id grammar (Prima.KeeperProtocol.id?/1).
+	// subject is the keeper's id grammar.
 	subject = regexp.MustCompile(`\A[A-Za-z0-9._:-]{1,64}\z`)
-	// kinds are a counter's kinds (Prima.LocusPool.counter_kinds/0), held
-	// to locus_pool.json's counter_kinds: a place's, and an athanor's
-	// computer, its person's VM.
+	// kinds are a counter's kinds, held to locus_pool.json's counter_kinds: a
+	// place's, and an athanor's computer, its person's VM.
 	kinds   = map[string]bool{"warm": true, "run": true, "build": true, "program": true, "terminal": true, "computer": true}
 	numbers = []string{"rev", "bytes", "mib_ms", "measured_ms", "cpu_ms", "peak_bytes", "cap", "machine", "either"}
 	members = []string{"boot", "budget", "work", "floor", "used", "wall", "counters"}
-	// walls are a report's wall values (Prima.LocusPool.t:wall/0): the
-	// keeper gives each person a VM of their own, or spaces for want of
-	// room, or for want of anything else the wall needs.
+	// walls are a report's wall values: the keeper gives each person a VM of
+	// their own, or spaces for want of room, or for want of anything else the
+	// wall needs.
 	walls = map[string]bool{"given": true, "no_room": true, "lacking": true}
 )
 
@@ -194,13 +191,12 @@ var (
 // it comes: valid holds its bound.
 func whole(v any) (uint64, bool) { return wirejson.Uint(v, math.MaxUint64) }
 
-// valid is ErrMalformed for a report no answer may carry, as
-// Prima.LocusPool.read_report/1 refuses one, and nil otherwise: boot 32
-// lowercase hexadecimal digits; wall one of walls; every number at most
-// 2^53 − 1; at most ReportCounters counters in ascending rev, each rev
-// from 1, its day a date, its kind one of kinds, its athanor and
-// subject, where it has them, of their grammars, and a computer's with no
-// subject. ReadReport and Answer both go through it.
+// valid is ErrMalformed for a report no answer may carry, and nil otherwise:
+// boot 32 lowercase hexadecimal digits; wall one of walls; every number at most
+// 2^53 − 1; at most ReportCounters counters in ascending rev, each rev from 1,
+// its day a date, its kind one of kinds, its athanor and subject, where it has
+// them, of their grammars, and a computer's with no subject. ReadReport and
+// Answer both go through it.
 func valid(r Report) error {
 	safe := func(ns ...uint64) bool {
 		for _, n := range ns {
@@ -224,10 +220,9 @@ func valid(r Report) error {
 	return nil
 }
 
-// ReadReport reads a report from its wire form strictly
-// (Prima.LocusPool.read_report/1): exactly its members, next only where
-// more follow and from 1; every number a whole number; each counter
-// exactly its members, an athanor and a subject only where it has them,
+// ReadReport reads a report from its wire form strictly: exactly its members,
+// next only where more follow and from 1; every number a whole number; each
+// counter exactly its members, an athanor and a subject only where it has them,
 // neither empty; none null; then valid.
 func ReadReport(v any) (Report, error) {
 	o, ok := v.(map[string]any)
@@ -331,10 +326,9 @@ func isDay(text string) bool {
 	return err == nil && d.Format("2006-01-02") == text
 }
 
-// Answer is the answer carrying r (Prima.LocusPool.answer/1): v, then the
-// report, its members by name, next only where more follow, each counter's
-// athanor and subject only where it has them. A report valid refuses is
-// ErrMalformed: no answer carries one Prima would not read.
+// Answer is the answer carrying r: v, then the report, its members by name,
+// next only where more follow, each counter's athanor and subject only where it
+// has them. A report valid refuses is ErrMalformed: no answer carries one.
 func Answer(r Report) ([]byte, error) {
 	if err := valid(r); err != nil {
 		return nil, err

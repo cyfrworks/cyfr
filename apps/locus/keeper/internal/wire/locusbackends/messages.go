@@ -16,17 +16,15 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
-// ReadError is why a body does not read, or why an answer is not written:
-// Prima's read_error. Kind is its tag: not_json, version, unknown_type,
-// unknown_field, missing_field, invalid_field, too_large, too_many,
-// out_of_range, duplicate, vault_reference or reserved_env_name. Name is
-// the member it names, by its path (programs[1].command), and for
-// reserved_env_name the variable, as Prima's tuple carries them. What is
-// what a too_large measured (control, session, answer, status_answer,
-// command, line, chunk, part) or a too_many counted (owners, programs,
-// argv). The version or type a body presented, and the sizes, values and
-// bounds Prima's tuple carries for describe/1's sentences, are not kept:
-// this wire answers a code alone (Refusal).
+// ReadError is why a body does not read, or why an answer is not written.
+// Kind is one of not_json, version, unknown_type, unknown_field, missing_field,
+// invalid_field, too_large, too_many, out_of_range, duplicate, vault_reference
+// or reserved_env_name. Name is the member it names, by its path
+// (programs[1].command), and for reserved_env_name the variable. What is what a
+// too_large measured (control, session, answer, status_answer, command, line,
+// chunk, part) or a too_many counted (owners, programs, argv). The version or
+// type a body presented, and the sizes, values and bounds, are not kept: this
+// wire answers a code alone (Refusal).
 type ReadError struct {
 	Kind string
 	Name string
@@ -43,11 +41,11 @@ func (e *ReadError) Error() string {
 	return "locusbackends: " + e.Kind
 }
 
-// Refusal is the code a body that does not read is answered with
-// (Prima's refusal_for/1): version for a body at another version or none,
-// too_large for a control or session body past its bound, status_too_large
-// for a status answer past its, too_many_owners for a status naming more
-// than MaxStatusOwners, and bad_request for anything else.
+// Refusal is the code a body that does not read is answered with:
+// version for a body at another version or none, too_large for a control or
+// session body past its bound, status_too_large for a status answer past its,
+// too_many_owners for a status naming more than MaxStatusOwners, and
+// bad_request for anything else.
 func (e *ReadError) Refusal() string {
 	switch {
 	case e.Kind == "version":
@@ -192,8 +190,7 @@ type Open struct {
 }
 
 // Send writes lines to a run session; Rests says its program waits for its
-// next work after them (Prima's text, "A program that waits"), false where
-// absent.
+// next work after them, false where absent.
 type Send struct {
 	Owner   OwnerRef
 	E       uint64
@@ -335,14 +332,14 @@ var (
 	versionNumber = wirejson.Number(strconv.Itoa(Version))
 )
 
-// vaultPrefix is Prima.VaultRef.prefix/0.
+// vaultPrefix begins a reference to a secret, which no command may hold.
 const vaultPrefix = "vault:"
 
 // ————— the readers —————
 
-// ReadControl reads a control message's body strictly, as Prima's
-// read_control/1: its size, then its version before its type, then
-// exactly the type's members, then each member in Prima's order.
+// ReadControl reads a control message's body strictly: its size, then its
+// version before its type, then exactly the type's members, then each member in
+// order.
 func ReadControl(body []byte) (ControlMessage, *ReadError) {
 	if len(body) > MaxControlBytes {
 		return nil, &ReadError{Kind: "too_large", What: "control"}
@@ -393,9 +390,9 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 	return m, nil
 }
 
-// ReadSession reads a session message's body strictly, as Prima's
-// read_session/1: its size, its version before its type, exactly the
-// type's members, the owner and epoch, then each member of the type.
+// ReadSession reads a session message's body strictly: its size, its version
+// before its type, exactly the type's members, the owner and epoch, then each
+// member of the type.
 func ReadSession(body []byte) (SessionMessage, *ReadError) {
 	if len(body) > MaxSessionBytes {
 		return nil, &ReadError{Kind: "too_large", What: "session"}
@@ -470,9 +467,9 @@ func ReadSession(body []byte) (SessionMessage, *ReadError) {
 	return m, nil
 }
 
-// ReadClose reads a close's body strictly, as Prima's read_close/1: its
-// size (a control body's bound), its version, exactly its members (it has
-// no type), the owner and epoch, then the lifetime it names.
+// ReadClose reads a close's body strictly: its size (a control body's bound),
+// its version, exactly its members (it has no type), the owner and epoch, then
+// the lifetime it names.
 func ReadClose(body []byte) (Close, *ReadError) {
 	if len(body) > MaxControlBytes {
 		return Close{}, &ReadError{Kind: "too_large", What: "control"}
@@ -493,8 +490,8 @@ func ReadClose(body []byte) (Close, *ReadError) {
 	return Close{Owner: owner, E: e, Program: n.program, HomeID: n.homeID, Key: n.key, Mode: n.mode, Lifetime: n.lifetime}, nil
 }
 
-// ReadHealth reads a health probe's body strictly, as Prima's
-// read_health/1: exactly {"version": 15}. Its size is its caller's bound.
+// ReadHealth reads a health probe's body strictly: exactly {"version": 15}. Its
+// size is its caller's bound.
 func ReadHealth(body []byte) *ReadError {
 	wire, err := readObject(body)
 	if err != nil {
@@ -506,7 +503,7 @@ func ReadHealth(body []byte) *ReadError {
 	return c.err
 }
 
-// readObject is Prima's object/1. A document nested deeper than
+// readObject reads body as one JSON object. A document nested deeper than
 // wirejson.MaxDepth is not_json.
 func readObject(body []byte) (map[string]any, *ReadError) {
 	wire, err := wirejson.Object(body)
@@ -519,8 +516,8 @@ func readObject(body []byte) (map[string]any, *ReadError) {
 // ————— the checks —————
 
 // checker holds the first refusal of a read or a write. Each check after
-// it changes nothing, so a run of checks in Prima's order refuses what
-// Prima's `with` chain refuses: its first failing step.
+// it changes nothing, so a run of checks refuses by its first that
+// fails.
 type checker struct{ err *ReadError }
 
 func (c *checker) fail(kind, name string) {
@@ -537,15 +534,15 @@ func (c *checker) failWhat(kind, what string) {
 
 func at(name string, index int) string { return name + "[" + strconv.Itoa(index) + "]" }
 
-// version is Prima's current_version/1: the integer 11, nothing else.
+// version is the integer Version, nothing else.
 func (c *checker) version(wire map[string]any) {
 	if wire["version"] != any(versionNumber) {
 		c.fail("version", "")
 	}
 }
 
-// head is a message's version, then its type among types (Prima's
-// typed/2): absent, missing_field type; of no type, unknown_type.
+// head is a message's version, then its type among types: absent, missing_field
+// type; of no type, unknown_type.
 func (c *checker) head(wire map[string]any, types []string) string {
 	c.version(wire)
 	if c.err != nil {
@@ -564,7 +561,7 @@ func (c *checker) head(wire map[string]any, types []string) string {
 	return s
 }
 
-// exact is Prima's exact/4: a member neither named nor optional is
+// exact holds wire to its members: a member neither named nor optional is
 // refused first, the least by its bytes, then the first of names absent.
 func (c *checker) exact(wire map[string]any, names, optional []string, at string) {
 	if c.err != nil {
@@ -599,7 +596,7 @@ func (c *checker) object(v any, name string) map[string]any {
 
 // integer reads v as an integer of any size: its value when it is not
 // negative and fits a uint64, past for one past uint64's, negative for
-// one below zero ("-0" is zero, as Jason reads it).
+// one below zero ("-0" is zero).
 func integer(v any) (n uint64, past, negative, ok bool) {
 	num, isNum := v.(wirejson.Number)
 	if !isNum || num == "" || !num.Integer() {
@@ -615,8 +612,7 @@ func integer(v any) (n uint64, past, negative, ok bool) {
 	return n, false, false, true
 }
 
-// text is signed field text (Prima's field_text/3, the rule a header
-// holds an owner's names to).
+// text is signed field text (the rule a header holds an owner's names to).
 func (c *checker) text(wire map[string]any, name, at string) string {
 	s, ok := wire[name].(string)
 	if !ok || !macenvelope.Text(s) {
@@ -626,7 +622,7 @@ func (c *checker) text(wire map[string]any, name, at string) string {
 	return s
 }
 
-// positive is Prima's positive/3: an integer from 1 to 2^53 − 1.
+// positive is an integer from 1 to 2^53 − 1.
 func (c *checker) positive(wire map[string]any, name, at string) uint64 {
 	return c.positiveValue(wire[name], at+name)
 }
@@ -640,7 +636,7 @@ func (c *checker) positiveValue(v any, name string) uint64 {
 	return n
 }
 
-// count is Prima's count/3: an integer from 0 to 2^53 − 1.
+// count is an integer from 0 to 2^53 − 1.
 func (c *checker) count(wire map[string]any, name, at string) uint64 {
 	n, ok := wirejson.Uint(wire[name], macenvelope.MaxInteger)
 	if !ok {
@@ -649,7 +645,7 @@ func (c *checker) count(wire map[string]any, name, at string) uint64 {
 	return n
 }
 
-// period is Prima's period/3: an integer past max is out_of_range, before
+// period is an integer from 1 to max: one past max is out_of_range, before
 // one under 1 is invalid.
 func (c *checker) period(wire map[string]any, name string, max uint64) uint64 {
 	n, past, negative, ok := integer(wire[name])
@@ -664,7 +660,7 @@ func (c *checker) period(wire map[string]any, name string, max uint64) uint64 {
 	return 0
 }
 
-// wait is Prima's wait/1: max_wait_ms past MaxRecvWaitMs is out_of_range,
+// wait is a max_wait_ms: one past MaxRecvWaitMs is out_of_range,
 // before one under 0 is invalid.
 func (c *checker) wait(v any) uint64 {
 	n, past, negative, ok := integer(v)
@@ -697,7 +693,7 @@ func (c *checker) boolean(wire map[string]any, name, at string) bool {
 	return b
 }
 
-// roster is Prima's roster/4: text that is one of the roster.
+// roster is text that is one of the roster.
 func (c *checker) roster(wire map[string]any, name string, roster []string, at string) string {
 	s, ok := wire[name].(string)
 	if !ok || !slices.Contains(roster, s) {
@@ -707,7 +703,7 @@ func (c *checker) roster(wire map[string]any, name string, roster []string, at s
 	return s
 }
 
-// homeID is a kept home's id (Prima's home_id?/1), or invalid_field name.
+// homeID is a kept home's id, or invalid_field name.
 func (c *checker) homeID(v any, name string) string {
 	s, ok := v.(string)
 	if !ok || !homeIDText.MatchString(s) {
@@ -717,14 +713,14 @@ func (c *checker) homeID(v any, name string) string {
 	return s
 }
 
-// owner is Prima's owner/3 for an owner of no further members: exactly
-// athanor and server, each signed field text.
+// owner is an owner of no further members: exactly athanor and server, each
+// signed field text.
 func (c *checker) owner(v any, at string) OwnerRef {
 	ref, _ := c.ownerWith(v, at, nil)
 	return ref
 }
 
-// ownerWith is Prima's owner/3: exactly athanor, server and the members
+// ownerWith is an owner of exactly athanor, server and the members
 // extra names, the first two read here and the object answered for the
 // caller to read extra's, in their order.
 func (c *checker) ownerWith(v any, at string, extra []string) (OwnerRef, map[string]any) {
@@ -737,8 +733,7 @@ func (c *checker) ownerWith(v any, at string, extra []string) (OwnerRef, map[str
 	return OwnerRef{Athanor: athanor, Server: c.text(m, "server", at+".")}, m
 }
 
-// ownerEpochs is Prima's owners/4 of owners at an epoch, a list of no
-// bound but its body's.
+// ownerEpochs are owners at an epoch, a list of no bound but its body's.
 func (c *checker) ownerEpochs(wire map[string]any, name string) []OwnerEpoch {
 	list, ok := wire[name].([]any)
 	if !ok {
@@ -755,8 +750,8 @@ func (c *checker) ownerEpochs(wire map[string]any, name string) []OwnerEpoch {
 	return out
 }
 
-// ownerRefs is Prima's owners/4 of owners alone: a list past max is
-// refused before any entry is read.
+// ownerRefs are owners alone: a list past max is refused before any entry is
+// read.
 func (c *checker) ownerRefs(wire map[string]any, name string, max int) []OwnerRef {
 	list, ok := wire[name].([]any)
 	switch {
@@ -775,9 +770,8 @@ func (c *checker) ownerRefs(wire map[string]any, name string, max int) []OwnerRe
 	return out
 }
 
-// programs is Prima's programs/1: 1 to MaxPrograms, counted first, then
-// each definition in order, a name given twice refused once its program
-// has read.
+// programs are 1 to MaxPrograms, counted first, then each definition in order,
+// a name given twice refused once its program has read.
 func (c *checker) programs(v any) []Program {
 	if c.err != nil {
 		return nil
@@ -808,7 +802,7 @@ func (c *checker) programs(v any) []Program {
 	return out
 }
 
-// program is Prima's program/2.
+// program is one program's definition.
 func (c *checker) program(v any, at string) Program {
 	m := c.object(v, at)
 	p := at + "."
@@ -853,11 +847,10 @@ func (c *checker) programName(v any, name string) string {
 	return s
 }
 
-// command is Prima's command/2 over check_command/1, in its order: text
-// that trims to nothing (Unicode's whitespace, as String.trim/1 and
-// strings.TrimSpace both read it), then past MaxCommandBytes, then a NUL,
+// command is a program's command, refused in this order: text that is
+// nothing but Unicode's whitespace, then past MaxCommandBytes, then a NUL,
 // then vault: in any case. No character but A to Z lowers to one of
-// "vault:", so strings.ToLower finds what String.downcase/1 finds.
+// "vault:", so strings.ToLower finds it in any.
 func (c *checker) command(v any, name string) string {
 	s, ok := v.(string)
 	switch {
@@ -877,7 +870,7 @@ func (c *checker) command(v any, name string) string {
 	return ""
 }
 
-// envNames is Prima's env_names/2: each an uppercase name of the backends
+// envNames are names of variables: each an uppercase name of the backends
 // pattern, none twice, none reserved. The pattern is narrower than the
 // keeper's, so a name that passes it fails the keeper's check only as
 // reserved.
@@ -920,9 +913,8 @@ func (c *checker) homeMaxBytes(v any, home, name string) *uint64 {
 	return &n
 }
 
-// hosts is the keeper's rule for a spawn's hosts
-// (Prima.KeeperProtocol.valid_hosts?/1): 1 to protocol.MaxHosts distinct
-// exact hostnames.
+// hosts is the keeper's rule for a spawn's hosts: 1 to protocol.MaxHosts
+// distinct exact hostnames.
 func (c *checker) hosts(v any, name string) []string {
 	list, ok := v.([]any)
 	if !ok || len(list) == 0 || len(list) > protocol.MaxHosts {
@@ -997,7 +989,7 @@ func (c *checker) texts(v any) []byte {
 }
 
 // named is what an open, a packs message and a close name alike: one
-// lifetime of one key (Prima's named_lifetime/1).
+// lifetime of one key.
 type named struct{ program, homeID, key, mode, lifetime string }
 
 func (c *checker) named(wire map[string]any) named {
@@ -1034,7 +1026,7 @@ func (c *checker) sessionID(v any) string {
 	return s
 }
 
-// openSize is Prima's open_size/2: a terminal open names rows and cols, a
+// openSize is the size an open names: a terminal open names rows and cols, a
 // run open neither.
 func (c *checker) openSize(wire map[string]any, mode string) (rows, cols uint64) {
 	if c.err != nil {
@@ -1062,7 +1054,7 @@ func (c *checker) openSize(wire map[string]any, mode string) (rows, cols uint64)
 }
 
 // digest is a set digest: sha256: and 64 lowercase hex digits. Whatever
-// member holds it (an open's packs among them), Prima's digest/1 names it
+// member holds it (an open's packs among them), its refusal names it
 // digest.
 func (c *checker) digest(v any) string {
 	s, ok := v.(string)
@@ -1124,8 +1116,8 @@ func (c *checker) inputBytes(v any) []byte {
 	return nil
 }
 
-// argv is Prima's argv/1: at most MaxArgv, counted first, each text of at
-// most MaxCommandBytes with no NUL.
+// argv are at most MaxArgv, counted first, each text of at most MaxCommandBytes
+// with no NUL.
 func (c *checker) argv(v any) []string {
 	list, ok := v.([]any)
 	switch {
@@ -1148,7 +1140,7 @@ func (c *checker) argv(v any) []string {
 	return out
 }
 
-// lines is Prima's lines/1: each text with no newline or NUL, then within
+// lines are texts, each with no newline or NUL, then within
 // MaxLineBytes.
 func (c *checker) lines(v any) []string {
 	list, ok := v.([]any)
