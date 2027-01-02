@@ -58,6 +58,7 @@ impl ScriptedRoster {
             fresh: None,
             replay: Replay::Keyed,
             reduces_authority: Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[],

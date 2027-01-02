@@ -27,7 +27,7 @@ pub(crate) mod value;
 
 /// The wire's version. A driver names its own in its first line, and one of
 /// another version is never written to.
-pub(crate) const VERSION: u64 = 23;
+pub(crate) const VERSION: u64 = 24;
 /// The most bytes of one line, either way.
 pub(crate) const MAX_LINE_BYTES: usize = 1_048_576;
 /// The most values of one line, either way.
@@ -38,7 +38,7 @@ pub(crate) const MAX_ID_BYTES: usize = 256;
 pub(crate) const MAX_DETAIL_BYTES: usize = 2_048;
 /// The most bytes of each text of a question.
 pub(crate) const MAX_QUESTION_BYTES: usize = 8_192;
-/// The most options of a question, fields of a form and options of a field.
+/// The most options of a question.
 pub(crate) const MAX_OPTIONS: usize = 16;
 /// How long a driver gives its program to name its version,
 pub(crate) const VERSION_WAIT_MS: u64 = 60_000;

@@ -53,42 +53,6 @@ pub(crate) struct Listener {
     pub(crate) hosts: Vec<String>,
 }
 
-/// Where the bytes of a home's blobs are.
-pub(crate) enum Blobs {
-    Folder(PathBuf),
-    Bucket(
-        #[cfg_attr(
-            not(test),
-            expect(
-                dead_code,
-                reason = "this release opens no home whose blobs are in one"
-            )
-        )]
-        Bucket,
-    ),
-}
-
-/// A bucket of an object store, and the machine's key to it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "this release opens no home whose blobs are in one"
-    )
-)]
-pub(crate) struct Bucket {
-    pub(crate) name: String,
-    pub(crate) region: String,
-    /// None for the region's own at AWS.
-    pub(crate) endpoint: Option<Home>,
-    /// What every object's name begins with.
-    pub(crate) prefix: Option<String>,
-    /// Whether the bucket is in the path of a request and not in its host.
-    pub(crate) path_style: bool,
-    pub(crate) access_key_id: String,
-    pub(crate) secret_access_key: Secret<String>,
-}
-
 /// How much there may be at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits {
@@ -141,8 +105,6 @@ pub(crate) struct Description {
     pub(crate) ways: Opened,
     /// Who the proxy's listener lets in. Empty for a home that has none.
     pub(crate) trusted_proxies: Vec<IpAddr>,
-    /// None for the home's own folder.
-    pub(crate) blobs: Option<Blobs>,
     /// By what the home is claimed in the object storage it is kept in as well.
     /// None for one that is kept here alone.
     pub(crate) replica: Option<Replica>,
@@ -533,7 +495,6 @@ impl Description {
             own: own.into_iter().map(IpAddr::into).collect(),
         };
         let freshness = freshness(&mut fields)?;
-        let blobs = fields.may("blobs", "", Some)?.map(blobs).transpose()?;
         let replica = fields.may("replica", "", Some)?.map(replica).transpose()?;
         let witness = fields.may("witness", SOCKET, socket_path)?;
         let place = fields.may("place", SOCKET, socket_path)?;
@@ -567,7 +528,6 @@ impl Description {
             link_secret,
             ways,
             trusted_proxies: trusted.unwrap_or_default(),
-            blobs,
             replica,
             witness,
             place,
@@ -740,51 +700,6 @@ fn apart(places: &[(String, At)]) -> Result<(), Stop> {
         }
     }
     Ok(())
-}
-
-fn blobs(value: Value) -> Result<Blobs, Stop> {
-    let mut fields = Fields::of("blobs.", value)?;
-    let folder = fields.may("path", PATH, path)?;
-    let bucket = fields.may("s3", "", Some)?.map(bucket).transpose()?;
-    fields.end()?;
-    match (folder, bucket) {
-        (Some(folder), None) => Ok(Blobs::Folder(folder)),
-        (None, Some(bucket)) => Ok(Blobs::Bucket(bucket)),
-        (Some(_), Some(_)) => Err(refused("the description: blobs has two places")),
-        (None, None) => Err(refused("the description: blobs has no place")),
-    }
-}
-
-fn bucket(value: Value) -> Result<Bucket, Stop> {
-    let mut fields = Fields::of("blobs.s3.", value)?;
-    let name = |value| text(value).filter(|it| (3..=63).contains(&it.len()) && is_host(it));
-    let region = |value| text(value).filter(|it| !it.contains('.') && is_host(it));
-    let endpoint = |value| Home::parse(&text(value)?);
-    let prefix = |value| {
-        let is_part = |part: &str| !["", ".", ".."].contains(&part);
-        let held = |it: &String| it.split('/').all(is_part) && !it.contains(char::is_control);
-        text(value).filter(held)
-    };
-    let is_key = |it: &String| it.bytes().all(|b| b.is_ascii_graphic());
-    let secret = |value| {
-        let secret = Secret::new(text(value)?);
-        is_key(secret.expose_secret()).then_some(secret)
-    };
-    let bucket = Bucket {
-        name: fields.need("bucket", "is not a bucket's name", name)?,
-        region: fields.need("region", "is not a region's name", region)?,
-        endpoint: fields.may("endpoint", "is not an http or https origin", endpoint)?,
-        prefix: fields.may("prefix", "is not what a name begins with", prefix)?,
-        path_style: fields
-            .may("path_style", "is not true or false", |it| it.as_bool())?
-            .unwrap_or_default(),
-        access_key_id: fields.need("access_key_id", "is not a key's id", |value| {
-            text(value).filter(is_key)
-        })?,
-        secret_access_key: fields.need("secret_access_key", "is not a key", secret)?,
-    };
-    fields.end()?;
-    Ok(bucket)
 }
 
 /// Whose the home is in object storage, and where that is asked.

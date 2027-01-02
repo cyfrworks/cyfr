@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package logx writes cyfr-locus's log lines to stderr: plain text, or one
-// JSON object per line when CYFR_LOG_FORMAT=json, in the shape
-// Prima.JsonFormatter writes. Lines carry no backend output, and no
+// JSON object per line where the operator has asked for it (FormatEnv), in the
+// shape each role's own are (package role). Lines carry no backend output, and no
 // environment value but the egress guard's own configuration, which its
 // lines name (package guard): cyfr's fixed addresses and the private hosts.
 package logx
@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -26,11 +27,18 @@ type Logger struct {
 	component string
 }
 
+// FormatEnv is the operator's setting of every line's format, `json` for an
+// object and text for anything else: a value that is neither is refused by the
+// roles, which read it too.
+const FormatEnv = "LOCUS_LOG_FORMAT"
+
 // New returns a logger for component writing to stderr, in the format
-// CYFR_LOG_FORMAT selects.
+// FormatEnv selects.
 func New(component string) *Logger {
-	return NewWriter(os.Stderr, component, os.Getenv("CYFR_LOG_FORMAT") == "json")
+	return NewWriter(os.Stderr, component, isJSON())
 }
+
+func isJSON() bool { return strings.TrimSpace(os.Getenv(FormatEnv)) == "json" }
 
 // NewWriter returns a logger writing to out.
 func NewWriter(out io.Writer, component string, asJSON bool) *Logger {

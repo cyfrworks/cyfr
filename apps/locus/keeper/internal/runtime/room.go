@@ -12,15 +12,16 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
-// asks is the room that what is on its way has in the service, of every home together
-// (Prima.LocusRoles' runtime bodies): a frame of a runner's from when it begins to come
-// until its request was sent on; what admits a child, where that is long, until it was
-// read; and a question of a home's own while it comes. What a home and its runs ask has its
-// share of it at most. One waits behind those that are moving alone: what stood still for
-// standsStill gives way to it, a home that takes none of its calls, or sends no more of an
-// admission or a question, a server that takes none of a request, a runner in the middle of
-// a frame. It is the asking home's own that does, or that of one which has more than an
-// even part of the room (gives).
+// asks is the room that what is on its way has in the service, of every home
+// together (locus_roles.json's runtime bodies): a frame of a runner's from
+// when it begins to come until its request was sent on; what admits a child,
+// where that is long, until it was read; and a question of a home's own while
+// it comes. What a home and its runs ask has its share of it at most. One
+// waits behind those that are moving alone: what stood still for standsStill
+// gives way to it, a home that takes none of its calls, or sends no more of an
+// admission or a question, a server that takes none of a request, a runner in
+// the middle of a frame. It is the asking home's own that does, or that of one
+// which has more than an even part of the room (gives).
 type asks struct {
 	count        *count.Count
 	bound, share int64

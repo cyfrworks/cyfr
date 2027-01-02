@@ -5,15 +5,13 @@
 
 import { button, el } from "../dom.ts";
 import type { Audience, Offered, Share } from "../gen/share.ts";
+import { vaultCredentialKind } from "../../../shared/src/gen/words.ts";
 import { type Choice, apart, begun } from "../../../shared/src/names.ts";
 import { type Ground, type Listing, type Page, asks, empty, part, pill, row } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
 import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
-
-/** What kind of credential somebody else shares. */
-const KINDS: Record<Offered["kind"], string> = { api_key: "API key" };
 
 /** How a share stands, in words. */
 const STATES: Record<Share["state"], string> = { live: "Shared", revoked: "Stopped" };
@@ -79,7 +77,7 @@ export function shares(ground: Ground, page: Page): void {
       await read();
       const { yours, others } = await all();
       const theirs = new Map(apart(others.map(({ share, name }) => [share, name])));
-      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("div", { class: "setting-meta" }, el("div", {}, people.shows(owner, (called) => `from ${called}`), ` · ${KINDS[kind]} · may be sent to ${hosts.join(", ")}`)))));
+      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("div", { class: "setting-meta" }, el("div", {}, people.shows(owner, (called) => `from ${called}`), ` · ${vaultCredentialKind[kind]} · may be sent to ${hosts.join(", ")}`)))));
       return { items: yours };
     },
     ({ share, subject, audience, caps, state, used_today }, again, made) =>

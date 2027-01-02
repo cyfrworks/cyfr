@@ -164,7 +164,7 @@ fn admitted(bytes: &[u8]) -> Result<(), Refusal> {
 }
 
 /// The functions of a reagent whose bytes are `bytes` and whose WIT is
-/// `wit`, as their document: what `prima::form` reads a call by.
+/// `wit`, as their document: what a call is read by (`json_form.json`).
 pub(crate) fn read(bytes: &[u8], wit: &Files) -> Result<Value, Refusal> {
     if bytes.len() > MAX_REAGENT_BYTES {
         return Err(TOO_LARGE);
@@ -658,6 +658,34 @@ fn signature(
     Ok((params, result))
 }
 
+/// The most types nested in one another, which is WebAssembly's own bound.
+const MAX_TYPE_DEPTH: usize = 100;
+
+/// Whether a value of the type that `ty` notes can be written as JSON: none of a
+/// resource, a stream, a future or an error context can, nor of what holds one.
+fn has_json_form(ty: &Value, depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    let Some(members) = ty.as_object() else {
+        return ty.as_text().is_some_and(|name| name != "error-context");
+    };
+    let within = |ty: &Value| *ty == Value::Null || has_json_form(ty, depth);
+    let each = |of: &Value, member: &str| {
+        let items = of.get(member).and_then(Value::as_list).unwrap_or_default();
+        items.iter().filter_map(|item| item.get("type")).all(within)
+    };
+    members.iter().all(|(kind, of)| match kind {
+        "list" | "option" => within(of),
+        "tuple" => of.as_list().unwrap_or_default().iter().all(within),
+        "record" => each(of, "fields"),
+        "variant" => each(of, "cases"),
+        "result" => ["ok", "err"].iter().filter_map(|it| of.get(it)).all(within),
+        "enum" | "flags" => true,
+        _ => false,
+    })
+}
+
 fn entry(
     resolve: &Resolve,
     name: &str,
@@ -666,7 +694,7 @@ fn entry(
 ) -> Result<Value, Refusal> {
     room.named(name, &function.docs)?;
     let (params, result) = signature(resolve, function, room)?;
-    let formed = |ty: &Value| prima::form::Type::read(ty).is_ok();
+    let formed = |ty: &Value| has_json_form(ty, MAX_TYPE_DEPTH);
     let takes = params.as_list().unwrap_or_default().iter();
     let takes = takes.filter_map(|param| param.get("type")).all(formed);
     let json = takes && (result == Value::Null || formed(&result));
@@ -901,7 +929,7 @@ pub(crate) mod tests {
     /// can be built from, beside `cyfr:host`: whoever reads it copies it.
     #[test]
     fn the_worlds_the_shipped_scroll_shows_are_read() {
-        let builder = root().join("seed/entries/local/s/cyfr/1.2.8/skills/builder");
+        let builder = root().join("seed/entries/local/s/cyfr/1.2.9/skills/builder");
         // One that has another shown before it built in is read beside that.
         let read = |shown: &str, before: &[&str]| {
             let host = ("deps/cyfr-host/host.wit".to_owned(), HOST_WIT.into());
@@ -1615,6 +1643,22 @@ pub(crate) mod tests {
             let document = functions(&resolve, &binary, world).unwrap();
             assert_eq!(plain(&document), case["functions"], "{}", case["why"]);
         }
+    }
+
+    #[test]
+    fn a_type_has_a_form_in_json_exactly_when_it_has_a_schema() {
+        let types = vectors("json_form");
+        for case in types.cases("types") {
+            let ty = json::read(case["type"].to_string().as_bytes()).unwrap();
+            let formed = has_json_form(&ty, MAX_TYPE_DEPTH);
+            assert_eq!(formed, !case["schema"].is_null(), "{}", case["wit"]);
+        }
+        let nested = |depth: usize| {
+            let list = |ty: Value, _| object([("list", ty)]);
+            has_json_form(&(0..depth).fold("bool".into(), list), MAX_TYPE_DEPTH)
+        };
+        assert!(nested(MAX_TYPE_DEPTH - 1));
+        assert!(!nested(MAX_TYPE_DEPTH));
     }
 
     #[test]

@@ -13,14 +13,13 @@ import (
 
 // buffers is what every session's process has written and the service has
 // not yet answered, and the stderr each keeps, of every home: one lock over all
-// of it and the role's one count of unread output (Prima's text, "The buffer").
-// Past its bound what is dropped is of the home whose sessions hold most
-// together, among equals the one whose write passed it, so that no home's
-// writing drops a line of one that holds less. Within that home the session
-// holding most, among equals the one whose write passed the bound, drops its
-// oldest lines or chunks, then the stderr it keeps whole (locusbackends.Over,
-// Buffer.DropTo). One lock makes that choice exact: no session's holding moves
-// while it is made.
+// of it and the role's one count of unread output. Past its bound what is
+// dropped is of the home whose sessions hold most together, among equals the
+// one whose write passed it, so that no home's writing drops a line of one that
+// holds less. Within that home the session holding most, among equals the one
+// whose write passed the bound, drops its oldest lines or chunks, then the
+// stderr it keeps whole (locusbackends.Over, Buffer.DropTo). One lock makes
+// that choice exact: no session's holding moves while it is made.
 //
 // It takes no other lock and does no I/O: the table may read it under its
 // own lock, never the other way round.

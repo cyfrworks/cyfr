@@ -15,7 +15,7 @@ suite takes no third-party package.
 
 The wire is versioned: a header's first token is the version token `v1`, and
 one spelling another version (`v` and a decimal number) is `unknown_version`
-before the body is read; every body and answer carries `"v": 5` as its first
+before the body is read; every body and answer carries `"v": 6` as its first
 member, and a body without it, or at another version, is `unknown_version`
 once opened and before its `op` is read. A guest's outbound target is an
 `egress_pin` host call answered with a pin or refused by name
@@ -56,7 +56,7 @@ if _TESTS not in sys.path:
 import recipient  # noqa: E402
 
 PREFIX = "cyfr-locus/v1/runtime"
-VERSION = 5
+VERSION = 6
 VERSION_TOKEN = "v1"
 ANY_VERSION_TOKEN = re.compile(r"v(0|[1-9][0-9]*)")
 ATTEMPT_FIELDS = ("athanor_id", "execution_id", "attempt", "fence", "generation", "service")
@@ -1074,7 +1074,7 @@ def check_host_api(path, primitives):
         assert read_answer(call["answer"])[:2] == ("ok", disclosed), f"{what}: what it is answered"
 
     callbacks = [call["callback"] for call in v["calls"]]
-    assert sorted(callbacks) == sorted(c for c in v["timeouts_ms"] if c not in ("runner_exited", "report_events")), "host_api: one call per host callback"
+    assert sorted(callbacks) == sorted(c for c in v["timeouts_ms"] if c != "runner_exited"), "host_api: one call per host callback"
     uncertain_ops = check_uncertain_ops(v, os.path.join(os.path.dirname(path), "runner_relay.json"))
     for call in v["calls"]:
         args = reproduce(call, f"host_api {call['callback']}", call["callback"])
@@ -1213,15 +1213,6 @@ def check_host_api(path, primitives):
         assert known == (case is report["memory"]), f"{what}: read as {'a limit' if known else 'none of the three'}"
     _check_answer(report["memory"]["answer"], "host_api report memory")
     assert [r["error"] for r in report["memory_refusals"]] == ["lost", "lost"], "host_api report memory refusals: lost"
-
-    # A report of runner events names no member, its batch the args' one
-    # member; one record off the roster is CYFR's to refuse when it reads the
-    # batch, after the body.
-    for what, case in (("host_api events report", v["events_report"]), ("host_api events report off the roster", v["events_report"]["off_roster"])):
-        args, refusal = read_body("report_events", case["body"])
-        assert refusal is None and set(args) == {"events"} and args["events"], f"{what}: carries its batch alone"
-    _check_answer(v["events_report"]["answer"], "host_api events report")
-    assert v["retries"]["report_events"] == "never", "host_api events report: never sent again"
 
     first, second = v["retry_identity"]["first"], v["retry_identity"]["second"]
     reproduce(first, "host_api retry first", "admit_child")

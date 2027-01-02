@@ -1343,10 +1343,8 @@ mod tests {
         // Each of the first five, given by its bits, is exactly halfway
         // between two numbers of as few digits, and both read back as it:
         // a count of quarters or of eighths that ends in .25, .75, .125
-        // and .375. What ECMAScript writes (Node's `JSON.stringify`) and
-        // what the carried writers write (Erlang's shortest form) are the
-        // same digits, the even ones. The last two are halfway between
-        // nothing.
+        // and .375. What ECMAScript writes (Node's `JSON.stringify`) are the
+        // even ones. The last two are halfway between nothing.
         for (bits, written) in [
             (0x4314_3ff3_c1cb_0959, "1424953923781206.2"),
             (0x431a_7b82_cfd4_f705, "1863537789320641.2"),

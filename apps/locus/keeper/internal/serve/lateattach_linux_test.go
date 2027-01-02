@@ -18,7 +18,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
-	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 )
 
@@ -156,7 +155,7 @@ func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 	log := &handleLog{}
 	runtime.StartHandle(runtime.HandleOptions{Shared: runtime.NewShared(), ID: "rn-late-1", ServiceID: "svc-1", Boot: "boot-1",
 		Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", "echo the runner could not start >&2; exit 3"},
-		Owner: func(e runtime.HandleEvent) { events <- e }, Events: func(*runtime.Opening, runnerwire.Event) {}, Log: log,
+		Owner: func(e runtime.HandleEvent) { events <- e }, Log: log,
 		WatchdogGrace: time.Second})
 	until := func(kind runtime.HandleEventKind, d time.Duration) bool {
 		deadline := time.After(d)

@@ -4,8 +4,7 @@
 //! What a person always allows a tool, as another version of it is chosen, as
 //! nobody chose one, as it is switched off or removed, and as what comes by its
 //! name is from other hands. Compendium says whose tool a version is, and owes
-//! Sanctum word of another that is chosen, each with its own declaration of what
-//! the word says.
+//! Sanctum word of another that is chosen.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,11 +16,11 @@ use compendium::ops::{
 };
 use compendium::ports::Facts;
 use compendium::testkit::{FakeBuilds, fill, keeps};
-use compendium::{Compendium, EntryActivated, Provenance, Shipped};
+use compendium::{Compendium, Provenance, Shipped};
 use prima::dest::{Method, Scheme};
 use prima::digest::Digest;
 use prima::{Actor, AthanorId, CardId, Generation, Operation, Refusal, RunId};
-use sanctum::cards::{Checked, Code, Line, LineKind};
+use sanctum::cards::{Chain, Checked, Code, Line, LineKind, Link};
 use sanctum::ops::system::Verdict;
 use sanctum::ops::{
     SystemAnswers, SystemAnswersAnswer, SystemAnswersArgs, SystemHandlers, SystemSettle,
@@ -33,8 +32,6 @@ use sanctum::testing::{
 };
 use sanctum::{Admitted, Caller, Execution, ExecutionFences, RawCall, Sanctum};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
 
 use crate::seed::{release, signs_in};
 use crate::support::entry;
@@ -133,9 +130,11 @@ impl Live {
         let compendium = self.compendium.clone();
         let read = self.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
-            compendium.entries().runnable(&rows, &named)
+            let entries = compendium.entries();
+            let runs = entries.runnable(&rows, &named)?;
+            entries.code(&rows, &named, (runs.manifest, runs.artifact.digest))
         });
-        read.await.unwrap().code
+        read.await.unwrap()
     }
 
     async fn admitted<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
@@ -146,8 +145,20 @@ impl Live {
 
     /// A run of `code`, which is `named`, asks to reach `host`.
     async fn asks_as(&self, code: Code, named: &str, host: &str) -> Checked {
+        self.asks_through([(code, named)], host).await
+    }
+
+    /// A run of the last of `links`, which each of the others started the next of,
+    /// asks to reach `host`.
+    async fn asks_through<const N: usize>(&self, links: [(Code, &str); N], host: &str) -> Checked {
         static RUNS: AtomicU64 = AtomicU64::new(0);
         let run = RunId::mint(1, numbered(RUNS.fetch_add(1, Ordering::Relaxed)));
+        let links = links.map(|(code, named)| Link {
+            code,
+            entry: Some(entry(named)),
+        });
+        let mut above = Vec::from(links);
+        let asks = above.pop().unwrap();
         let line = Line {
             by: Actor::Run {
                 id: run,
@@ -155,8 +166,7 @@ impl Live {
             },
             fence: Generation::FIRST,
             number: 1,
-            code,
-            entry: Some(entry(named)),
+            chain: Chain::of(above, asks),
             digest: Digest::of(host.as_bytes()),
             kind: LineKind::Http {
                 host: host.to_owned(),
@@ -475,6 +485,7 @@ async fn a_version_is_its_athanors_own_only_where_it_was_made_there() {
     let forked = Provenance::Forked {
         from: entry(ONE),
         manifest: Digest::of(b"what it was forked from"),
+        others: Default::default(),
     };
     let built = Provenance::Built {
         build: RunId::mint(1, numbered(1)),
@@ -482,6 +493,7 @@ async fn a_version_is_its_athanors_own_only_where_it_was_made_there() {
         toolchain: "a toolchain".to_owned(),
         toolchain_digest: None,
         libraries: Vec::new(),
+        others: Default::default(),
     };
     let home = Live::new().await;
     for (minor, from, is_own) in [
@@ -624,44 +636,5 @@ async fn a_version_that_is_chosen_again_waits_on() {
         assert_eq!(home.hears().await, 0);
         assert_eq!(home.stand(&waits).await, WAITS);
         assert!(home.is_allowed(TOOL, ALWAYS).await);
-    }
-}
-
-/// `said`, as Sanctum reads it. It reads nothing that says less, or more.
-fn read<T: DeserializeOwned>(said: &impl Serialize) -> T {
-    let said = serde_json::to_value(said).unwrap();
-    let reads = |said: Value| serde_json::from_value::<T>(said);
-    let members = said.as_object().unwrap();
-    for member in members.keys() {
-        let mut less = members.clone();
-        less.remove(member);
-        assert!(reads(less.into()).is_err(), "it reads without {member}");
-    }
-    let mut more = members.clone();
-    more.insert("more".to_owned(), json!(null));
-    assert!(reads(more.into()).is_err(), "it reads with more");
-    reads(said).unwrap()
-}
-
-#[test]
-fn sanctum_reads_all_that_compendium_says_of_an_entry() {
-    let [manifest, before] = ["now", "before"].map(|text| Digest::of(text.as_bytes()));
-    for replaced in [None, Some(before)] {
-        let owed = EntryActivated {
-            entry: entry("r:local.kept:2.0.0"),
-            manifest,
-            replaced,
-        };
-        let sanctum::EntryActivated {
-            entry,
-            manifest,
-            replaced,
-        } = read(&owed);
-        let heard = EntryActivated {
-            entry,
-            manifest,
-            replaced,
-        };
-        assert_eq!(heard, owed);
     }
 }

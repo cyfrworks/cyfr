@@ -162,7 +162,7 @@ def scripted_controller(image):
         expect(status == 200 and hello["boot"] == boot and hello["pool"] == {"size": POOL_LAST - POOL_FIRST + 1,
                                                                             "free": POOL_LAST - POOL_FIRST + 1},
                "hello names the service's lifetime and its whole pool free", hello)
-        status, reconciled, _ = c.reconcile([])
+        status, reconciled, _ = c.reconcile()
         expect(status == 200 and reconciled["released"] == [], "a reconcile of nothing keeps nothing", reconciled)
 
         env = {"PROBE_SECRET": SECRET, "LOG_LEVEL": LITERAL}

@@ -189,10 +189,7 @@ impl Over {
             );
             return !is_asked_amiss;
         }
-        let is_one = matches!(
-            &*self.0,
-            "memory" | "silent" | "unready" | "refused:program_failed"
-        );
+        let is_one = matches!(&*self.0, "memory" | "silent" | "unready");
         is_one || self.is_exit() && !self.is_clean()
     }
 
@@ -230,7 +227,6 @@ impl Over {
             "busy" => "Too many programs that use a credential are open. Close one first.",
             "refused:capacity" => "There wasn't enough room to run it.",
             "refused:home_over_cap" => "Its folder is full.",
-            "refused:program_failed" => "It crashed too often. Change it to try again.",
             "refused:definition" => {
                 "It is no longer allowed to use a credential it was given. Confirm the program \
                  again."
@@ -471,7 +467,6 @@ mod tests {
             Over::exited(None),
             Over::exited(Some(3)),
             Over::exited(Some(0)).while_asked(),
-            Over::refused("program_failed"),
             Over::driver("ended"),
             Over::driver("unreadable"),
             Over::driver("out_of_turn"),

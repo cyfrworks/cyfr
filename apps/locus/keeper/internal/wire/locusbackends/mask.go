@@ -15,11 +15,11 @@ import (
 )
 
 // Masked are the values masking replaces, of an owner's credential values
-// (Prima's masked_values): each value and its last word after a space, so
-// a value given with its scheme ("Bearer <token>") is masked bare too, of
-// at least eight bytes, each once, the longest first by bytes and those of
-// equal length in the order given, so a value that holds another is masked
-// whole.
+// (Forms::of_session_values of crates/prima/src/mask.rs): each value and its
+// last word after a space, so a value given with its scheme ("Bearer <token>")
+// is masked bare too, of at least eight bytes, each once, the longest first by
+// bytes and those of equal length in the order given, so a value that holds
+// another is masked whole.
 func Masked(secrets []string) []string {
 	var values []string
 	seen := map[string]bool{}
@@ -37,13 +37,13 @@ func Masked(secrets []string) []string {
 }
 
 // minEncodedChars is how long a value is that is looked for encoded too
-// (Prima's MIN_ENCODED_CHARS).
+// (MIN_ENCODED_CHARS of crates/prima/src/mask.rs).
 const minEncodedChars = 4
 
 // Spells is whether name, a hostname, holds any of secrets, each value or its
 // last word after a space, whatever case either is in: as it is or, where it has
 // minEncodedChars characters or more, in base64 of either alphabet with its
-// padding or without, or in hexadecimal (Prima's Forms::is_in_name; what a
+// padding or without, or in hexadecimal (Forms::is_in_name there; what a
 // hostname cannot spell, a value's JSON and percent encodings, is not looked
 // for). A name cannot be masked: one that holds a value is told nobody.
 func Spells(name string, secrets []string) bool {
@@ -70,8 +70,8 @@ func Spells(name string, secrets []string) bool {
 }
 
 // Mask is text with every masked value replaced with [REDACTED], value by
-// value in Masked's order (Prima's mask/2 of a string). A run's lines and a
-// status's stderr tail pass through it.
+// value in Masked's order. A run's lines and a status's stderr tail pass
+// through it.
 func Mask(text string, values []string) string {
 	return maskBefore(text, values, len(text))
 }
@@ -106,13 +106,12 @@ func maskBefore(text string, values []string, end int) string {
 	return text[:end]
 }
 
-// Masker masks a terminal's output as a stream (Prima's masker/1): a value
-// split across two writes is masked as one, the end of a write that
-// begins a value held until the bytes after it settle whether the value
-// follows. Every byte a value covers is masked, and values that overlap are
-// one mask. Each value keeps its match state across writes. One masker serves
-// one session for its life and holds the owner's credentials: nothing prints
-// it.
+// Masker masks a terminal's output as a stream: a value split across two writes
+// is masked as one, the end of a write that begins a value held until the bytes
+// after it settle whether the value follows. Every byte a value covers is
+// masked, and values that overlap are one mask. Each value keeps its match
+// state across writes. One masker serves one session for its life and holds the
+// owner's credentials: nothing prints it.
 type Masker struct {
 	matches []prefixMatch
 	firsts  [256]bool

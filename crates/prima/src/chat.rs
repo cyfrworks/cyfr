@@ -459,7 +459,9 @@ impl fmt::Debug for RawPush {
 /// One thing a platform posted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pushed {
-    Said(Inbound),
+    /// What a person wrote, and when by the platform's clock, in Unix
+    /// milliseconds.
+    Said(Inbound, u64),
     /// It did not deliver a message it had taken, since the chat's person
     /// wrote too long ago: its own id of that. It takes the same message
     /// once they write again.

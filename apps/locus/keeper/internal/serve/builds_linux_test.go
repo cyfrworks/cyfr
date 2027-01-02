@@ -134,13 +134,13 @@ func runBuild(t *testing.T, ctx context.Context, k builds.Keeper, plan *builds.P
 	return err, said
 }
 
-// PB2, and a build's stdin, log and exit on the keeper's own server: two
+// A build's stdin, log and exit on the keeper's own server: two
 // builds at once, the builds' cap, each of the largest source archive at a
 // build's one processor, twenty runs. Every stdin frame is written within
 // the client's 5 s write bound and the stdin ended, which the script's tar
 // needs to finish; each build answers its exit, 127, with its log's line
 // saying why. The slowest frame, the median and the 99th percentile are
-// printed (plan §17.8).
+// printed.
 func TestABuildsStdinIsWrittenWithinItsBoundAtTheBuildsCap(t *testing.T) {
 	plan := largestRustPlan(t)
 	ck := buildsKeeper(t)
@@ -189,10 +189,10 @@ func TestABuildsStdinIsWrittenWithinItsBoundAtTheBuildsCap(t *testing.T) {
 		t.Fatalf("%d stdin bytes in %d frames, %d ends of %d", written, len(all), ends, runs*cap)
 	}
 	slices.Sort(slowest)
-	t.Logf("PB2: %d builds, %d stdin frames; slowest %v, median %v, 99th percentile %v; each run's slowest from %v to %v",
+	t.Logf("%d builds, %d stdin frames; slowest %v, median %v, 99th percentile %v; each run's slowest from %v to %v",
 		runs*cap, len(all), all[len(all)-1], all[len(all)/2], all[len(all)*99/100], slowest[0], slowest[len(slowest)-1])
 	if all[len(all)-1] >= time.Second {
-		t.Errorf("PB2: a stdin frame took %v, past 1 s: the plan's §17.8 stops here for a ruling", all[len(all)-1])
+		t.Errorf("a stdin frame took %v, past 1 s", all[len(all)-1])
 	}
 }
 

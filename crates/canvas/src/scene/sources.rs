@@ -33,6 +33,16 @@ pub(crate) fn of<'a>(doc: &Doc, told: impl IntoIterator<Item = &'a NodeId>) -> S
     sources
 }
 
+/// Every scope that anything on the canvas draws on.
+pub(crate) fn all(doc: &Doc) -> ScopeSet {
+    let mut sources = ScopeSet::new();
+    let assets = doc.assets.values().map(|it| &it.sources);
+    for from in doc.nodes().map(|it| &it.sources).chain(assets) {
+        sources.absorb(from);
+    }
+    sources
+}
+
 /// What `node` draws on by itself, as it stands or as it stood: every write
 /// it took, and every asset it shows.
 pub(crate) fn alone(doc: &Doc, node: &Node) -> ScopeSet {

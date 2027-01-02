@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use arca::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, Reaction, ScopedTx, Store, StoreError,
-    Value, WriteTx,
+    Value, WriteTx, backoff,
 };
 use prima::task::Token;
 use prima::{Refusal, Revision, ScopeId};
@@ -287,11 +287,4 @@ impl Consumer for Publish {
             Entered::Nothing => Ok(Reaction::Done),
         }
     }
-}
-
-/// How long is waited after so many failures in a row.
-fn backoff(times: u32) -> Duration {
-    const FIRST: Duration = Duration::from_millis(100);
-    const LONGEST: Duration = Duration::from_secs(30);
-    FIRST.saturating_mul(1 << times.min(16)).min(LONGEST)
 }

@@ -44,7 +44,6 @@ pub(crate) enum Event {
     },
     Models(Listing),
     Status(Status),
-    Forgot(Forgot),
     Updated {
         id: Id,
         did: Updated,
@@ -86,12 +85,6 @@ records! {
         /// is said of its account.
         account: Option<SignedOut>,
         version: Option<Version>,
-    }
-
-    /// The program's own removal of a session was asked and confirmed.
-    Forgot {
-        id: Id,
-        session: Id,
     }
 
     /// A piece of a message's text, as it is written.
@@ -226,8 +219,6 @@ pub(crate) enum Refusal {
     Unsupported,
     /// It may have been done, so nobody asks it again.
     Uncertain,
-    /// The program's own removal passed over the session, as it will again.
-    Skipped,
 }
 
 /// The program's own lines. While none comes, the program is silent.
@@ -455,7 +446,6 @@ words! {
     Why {
         Unsupported = "unsupported",
         Uncertain = "uncertain",
-        Skipped = "skipped",
     }
 }
 
@@ -538,7 +528,6 @@ impl Event {
             Self::Native { what, .. } => what.name(),
             Self::Models(_) => "models",
             Self::Status(_) => "status",
-            Self::Forgot(_) => "forgot",
             Self::Updated { .. } => "updated",
             Self::Background(_) => "background",
             Self::Woke => "woke",
@@ -559,7 +548,6 @@ impl Event {
             "refused" => members.record().map(Self::Refused),
             "models" => members.record().map(Self::Models),
             "status" => members.record().map(Self::Status),
-            "forgot" => members.record().map(Self::Forgot),
             "updated" => members.take("id").and_then(|id| {
                 let did = members.record()?;
                 Some(Self::Updated { id, did })
@@ -601,7 +589,6 @@ impl Event {
             } => what.give(made.with("gen", generation).with("work", work)),
             Self::Models(listing) => listing.give(made),
             Self::Status(status) => status.give(made),
-            Self::Forgot(forgot) => forgot.give(made),
             Self::Updated { id, did } => did.give(made.with("id", id)),
             Self::Background(on) => made.with("on", on),
             Self::Relay(Asked::Request(request)) => request.give(made),
@@ -620,7 +607,6 @@ impl Record for Refused {
         let how = match members.take("why")? {
             Some(Why::Unsupported) => Refusal::Unsupported,
             Some(Why::Uncertain) => Refusal::Uncertain,
-            Some(Why::Skipped) => Refusal::Skipped,
             None => {
                 let account = members.take("account")?;
                 let program = match members.take("program")? {
@@ -649,7 +635,6 @@ impl Record for Refused {
             }
             Refusal::Unsupported => made.with("why", &Why::Unsupported),
             Refusal::Uncertain => made.with("why", &Why::Uncertain),
-            Refusal::Skipped => made.with("why", &Why::Skipped),
         }
     }
 }

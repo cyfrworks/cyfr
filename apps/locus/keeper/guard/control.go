@@ -15,23 +15,24 @@
 // island's service mounts read-only: only root reaches it, and in the
 // service that is the keeper alone. Each route is made in the IPv4 /16 the
 // guard's static rules chose for routes. Each message is one packet
-// holding one JSON object, carrying `"v": 6` and a `type`:
+// holding one JSON object, carrying `"v": 7` and a `type`:
 //
-//	{"v":6,"type":"hello","netns":"net:[…]"}                                    guard, on connect
-//	{"v":6,"type":"hello","netns":"net:[…]","machines":…}                       guard, on connect, routing no machine
-//	{"v":6,"type":"admit","spawn_id":…,"reach":"island"}                        keeper, with three descriptors
-//	{"v":6,"type":"admit","spawn_id":…,"reach":"hosts","hosts":[…]}             keeper, with three descriptors
-//	{"v":6,"type":"admit","spawn_id":…,"reach":"role","port":…,"private":…}     keeper, with three descriptors
-//	{"v":6,"type":"admit","spawn_id":…,"machine_uid":…,"reach":…}               keeper, with four descriptors
-//	{"v":6,"type":"change","spawn_id":…,"reach":…,"hosts":[…]}                  keeper
-//	{"v":6,"type":"clear","spawn_id":…}                                         keeper
-//	{"v":6,"type":"admitted","spawn_id":…}                                      guard
-//	{"v":6,"type":"admitted","spawn_id":…,"inner":…,"gateway":…}                guard, to a machine's admit
-//	{"v":6,"type":"changed","spawn_id":…}                                       guard
-//	{"v":6,"type":"cleared","spawn_id":…}                                       guard
-//	{"v":6,"type":"refused","spawn_id":…,"reason":…}                            guard
-//	{"v":6,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
-//	{"v":6,"type":"unreached","spawn_id":…,"name":…,"reason":…}                guard, by itself
+//	{"v":7,"type":"hello","netns":"net:[…]"}                                    guard, on connect
+//	{"v":7,"type":"hello","netns":"net:[…]","machines":…}                       guard, on connect, routing no machine
+//	{"v":7,"type":"admit","spawn_id":…,"reach":"island"}                        keeper, with three descriptors
+//	{"v":7,"type":"admit","spawn_id":…,"reach":"hosts","hosts":[…]}             keeper, with three descriptors
+//	{"v":7,"type":"admit","spawn_id":…,"reach":"role","port":…,"private":…}     keeper, with three descriptors
+//	{"v":7,"type":"admit","spawn_id":…,"machine_uid":…,"reach":…}               keeper, with four descriptors
+//	{"v":7,"type":"change","spawn_id":…,"reach":…,"hosts":[…]}                  keeper
+//	{"v":7,"type":"clear","spawn_id":…}                                         keeper
+//	{"v":7,"type":"admitted","spawn_id":…}                                      guard
+//	{"v":7,"type":"admitted","spawn_id":…,"inner":…,"gateway":…}                guard, to a machine's admit
+//	{"v":7,"type":"admitted",…,"gateway":…,"private_hosts":[…]}                 guard, where the operator named private hosts
+//	{"v":7,"type":"changed","spawn_id":…}                                       guard
+//	{"v":7,"type":"cleared","spawn_id":…}                                       guard
+//	{"v":7,"type":"refused","spawn_id":…,"reason":…}                            guard
+//	{"v":7,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
+//	{"v":7,"type":"unreached","spawn_id":…,"name":…,"reason":…}                guard, by itself
 //
 // The hello names the network namespace the guard's rules judge, as
 // /proc/self/ns/net links to it; a keeper whose own differs is not behind
@@ -73,7 +74,10 @@
 // MachineBridge, which holds MachineNames and a host route to the inner
 // address. The guest takes the inner address (`admitted` names it and the
 // gateway), so the route's rules judge its traffic as a space's. The VMM
-// attaches to the tap with no capability, as its owner.
+// attaches to the tap with no capability, as its owner. `private_hosts` are the
+// IPv4 addresses and CIDRs of the private hosts the operator named, as this guard
+// resolved them, absent where there is none: the guest's own guard lets its spaces
+// ask for those too, and this one judges what comes of it.
 //
 // An admit names in `whose` the person the route is of, as the keeper calls
 // their athanor, `<home>/<athanor>`, where the keeper knows them: it is who the
@@ -133,7 +137,7 @@ import (
 )
 
 // Version is the version every message carries as `v`.
-const Version = 6
+const Version = 7
 
 // Message types.
 const (
@@ -229,7 +233,10 @@ type Message struct {
 	// the guest's and the guard's end's.
 	Inner   string `json:"inner,omitempty"`
 	Gateway string `json:"gateway,omitempty"`
-	Reason  string `json:"reason,omitempty"`
+	// PrivateHosts is an admitted machine's too: what it may ask for of the
+	// private addresses.
+	PrivateHosts []string `json:"private_hosts,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
 	// Name is an unreached's: the hostname asked for.
 	Name string `json:"name,omitempty"`
 	// Withdrawn is a refused change's: the route is withdrawn, its rules in
@@ -415,6 +422,9 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 	if (m.Inner != "") != (m.Gateway != "") || (m.Inner != "" && m.Type != TypeAdmitted) {
 		return Message{}, errors.New("an answer names a machine's two addresses, both, and only when admitted")
 	}
+	if m.PrivateHosts != nil && m.Inner == "" || len(privateHosts(m.PrivateHosts)) != len(m.PrivateHosts) {
+		return Message{}, errors.New("an answer names IPv4 addresses and CIDRs of private hosts, and only with a machine's own")
+	}
 	if m.Withdrawn && (m.Type != TypeRefused || asked != TypeChange) {
 		return Message{}, errors.New("only a change's refusal says its route is withdrawn")
 	}
@@ -432,6 +442,19 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 		return Message{}, fmt.Errorf("%s does not answer a %s", m.Type, asked)
 	}
 	return m, nil
+}
+
+// privateHosts are the IPv4 addresses and CIDRs of targets, each in its one form.
+func privateHosts(targets []string) []string {
+	var hosts []string
+	for _, t := range targets {
+		if a, err := CanonicalAddress(t); err == nil && a.Is4() {
+			hosts = append(hosts, t)
+		} else if p, err := netip.ParsePrefix(t); err == nil && p.Addr().Is4() && p.String() == t {
+			hosts = append(hosts, t)
+		}
+	}
+	return hosts
 }
 
 // checkUnreached checks what the guard says by itself: a spawn, a hostname and

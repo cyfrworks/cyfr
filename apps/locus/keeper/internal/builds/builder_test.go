@@ -23,8 +23,8 @@ import (
 
 // request is a read request of language and target with files, in the
 // order given.
-func request(language, target string, resolve bool, files ...string) builderprotocol.Request {
-	r := builderprotocol.Request{AthanorID: "ath_builder", Language: language, TargetType: target, Resolve: resolve, Deadline: "0"}
+func request(language, target string, files ...string) builderprotocol.Request {
+	r := builderprotocol.Request{AthanorID: "ath_builder", Language: language, TargetType: target, Deadline: "0"}
 	for i := 0; i+1 < len(files); i += 2 {
 		r.Sources = append(r.Sources, builderprotocol.Source{Path: files[i], Bytes: []byte(files[i+1])})
 	}
@@ -67,9 +67,9 @@ func TestSourcesThatMakeNoBuildAreMalformed(t *testing.T) {
 		req  builderprotocol.Request
 		want string
 	}{
-		{request("rust", "reagent", false, "lib.rs", "x"), "a rust build needs src/lib.rs among its sources"},
-		{request("javascript", "tincture", false, "index.js", "x"), "a javascript build needs package.json among its sources"},
-		{request("javascript", "tincture", false, "package.json", "{}"),
+		{request("rust", "reagent", "lib.rs", "x"), "a rust build needs src/lib.rs among its sources"},
+		{request("javascript", "tincture", "index.js", "x"), "a javascript build needs package.json among its sources"},
+		{request("javascript", "tincture", "package.json", "{}"),
 			"a javascript build needs package-lock.json beside package.json: a tincture builds only from its lockfile"},
 	} {
 		_, err := Prepare(context.Background(), c.req, Options{})
@@ -100,7 +100,7 @@ func TestASourcePathThatEndsInASlashIsMalformed(t *testing.T) {
 		{"javascript", "tincture", append(slices.Clone(tincture), map[string]any{"path": "extra//", "base64": ""}), "extra//"},
 	} {
 		raw, err := json.Marshal(map[string]any{"version": builderprotocol.Version, "athanor_id": "ath_builder",
-			"language": c.language, "target_type": c.target, "resolve": false, "deadline": 1, "sources": c.sources})
+			"language": c.language, "target_type": c.target, "deadline": 1, "sources": c.sources})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,8 +124,8 @@ func TestAToolchainThisMachineLacksIsUnavailable(t *testing.T) {
 		req      builderprotocol.Request
 		language string
 	}{
-		{request("rust", "reagent", false, "src/lib.rs", "x"), "rust"},
-		{request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}"), "javascript"},
+		{request("rust", "reagent", "src/lib.rs", "x"), "rust"},
+		{request("javascript", "tincture", "package.json", "{}", "package-lock.json", "{}"), "javascript"},
 	} {
 		_, err := Prepare(context.Background(), c.req, Options{})
 		want := builderprotocol.Unavailable("the " + c.language + " toolchain is not installed in this image")
@@ -139,7 +139,7 @@ func TestAToolchainThisMachineLacksIsUnavailable(t *testing.T) {
 // naming the registry it lacks.
 func TestAConfiguredCargoSeedThatIsMissingIsUnavailable(t *testing.T) {
 	withRust(t)
-	_, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x"), Options{CargoSeed: "/nonexistent/cargo-seed"})
+	_, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", "x"), Options{CargoSeed: "/nonexistent/cargo-seed"})
 	want := builderprotocol.Unavailable("the Cargo seed /nonexistent/cargo-seed/registry is missing from this image")
 	if got := refusalOf(t, err); got != refusalLine(t, want) {
 		t.Fatal(got)
@@ -148,7 +148,7 @@ func TestAConfiguredCargoSeedThatIsMissingIsUnavailable(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(seed, "registry"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x"), Options{CargoSeed: seed + "/"})
+	plan, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", "x"), Options{CargoSeed: seed + "/"})
 	if err != nil || plan.argv[5] != seed+"/" {
 		t.Fatalf("a seed that is there: %v, %q", err, plan.argv)
 	}
@@ -189,7 +189,7 @@ func hostWIT(t *testing.T) map[string]string {
 // it carries no Cargo.toml and cyfr:host's WIT.
 func TestARustPlanRunsTheReagentScriptOnItsSourcesTheTemplateAndTheWIT(t *testing.T) {
 	withRust(t)
-	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+	plan, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", "pub fn f() {}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,13 +208,13 @@ func TestARustPlanRunsTheReagentScriptOnItsSourcesTheTemplateAndTheWIT(t *testin
 }
 
 // A project's own Cargo.toml is taken as it is and names the WASM; a lock
-// builds --locked, and resolve drops it; sources with a world of their own
+// builds --locked; sources with a world of their own
 // get the host's WIT beside it, and sources carrying wit/deps/cyfr-host/
 // get none.
 func TestARustPlanTakesItsOwnManifestLockAndWIT(t *testing.T) {
 	withRust(t)
 	manifest := "[package]\nname = \"my-crate\"\nversion = \"0.1.0\"\n"
-	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x", "Cargo.toml", manifest,
+	plan, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", "x", "Cargo.toml", manifest,
 		"Cargo.lock", "# lock", "wit/world.wit", "package a:b;"), Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -229,20 +229,13 @@ func TestARustPlanTakesItsOwnManifestLockAndWIT(t *testing.T) {
 	}
 	own := map[string]string{"src/lib.rs": "x", "Cargo.toml": manifest, "wit/world.wit": "package a:b;",
 		"wit/deps/cyfr-host/host.wit": "package cyfr:host@1.0.0;"}
-	plan, err = Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x", "Cargo.toml", manifest,
+	plan, err = Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", "x", "Cargo.toml", manifest,
 		"wit/world.wit", "package a:b;", "wit/deps/cyfr-host/host.wit", "package cyfr:host@1.0.0;"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := archived(t, plan); !maps.Equal(got, own) {
 		t.Fatalf("its own host WIT: archive %v", got)
-	}
-	plan, err = Prepare(context.Background(), request("rust", "reagent", true, "src/lib.rs", "x", "Cargo.lock", "# lock"), Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := archived(t, plan); plan.argv[6] != "" || got["Cargo.lock"] != "" || len(got) != len(hostWIT(t))+2 {
-		t.Fatalf("resolve: argv %q, archive %v", plan.argv[4:], slices.Sorted(maps.Keys(got)))
 	}
 }
 
@@ -258,7 +251,7 @@ func withWac(t *testing.T) {
 // two files, one named with a space as PathSafety admits, and sources of
 // its own after src/lib.rs.
 func embedding(files ...string) builderprotocol.Request {
-	r := request("rust", "reagent", false, append([]string{"src/lib.rs", "x"}, files...)...)
+	r := request("rust", "reagent", append([]string{"src/lib.rs", "x"}, files...)...)
 	r.Libraries = []builderprotocol.Library{
 		{Reference: "r:local.indicators:0.1.0", Wasm: []byte("\x00asm indicators"),
 			Wit: []builderprotocol.Source{{Path: "indicators.wit", Bytes: []byte("package test:indicators@0.1.0;")}}},
@@ -325,7 +318,7 @@ func TestSourcesThatHoldALibrarysFolderAreMalformed(t *testing.T) {
 	}
 	for _, req := range []builderprotocol.Request{
 		embedding("wit/deps/embeds-3/x.wit", "own", "wit/deps/embeds-10/x.wit", "own"),
-		request("rust", "reagent", false, "src/lib.rs", "x", "wit/deps/embeds-1/x.wit", "own"),
+		request("rust", "reagent", "src/lib.rs", "x", "wit/deps/embeds-1/x.wit", "own"),
 	} {
 		if _, err := Prepare(context.Background(), req, Options{}); err != nil {
 			t.Errorf("%d libraries, sources %v: %v", len(req.Libraries), req.Sources, err)
@@ -343,7 +336,7 @@ func TestAReagentThatEmbedsLibrariesWithoutWacIsUnavailable(t *testing.T) {
 	if got := refusalOf(t, err); got != refusalLine(t, want) {
 		t.Fatal(got)
 	}
-	if _, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x"), Options{}); err != nil {
+	if _, err := Prepare(context.Background(), request("rust", "reagent", "src/lib.rs", "x"), Options{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -352,7 +345,7 @@ func TestAReagentThatEmbedsLibrariesWithoutWacIsUnavailable(t *testing.T) {
 // its file's name, on its sources alone.
 func TestATincturePlanRunsTheTinctureScriptOnItsSources(t *testing.T) {
 	withNode(t)
-	plan, err := Prepare(context.Background(), request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}", "src/a.js", "1"), Options{})
+	plan, err := Prepare(context.Background(), request("javascript", "tincture", "package.json", "{}", "package-lock.json", "{}", "src/a.js", "1"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +386,7 @@ func TestAPlanCarriesTheBuildsThreeNamesAlone(t *testing.T) {
 	t.Setenv("LC_CTYPE", "C.UTF-8")
 	t.Setenv("HTTP_PROXY", "http://proxy")
 	t.Setenv("LOCUS_BUILDS_TIMEOUT_MS", "270001")
-	plan, err := Prepare(context.Background(), request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}"), Options{})
+	plan, err := Prepare(context.Background(), request("javascript", "tincture", "package.json", "{}", "package-lock.json", "{}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -660,7 +653,7 @@ func TestARefusalsErrorNamesItsClassAlone(t *testing.T) {
 
 // The vector's paths are the ones the request reader refuses, so the
 // builder, which trusts its reader, never sees one: each of the request
-// checks that B1's reader holds is refused there.
+// checks that reader holds is refused there.
 func TestTheRequestChecksPrepareLeavesToTheReaderAreTheReaders(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -675,7 +668,7 @@ func TestTheRequestChecksPrepareLeavesToTheReaderAreTheReaders(t *testing.T) {
 		{"a type built from the other language", map[string]any{"language": "javascript"}},
 	} {
 		body := map[string]any{"version": builderprotocol.Version, "athanor_id": "ath_builder", "language": "rust",
-			"target_type": "reagent", "resolve": false, "deadline": 1,
+			"target_type": "reagent", "deadline": 1,
 			"sources": []any{map[string]any{"path": "src/lib.rs", "base64": "eA=="}}}
 		maps.Copy(body, c.body)
 		raw, err := json.Marshal(body)

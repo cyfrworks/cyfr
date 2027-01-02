@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use prima::canvas::NodeId;
 use prima::digest::Digest;
+use prima::json::MAX_SAFE_INTEGER;
 use prima::{Refusal, ScopeSet};
 use serde_json::{Map, Value as Json};
 
@@ -26,7 +27,7 @@ use crate::scene::voxels::Standing;
 /// before anything beside them moves.
 const APART: i64 = 1 << 32;
 /// The furthest an order is from the middle: every language here holds it.
-const FURTHEST: i64 = (1 << 53) - 1;
+const FURTHEST: i64 = MAX_SAFE_INTEGER.cast_signed();
 
 /// What is newer than a batch, or there no more, as its writer is told it.
 #[derive(Debug, Clone, PartialEq, Eq)]

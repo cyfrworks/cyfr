@@ -18,8 +18,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
-// vectors is the part of contracts/vectors/worker_auth.json, the vector file
-// of Prima.WorkerAuth, that a worker service's side reproduces.
+// vectors is the part of contracts/vectors/worker_auth.json that a worker service's side reproduces.
 type vectors struct {
 	RootHex  string `json:"root_hex"`
 	RootText struct {
@@ -96,8 +95,7 @@ func assignKey(root macenvelope.Key) macenvelope.Key {
 	return macenvelope.Derive(root, label+"/assign")
 }
 
-// deriveOver is the key Prima.MacEnvelope derives from root over label and
-// each of fields' values in m, one per line, an integer in decimal.
+// deriveOver is the key derived from root over label and each of fields' values in m, one per line, an integer in decimal.
 func deriveOver(root macenvelope.Key, label string, fields []macenvelope.Field, m macenvelope.Message) (macenvelope.Key, error) {
 	text := []string{label}
 	for _, f := range fields {

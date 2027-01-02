@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
@@ -85,10 +86,9 @@ import (
 // refused while FAKE_INJECT_FAIL is set or a turn runs. A steer is refused
 // as Codex refuses one it did not take (-32600) while FAKE_STEER_REFUSE is
 // set, and with an error of another code (-32603) while FAKE_STEER_UNKNOWN
-// is; so is a turn's start, by FAKE_TURN_REFUSE and FAKE_TURN_UNKNOWN, and
-// a removal, by FAKE_DELETE_REFUSE and FAKE_DELETE_FAIL, while
-// FAKE_DELETE_DIES ends the process in one. `skills/extraRoots/set` keeps
-// its roots for the process, and is refused while FAKE_ROOTS_REFUSE is set.
+// is; so is a turn's start, by FAKE_TURN_REFUSE and FAKE_TURN_UNKNOWN.
+// `skills/extraRoots/set` keeps its roots for the process, and is refused
+// while FAKE_ROOTS_REFUSE is set.
 //
 // It never answers the method FAKE_SILENT_ON names, and waits FAKE_SLOW
 // before it reads each line. Once it has answered config/read it
@@ -781,15 +781,6 @@ func fakeCodex() int {
 					continue
 				}
 				ok(map[string]any{"data": threads[page : page+1], "nextCursor": fmt.Sprint(page + 1)})
-			case m.Method == "thread/read":
-				path := cmp.Or(rolloutOf(str("threadId")), find("archived_sessions", str("threadId")))
-				meta, _ := threadOf(path)
-				if path == "" || meta == nil {
-					fail(-32600, "thread not loaded: "+str("threadId"))
-					continue
-				}
-				ok(map[string]any{"thread": map[string]any{"id": meta["id"], "source": "vscode", "originator": meta["originator"],
-					"parentThreadId": meta["parent"], "turns": []any{}}})
 			case m.Method == "thread/turns/list":
 				// One turn a page, the last first, each its first message alone
 				// unless asked for whole.
@@ -947,26 +938,6 @@ func fakeCodex() int {
 				}
 				userMessage(active, str("clientUserMessageId"), words)
 				thread.steered <- words
-			case m.Method == "thread/delete":
-				id := str("threadId")
-				switch {
-				case os.Getenv("FAKE_DELETE_DIES") != "":
-					return 3
-				case os.Getenv("FAKE_DELETE_FAIL") != "":
-					fail(-32603, "failed to delete thread: thread-store internal error: database is locked")
-					continue
-				case os.Getenv("FAKE_DELETE_REFUSE") != "":
-					fail(-32600, "thread "+id+" already has an active writer")
-					continue
-				}
-				path := rolloutOf(id)
-				if path == "" {
-					fail(-32600, "no rollout found for thread id "+id)
-					continue
-				}
-				_ = os.Remove(path)
-				ok(map[string]any{})
-				notify("thread/deleted", map[string]any{"threadId": id})
 			default:
 				fail(-32601, "fake-codex does not answer "+m.Method)
 			}
@@ -978,7 +949,7 @@ func fakeCodex() int {
 }
 
 // questionOf is a question of the kind `kind`, the request Codex sends for
-// it and its parameters, as Codex 0.179.0 sent each (rig p10 to p13).
+// it and its parameters, as Codex 0.179.0 sent each.
 func questionOf(kind, thread, turn string) (string, map[string]any) {
 	where := map[string]any{"threadId": thread, "turnId": turn}
 	with := func(more map[string]any) map[string]any {
@@ -1026,14 +997,8 @@ func questionOf(kind, thread, turn string) (string, map[string]any) {
 			"message": "Allow the mine MCP server to run tool \"ask\"?", "requestedSchema": read(`{"type": "object", "properties": {}}`)})
 	case "form", "withdrawn":
 		return "mcpServer/elicitation/request", form(fields)
-	case "limited form":
-		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 3}, "mail": {"type": "string", "format": "email", "minLength": 3, "maxLength": 64}, "share": {"type": "number", "minimum": 0.5}, "tags": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string", "enum": ["a", "b"]}}}}`)
 	case "patterned form":
 		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"code": {"type": "string", "pattern": "^[0-9]+$"}}}`)
-	case "misplaced limit":
-		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"name": {"type": "string", "minimum": 1}}}`)
-	case "odd format":
-		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"host": {"type": "string", "format": "hostname"}}}`)
 	case "unbound form":
 		params := form(fields)
 		params["turnId"] = nil
@@ -1047,6 +1012,19 @@ func questionOf(kind, thread, turn string) (string, map[string]any) {
 		return "item/commandExecution/requestApproval", command(`["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["bash", "-lc", "echo a\necho b"]}}, "cancel"]`)
 	case "odd form":
 		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"where": {"type": "object"}}}`)
+	case "no schema", "long form":
+		params := form(`null`)
+		if kind == "long form" {
+			params["message"] = strings.Repeat("words ", 2000)
+		}
+		return "mcpServer/elicitation/request", params
+	case "own form":
+		params := form(fields)
+		params["mode"], params["_meta"] = "openai/form", "?"
+		return "mcpServer/elicitation/request", params
+	case "verification":
+		return "mcpServer/elicitation/request", with(map[string]any{"serverName": "mine", "mode": "openai/userVerification", "_meta": nil,
+			"title": "Is it you?", "description": "It pays.", "challenge": "c"})
 	case "url":
 		return "mcpServer/elicitation/request", with(map[string]any{"serverName": "mine", "mode": "url", "_meta": nil, "message": "Sign in", "url": "https://example.com", "elicitationId": "e1"})
 	case "input":
@@ -1065,7 +1043,7 @@ func serverGiven(params map[string]any) (name, socket, why string) {
 		args, _ := server["args"].([]any)
 		omitted, _ := json.Marshal(server["omit_tools_from"])
 		wait, _ := server["tool_timeout_sec"].(float64)
-		if len(servers) != 1 || server["command"] != defaultStub || len(args) != 2 || args[0] != "--socket" || server["required"] != true ||
+		if len(servers) != 1 || server["command"] != brainwire.StubPath || len(args) != 2 || args[0] != "--socket" || server["required"] != true ||
 			server["supports_parallel_tool_calls"] != true || string(omitted) != `["deferred"]` || wait < 24*60*60 || server["env"] != nil {
 			return "", "", "fake-codex was not given CYFR's server whole"
 		}

@@ -19,9 +19,7 @@ use crate::locus::brain::command::{Block, Config, Media, Tool, ToolName};
 use crate::locus::brain::event::{
     self, Account, Counted, FailureKind, Measure, Native, Offer, Phase, Standing, Stop, Updated,
 };
-use crate::locus::brain::question::{
-    About, Asks, Choice, Field, Format, Offered, Outcome, Pick, Question, Takes, ToolKind,
-};
+use crate::locus::brain::question::{About, Asks, Choice, Offered, Outcome, Question, ToolKind};
 use crate::locus::brain::relay::Providers;
 use crate::locus::brain::session::Left;
 use crate::locus::brain::value::{Id, Version};
@@ -103,14 +101,6 @@ kinds! {
         RejectOnce,
         RejectAlways,
         Other,
-    }
-
-    /// What a text a form asks for is to be spelled as.
-    BrainFormat of Format {
-        Email,
-        Uri,
-        Date,
-        DateTime,
     }
 }
 
@@ -229,8 +219,6 @@ pub enum BrainNo {
     Unsupported,
     /// It may have been done. Nobody asks again by itself.
     Uncertain,
-    /// The program's own removal passed over the session, as it will again.
-    Skipped,
 }
 
 /// What a brain says, in the order it says it.
@@ -369,10 +357,9 @@ pub enum BrainAsks {
         text: String,
         options: Vec<BrainChoice>,
     },
-    Form {
-        text: Option<String>,
-        fields: Vec<BrainField>,
-    },
+    /// Something its person would fill in. Nobody does, so the program's words
+    /// above it are all that is known of it.
+    Form { text: Option<String> },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -382,53 +369,11 @@ pub struct BrainChoice {
     pub is: BrainOption,
 }
 
-#[derive(Clone, PartialEq)]
-pub struct BrainField {
-    pub name: String,
-    pub title: String,
-    pub description: Option<String>,
-    pub required: bool,
-    pub takes: BrainTakes,
-}
-
-/// What a field's value is, within what the program documents.
-#[derive(Clone, PartialEq)]
-pub enum BrainTakes {
-    Text {
-        /// Whether it is the person's secret, which nobody keeps or logs.
-        secret: bool,
-        least: Option<u64>,
-        most: Option<u64>,
-        format: Option<BrainFormat>,
-    },
-    /// A number. One past what the program takes is refused as it is
-    /// answered.
-    Number {
-        whole: bool,
-    },
-    Boolean,
-    /// One of its options, each a value and its label, or words of the
-    /// person's own where it takes `other` ones,
-    One {
-        options: Vec<(String, String)>,
-        other: bool,
-    },
-    /// or several of them.
-    Several {
-        options: Vec<(String, String)>,
-        other: bool,
-        least: Option<u64>,
-        most: Option<u64>,
-    },
-}
-
 /// An answer to a program's question.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BrainReply {
     /// The option of this id.
     Chosen(String),
-    /// A form's values by its fields' names. One can be the person's secret.
-    Submitted(Members),
     Declined,
 }
 
@@ -537,8 +482,6 @@ unsaid!(
     BrainQuestion,
     BrainAsks,
     BrainChoice,
-    BrainField,
-    BrainTakes,
     BrainReply,
     BrainModels,
     BrainModel,
@@ -621,7 +564,6 @@ impl BrainReply {
     pub(super) fn outcome(&self) -> Option<Outcome> {
         Some(match self {
             Self::Chosen(option) => Outcome::Chosen(id(option)?),
-            Self::Submitted(values) => Outcome::Submitted(values.clone()),
             Self::Declined => Outcome::Declined,
         })
     }
@@ -681,7 +623,6 @@ impl From<&event::Refused> for BrainRefused {
             },
             event::Refusal::Unsupported => BrainNo::Unsupported,
             event::Refusal::Uncertain => BrainNo::Uncertain,
-            event::Refusal::Skipped => BrainNo::Skipped,
         };
         Self {
             how,
@@ -816,9 +757,8 @@ impl From<Question> for BrainQuestion {
                 text: text.as_str().to_owned(),
                 options: options.into_iter().map(BrainChoice::from).collect(),
             },
-            Asks::Form(form) => BrainAsks::Form {
-                text: form.text.map(|it| it.as_str().to_owned()),
-                fields: form.fields.into_iter().map(BrainField::from).collect(),
+            Asks::Form { text } => BrainAsks::Form {
+                text: text.map(|it| it.as_str().to_owned()),
             },
         };
         Self {
@@ -835,62 +775,6 @@ impl From<Choice> for BrainChoice {
             id: text(&choice.id),
             label: choice.label.as_str().to_owned(),
             is: choice.is.into(),
-        }
-    }
-}
-
-impl From<Field> for BrainField {
-    fn from(field: Field) -> Self {
-        Self {
-            name: text(&field.name),
-            title: field.title.as_str().to_owned(),
-            description: field.description.map(|it| it.as_str().to_owned()),
-            required: field.required,
-            takes: field.takes.into(),
-        }
-    }
-}
-
-fn picks(picks: Vec<Pick>) -> Vec<(String, String)> {
-    let one = |pick: Pick| {
-        (
-            pick.value.as_str().to_owned(),
-            pick.label.as_str().to_owned(),
-        )
-    };
-    picks.into_iter().map(one).collect()
-}
-
-impl From<Takes> for BrainTakes {
-    fn from(takes: Takes) -> Self {
-        match takes {
-            Takes::String {
-                secret,
-                length,
-                format,
-            } => Self::Text {
-                secret,
-                least: length.least,
-                most: length.most,
-                format: format.map(BrainFormat::from),
-            },
-            Takes::Number(_) => Self::Number { whole: false },
-            Takes::Integer(_) => Self::Number { whole: true },
-            Takes::Boolean => Self::Boolean,
-            Takes::One { options, other } => Self::One {
-                options: picks(options),
-                other,
-            },
-            Takes::Several {
-                options,
-                other,
-                count,
-            } => Self::Several {
-                options: picks(options),
-                other,
-                least: count.least,
-                most: count.most,
-            },
         }
     }
 }

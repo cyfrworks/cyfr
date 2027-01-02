@@ -24,9 +24,6 @@ import (
 // `mcpToolCall` item, and nothing orders the two: the driver shows a call
 // once it has both, since the item alone says whose thread and turn it is.
 
-// defaultStub is CYFR's MCP server in the image.
-const defaultStub = "/opt/cyfr/bin/cyfr-stub"
-
 // toolWait is how long Codex waits for a call's answer, in seconds. CYFR's
 // answer has no clock, since it may wait for a person, and Codex takes no
 // call without one.

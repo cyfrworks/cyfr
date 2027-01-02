@@ -557,44 +557,16 @@ func TestGroksFailureIsTypedByItsStatus(t *testing.T) {
 	}
 }
 
-// A forget is Grok's own command, proved by a new process that has the
-// session no longer: one prompted and one never prompted, which its listing
-// lacks, are both removed, and one its command left is said to be there still.
-func TestGroksForgetIsItsOwnCommandProvedByItsServer(t *testing.T) {
+// A session Grok neither resumes, loads nor lists is gone.
+func TestASessionGrokLacksIsGone(t *testing.T) {
 	s := startGrok(t, "")
-	first := startFresh(s, map[string]any{})
-	postText(s, "stp_1", "trn_1", "hello")
-	s.until("idle")
-	s.end()
-	e := startGrok(t, s.home)
-	empty := startFresh(e, map[string]any{})
-	e.end()
-	f := startGrok(t, s.home)
-	f.expect("hello")
-	forget := func(session string) map[string]any {
-		f.send(map[string]any{"t": "forget", "id": "obx_1", "session": session})
-		return f.next()
-	}
-	t.Setenv("FAKE_CLEAN", "skip")
-	if e := forget(first); e["t"] != "refused" || !strings.Contains(e["reason"].(string), "still there") || len(fakeSessions(s.home)) != 2 {
-		t.Fatalf("one its command left is still there: %v", e)
-	}
-	t.Setenv("FAKE_CLEAN", "")
-	for _, session := range []string{first, empty, first} {
-		if e := forget(session); e["t"] != "forgot" || slices.ContainsFunc(fakeSessions(s.home), func(s [2]string) bool { return s[0] == session }) {
-			t.Fatalf("it is removed, and one already gone is forgotten: %v", e)
-		}
-	}
-	g := startGrok(t, s.home)
-	if e := resumed(g, first, filesTool); e["t"] != "gone" {
-		t.Fatalf("a session neither resumed, loaded nor listed is gone: %v", e)
+	if e := resumed(s, "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e", filesTool); e["t"] != "gone" {
+		t.Fatalf("a session it lacks is gone: %v", e)
 	}
 }
 
 // A session another process of Grok's holds is never gone. One with no prompt
-// yet, as here, is left out of its listing: a start ends uncertain, and a
-// removal runs nothing. One with a prompt is listed, and Grok itself refuses to
-// remove it.
+// yet, as here, is left out of its listing, and a start ends uncertain.
 func TestGroksSessionHeldElsewhereIsNeverGone(t *testing.T) {
 	s := startGrok(t, "")
 	held := startFresh(s, map[string]any{})
@@ -603,12 +575,6 @@ func TestGroksSessionHeldElsewhereIsNeverGone(t *testing.T) {
 	r := startGrok(t, s.home)
 	if e := resumed(r, held, filesTool); e["t"] != "ending" || e["why"] != "uncertain" {
 		t.Fatalf("Grok said it is held, not that it lacks it: %v", e)
-	}
-	f := startGrok(t, s.home)
-	f.expect("hello")
-	f.send(map[string]any{"t": "forget", "id": "obx_1", "session": held})
-	if e := f.next(); e["t"] != "refused" || len(fakeSessions(s.home)) != 1 {
-		t.Fatalf("it is not forgotten: %v", e)
 	}
 }
 

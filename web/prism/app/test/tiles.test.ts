@@ -298,7 +298,7 @@ test("a tile drawn where it may be cut off is read there and offers nothing to p
   const tiles = new Tiles(kernel.as, SHARED);
   const brief = await drawn(tiles, fixtureId("til", 1), undefined, true);
   // On a canvas it says who put it, what it asks and that it waits: what opens it whole stands beside it, outside what may be cut.
-  assert.equal(brief.classed("tile-head")[0]?.textContent, "bob’s AquaQuestion · T1Waiting for an answerWhere should it run?I recommend Fly.");
+  assert.equal(brief.classed("tile-head")[0]?.textContent, "Created by bob’s AquaQuestion · T1Waiting for an answerWhere should it run?I recommend Fly.");
   assert.deepEqual([brief.tagged("input").length, brief.tagged("textarea").length, brief.tagged("button").length], [0, 0, 0]);
 
   // The home has another tile by the second press, and this page has not heard so: the press sends what it was of, and the home refuses it.

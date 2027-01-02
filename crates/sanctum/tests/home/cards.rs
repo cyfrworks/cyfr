@@ -58,7 +58,7 @@ fn step(line: Line) -> Line {
             person,
         },
         fence: Generation::FIRST,
-        entry: None,
+        chain: Chain::whole(line.chain.links()[0].code.manifest),
         ..line
     }
 }
@@ -295,7 +295,7 @@ fn kinds() -> Vec<Kind> {
         Kind {
             made: secret("OpenAI", "api_key"),
             of_turn: false,
-            card: line(CardLine::Secret, "Show a secret to a reagent"),
+            card: line(CardLine::Secret, "Show a credential to a reagent"),
             shown: vec![
                 ("Asked by", REAGENT, false),
                 ("Field", "api_key", true),
@@ -395,7 +395,7 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         assert_eq!((shown.state, shown.link.as_ref()), (CardState::Open, None));
         let mut whole = kind.shown.clone();
         whole.push(("Always allow covers", kind.about, false));
-        let whom = if kind.of_turn { CREW } else { VERSIONS };
+        let whom = if kind.of_turn { CREW_TOO } else { VERSIONS };
         whole.push(("Always allow counts for", whom, false));
         assert_eq!(facts(&shown), whole, "{on}");
 
@@ -549,11 +549,14 @@ async fn an_answer_is_for_every_version_of_a_tool_but_one_that_nobody_chose() {
     for (nth, kind) in (0_u64..).zip(of_runs) {
         let on = kind.line;
         let by = |number: u64, version: &str, tool: Option<&str>| Line {
-            code: Code {
-                manifest: Digest::of(version.as_bytes()),
-                tool: tool.map(|tool| Digest::of(tool.as_bytes())),
-                is_own: false,
-            },
+            chain: reagents([(
+                REAGENT,
+                Code {
+                    manifest: Digest::of(version.as_bytes()),
+                    tool: tool.map(|tool| Digest::of(tool.as_bytes())),
+                    is_own: false,
+                },
+            )]),
             ..asks(&me, 100 * nth + number, "", kind.made.clone())
         };
         home.asked_and(&me, by(1, "1.0.0", Some("tool")), "allow_always")
@@ -615,11 +618,12 @@ async fn a_card_says_that_an_aqua_makes_versions_of_what_was_made_here_alone() {
     let (home, me) = home_that_asks().await;
     for (number, is_own) in [(1, false), (2, true)] {
         let mut line = asks(&me, number, "a tool", gets("open.example"));
-        line.code.is_own = is_own;
+        let code = line.chain.links()[0].code;
+        line.chain = reagents([(REAGENT, Code { is_own, ..code })]);
         let card = asked_card(home.checks(line).await);
         let shown = home.card(&me, card).await;
         let said = match is_own {
-            true => format!("{VERSIONS}, also ones your Aqua makes"),
+            true => VERSIONS.replace(", and", ", also ones your Aqua makes, and"),
             false => VERSIONS.to_owned(),
         };
         assert!(facts(&shown).contains(&("Always allow counts for", &said, false)));
@@ -695,7 +699,8 @@ async fn a_card_that_waits_is_of_the_tool_its_version_is_now() {
     let asked = async |number, version: ToolVersion| {
         let line = asks(&me, number, "", gets("open.example"));
         let code = version.code();
-        asked_card(home.checks(Line { code, ..line }).await)
+        let chain = reagents([(REAGENT, code)]);
+        asked_card(home.checks(Line { chain, ..line }).await)
     };
     let first = asked(1, version("1.0.0", false)).await;
     let second = asked(2, version("2.0.0", true)).await;
@@ -721,6 +726,272 @@ async fn a_card_that_waits_is_of_the_tool_its_version_is_now() {
     assert_eq!(stands(second).await, (once.to_vec(), 1));
     assert_eq!(stands(beside).await, (once.to_vec(), 0));
     answer(home.says(&me, first, "allow_always").await);
+}
+
+const WEATHER: &str = "r:local.weather:1.0.0";
+const FILES: &str = "r:local.files:1.1.0";
+const TEXTS: &str = "r:local.texts:3.0.0";
+
+/// The code of `named`, which is one version of it, and chosen.
+fn code_of(named: &str) -> Code {
+    Code {
+        manifest: Digest::of(named.as_bytes()),
+        tool: Some(Digest::of(format!("the tool of {named}").as_bytes())),
+        is_own: false,
+    }
+}
+
+/// `named`, each of which started the next, so that the last asks.
+fn through<const N: usize>(named: [&str; N]) -> Chain {
+    reagents(named.map(|named| (named, code_of(named))))
+}
+
+/// An answer for good is to whoever asked with all that it was started by, in that
+/// order, and to nobody else: not to what asked by itself, to what started it, or to
+/// it where something else did. What began itself is one. That holds for each kind of
+/// line, as it is looked up, as a card that waits is settled by it, and as it is taken
+/// back.
+#[tokio::test]
+async fn an_answer_is_for_the_reagents_that_asked_through_one_another_and_no_others() {
+    let (home, me) = home_that_asks().await;
+    let of_runs = kinds().into_iter().filter(|kind| !kind.of_turn);
+    for (nth, kind) in (0_u64..).zip(of_runs) {
+        let on = kind.line;
+        let by = |number: u64, chain: Chain| Line {
+            chain,
+            ..asks(&me, 100 * nth + number, "", kind.made.clone())
+        };
+        let others = || {
+            [
+                through([FILES]),
+                through([WEATHER]),
+                through([FILES, WEATHER]),
+                through([TEXTS, FILES]),
+                through([WEATHER, TEXTS, FILES]),
+                through([TEXTS, WEATHER, FILES]),
+            ]
+        };
+        // What each of the others waits for is answered by none of this.
+        let mut waiting = Vec::new();
+        for (number, chain) in (10..).zip(others()) {
+            waiting.push(asked_card(home.checks(by(number, chain)).await));
+        }
+        let same = asked_card(home.checks(by(1, through([WEATHER, FILES]))).await);
+        let asked = by(2, through([WEATHER, FILES]));
+        home.asked_and(&me, asked, "allow_always").await;
+        let open: Vec<_> = home.waiting(&me).await.iter().map(|it| it.card).collect();
+        assert!(!open.contains(&same), "{on}");
+        assert!(waiting.iter().all(|card| open.contains(card)), "{on}");
+
+        for (number, chain) in [
+            (3, through([WEATHER, FILES])),
+            (4, through([WEATHER, WEATHER, FILES, FILES])),
+        ] {
+            assert!(is_allowed(&home.checks(by(number, chain)).await), "{on}");
+        }
+        for (number, chain) in (20..).zip(others()) {
+            asked_card(home.checks(by(number, chain)).await);
+        }
+
+        // By itself it is another, and taking back the one leaves the other.
+        home.asked_and(&me, by(5, through([FILES])), "allow_always")
+            .await;
+        let named = |it: &Value| it["caller"].as_str().unwrap().to_owned();
+        let mut stands = home.stands(&me).await;
+        stands.sort_by_key(|it| std::cmp::Reverse(named(it)));
+        let whom: Vec<_> = stands.iter().map(named).collect();
+        let both = "r:local.weather through r:local.files";
+        assert_eq!(whom, [both, "r:local.files"], "{on}");
+        answer(home.forget(&me, id_of(&stands[0])).await);
+        asked_card(home.checks(by(6, through([WEATHER, FILES]))).await);
+        let itself = by(7, through([FILES]));
+        assert!(is_allowed(&home.checks(itself).await), "{on}");
+        answer(home.forget(&me, id_of(&stands[1])).await);
+        for it in home.waiting(&me).await {
+            answer(home.says(&me, it.card, "deny").await);
+        }
+    }
+}
+
+/// A card names the one that began first and each that it goes through, each at its
+/// version, and says that always allowing it is for just these together.
+#[tokio::test]
+async fn a_card_says_who_asks_through_whom() {
+    const ALREADY: &str = "and cards already waiting for the same";
+    let (home, me) = home_that_asks().await;
+    let named = "r:local.weather through r:local.texts through r:local.files";
+    let counts = format!("Only {named}. Every version of each you use from the same maker");
+    for (number, is_own) in [(1, false), (2, true)] {
+        let own = Code {
+            is_own,
+            ..code_of(WEATHER)
+        };
+        let [texts, files] = [TEXTS, FILES].map(|it| (it, code_of(it)));
+        let line = Line {
+            chain: reagents([(WEATHER, own), texts, files]),
+            ..asks(&me, number, "", gets("open.example"))
+        };
+        let card = asked_card(home.checks(line).await);
+        let shown = home.card(&me, card).await;
+        let facts = facts(&shown);
+        let through = format!("{TEXTS}, {FILES}");
+        let begins = [("Asked by", WEATHER, false), ("Through", &through, false)];
+        assert_eq!(facts[..2], begins);
+        let counts = match is_own {
+            true => format!("{counts}, also ones your Aqua makes, {ALREADY}"),
+            false => format!("{counts}, {ALREADY}"),
+        };
+        assert!(facts.contains(&("Always allow counts for", &counts, false)));
+        answer(home.says(&me, card, "deny").await);
+    }
+
+    // As many as a run may be deep, each called by as much as one may be.
+    let long = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map(|it| {
+        let (publisher, name) = (it.repeat(39), it.repeat(63));
+        format!("r:{publisher}.{name}:1.0.0")
+    });
+    let line = Line {
+        chain: reagents(long.each_ref().map(|it| (it.as_str(), code_of(it)))),
+        ..asks(&me, 3, "", gets("open.example"))
+    };
+    let card = asked_card(home.checks(line).await);
+    answer(home.says(&me, card, "allow_always").await);
+    let [stands] = &home.stands(&me).await[..] else {
+        panic!("one answer")
+    };
+    let whom = stands["caller"].as_str().unwrap();
+    assert!(
+        long.iter()
+            .all(|it| whom.contains(it.trim_end_matches(":1.0.0")))
+    );
+}
+
+/// Of two makers' versions by one name of which one started the other, the card says
+/// whose each is, and that always allowing it is for those two: it is for neither alone.
+#[tokio::test]
+async fn a_card_tells_two_makers_of_one_name_apart() {
+    let (home, me) = home_that_asks().await;
+    let of = |version: &str, maker: &str| Code {
+        manifest: Digest::of(version.as_bytes()),
+        tool: Some(Digest::of(maker.as_bytes())),
+        is_own: false,
+    };
+    let [first, second] = ["r:local.twice:1.0.0", "r:local.twice:2.0.0"];
+    let (one, another) = (of(first, "one"), of(second, "another"));
+    let line = |number, chain| Line {
+        chain,
+        ..asks(&me, number, "", gets("open.example"))
+    };
+    let both = || reagents([(first, one), (second, another)]);
+    let card = asked_card(home.checks(line(1, both())).await);
+    let shown = home.card(&me, card).await;
+    let whom = "r:local.twice, from one maker, through r:local.twice, from another maker";
+    let said = format!(
+        "Only {whom}. Every version of each you use from the same maker, and cards already waiting \
+         for the same"
+    );
+    assert!(facts(&shown).contains(&("Always allow counts for", &said, false)));
+    answer(home.says(&me, card, "allow_always").await);
+    let stands = home.stands(&me).await;
+    assert_eq!(stands[0]["caller"], format!("{whom},"));
+    assert!(is_allowed(&home.checks(line(2, both())).await));
+    for (number, alone) in [(3, (first, one)), (4, (second, another))] {
+        asked_card(home.checks(line(number, reagents([alone]))).await);
+    }
+    // One that started its own later version is one tool still.
+    let later = of("r:local.twice:1.1.0", "one");
+    let itself = reagents([(first, one), ("r:local.twice:1.1.0", later)]);
+    let card = asked_card(home.checks(line(5, itself)).await);
+    let counts = home.card(&me, card).await;
+    let counts = said_of(&counts);
+    assert!(
+        counts.starts_with("Every version of r:local.twice you use"),
+        "{counts}"
+    );
+}
+
+/// Whom a card says that always allowing it counts for.
+fn said_of(card: &Card) -> String {
+    let counts = |it: &&sanctum::ops::system::Fact| it.label == "Always allow counts for";
+    card.facts.iter().find(counts).unwrap().value.clone()
+}
+
+/// A version that nobody chose is allowed nothing for good wherever it stands among
+/// those that ask. As it is chosen, what waits may be always allowed, and as it is
+/// chosen no more that ends: the answers go with the last chosen version of any tool
+/// they name, and with its entry.
+#[tokio::test]
+async fn whoever_asks_through_others_is_allowed_for_good_while_each_of_them_is_chosen() {
+    let (home, me) = home_that_asks().await;
+    let version = |named: &str, is_chosen: bool| ToolVersion {
+        manifest: Digest::of(named.as_bytes()),
+        tool: Digest::of(format!("the tool of {named}").as_bytes()),
+        is_chosen,
+        is_own: false,
+    };
+    let tells = async |now: ToolVersion, is_there: bool| {
+        let (gate, cards) = (home.sanctum.gate(), home.sanctum.cards());
+        let call = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
+        let told = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let grant = call.enter(tx)?;
+            match is_there {
+                true => cards.chosen(tx, &grant, &[now]),
+                false => cards.ends(tx, &grant, &[now]),
+            }
+        });
+        told.await.unwrap();
+    };
+    let named = [WEATHER, TEXTS, FILES];
+    let mut numbers = 1_u64..;
+    let mut line = |without: Option<&str>| Line {
+        chain: reagents(named.map(|it| {
+            let code = version(it, without != Some(it)).code();
+            (it, code)
+        })),
+        ..asks(&me, numbers.next().unwrap(), "", gets("open.example"))
+    };
+    let once = [Verdict::Deny, Verdict::AllowOnce];
+    let all = [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways];
+    for one in named {
+        let asked = line(Some(one));
+        let waits = asked_card(home.checks(asked).await);
+        let shown = home.card(&me, waits).await;
+        assert_eq!(shown.verdicts, once, "{one}");
+        let sentence = shown.sentence.unwrap();
+        let when = "You can always allow this once you use these versions of each reagent.";
+        assert!(sentence.ends_with(when), "{one}: {sentence}");
+        let refused = why(home.says(&me, waits, "allow_always").await);
+        assert_eq!(refused.1, "version_not_chosen", "{one}");
+
+        // It is chosen while that waits, and no more, and again.
+        for (is_chosen, may) in [(true, &all[..]), (false, &once), (true, &all)] {
+            tells(version(one, is_chosen), true).await;
+            assert_eq!(home.card(&me, waits).await.verdicts, may, "{one}");
+        }
+        answer(home.says(&me, waits, "allow_always").await);
+        assert!(is_allowed(&home.checks(line(None)).await), "{one}");
+        // The very same with one of them not chosen has none of that.
+        for other in named {
+            let asked = asked_card(home.checks(line(Some(other))).await);
+            answer(home.says(&me, asked, "deny").await);
+        }
+
+        // It goes with the last chosen version of any of them, and with its entry.
+        for is_there in [true, false] {
+            let waits = asked_card(home.checks(line(Some(one))).await);
+            tells(version(one, false), is_there).await;
+            assert_eq!(home.stands(&me).await.len(), 0, "{one}");
+            let mut waiting = home.waiting(&me).await.into_iter();
+            let stays = waiting.any(|it| it.card == waits);
+            assert_eq!(stays, is_there, "{one}");
+            let asked = asked_card(home.checks(line(None)).await);
+            answer(home.says(&me, asked, "allow_always").await);
+            if is_there {
+                answer(home.says(&me, waits, "deny").await);
+            }
+        }
+        tells(version(one, false), true).await;
+    }
 }
 
 /// What a tool may always use a credential for is the same however its manifest
@@ -1053,7 +1324,7 @@ async fn what_a_card_keeps_while_it_waits_goes_as_it_is_answered() {
     }
     // Left for its person it waits still.
     let mut other = ask(4);
-    other.code = Code::whole(Digest::of(b"other code"));
+    other.chain = reagents([(REAGENT, Code::whole(Digest::of(b"other code")))]);
     let left = home.leaves(other).await;
     let shown = home.card(&me, left).await;
     assert_eq!(said(&shown, "Path"), Some("/hooks/token-in-a-path"));
@@ -1202,6 +1473,17 @@ async fn a_chat_is_told_that_a_file_is_written_and_to_look_in_cyfr() {
     let shown = home.card(&chat, card).await;
     let labels: Vec<_> = shown.facts.iter().map(|it| &*it.label).collect();
     assert_eq!((labels, shown.writes), (vec!["Asked from"], None));
+
+    // Where a credential goes is not among what such a card says.
+    let card = asked_card(
+        home.checks(asks(&me, 3, "code", credential("openai")))
+            .await,
+    );
+    let sentence = async |who: &Caller| home.card(who, card).await.sentence.unwrap();
+    let there = "to the destination you approve, and doesn't show it to what asks.";
+    assert!(sentence(&chat).await.ends_with(there));
+    let here = "to the address below, and doesn't show it to what asks.";
+    assert!(sentence(&me).await.ends_with(here));
 }
 
 /// An answer for good to one request is for every kind of request that the
@@ -1329,10 +1611,11 @@ async fn an_answer_for_good_is_to_every_card_like_it() {
         let line = asks(&me, number, "code", ask("sweep", "sweep it", "DELETE;"));
         let code = Code {
             manifest: Digest::of(manifest.as_bytes()),
-            tool: line.code.tool.filter(|_| is_chosen),
+            tool: line.chain.links()[0].code.tool.filter(|_| is_chosen),
             is_own: false,
         };
-        Line { code, ..line }
+        let chain = reagents([(REAGENT, code)]);
+        Line { chain, ..line }
     };
     let versions = [
         home.leaves(version(8, "2.0.0", true)).await,
@@ -1665,7 +1948,7 @@ async fn a_line_is_asked_by_what_may_ask_it() {
         },
     };
     let mut of_nothing = asks(&me, 4, "code", drops());
-    of_nothing.entry = None;
+    of_nothing.chain = Chain::whole(Digest::of(b"code"));
     for line in [
         asks(&me, 1, "code", another),
         asks(&me, 2, "code", fetches("r:local.http")),
@@ -1863,7 +2146,18 @@ async fn what_a_card_is_about_is_told_to_the_chat_it_was_asked_from_alone() {
                 let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
                 assert_eq!(why(home.says(&chat, card, "allow_once").await), not_here);
             }
-            answer(home.says(&chat, card, "deny").await);
+            // Where it was answered is told to the chat it was asked from, and to no other.
+            answer(home.says(&me, card, "deny").await);
+            for (who, is_told) in [(&chat, is_its), (&me, true)] {
+                let mut changes = home.cards_after(who, Some(0)).await;
+                let over = loop {
+                    let shown = ready(changes.next()).flatten().expect("it is over").data;
+                    if shown.card == card && shown.state == CardState::Settled {
+                        break shown;
+                    }
+                };
+                assert_eq!(over.answered_on.is_some(), is_told, "{on}");
+            }
         }
     }
 
@@ -2077,7 +2371,7 @@ async fn a_card_says_who_of_her_crew_asks_by_the_name_she_gave_and_no_chat_is_to
         assert_eq!(by, [(hers, false)], "{who:?}");
         assert_eq!(said(&shown, "Asked from"), Some("A chat"));
         // What she allows one of them for good she allows them all.
-        assert_eq!(said(&shown, "Always allow counts for"), Some(CREW));
+        assert_eq!(said(&shown, "Always allow counts for"), Some(CREW_TOO));
 
         // So it is as it waits there, and once it was answered.
         let mut there = home.cards(&chat).await;
@@ -2611,15 +2905,30 @@ async fn an_answer_ends_with_the_credential_it_was_given_for() {
     let mut narrowed = a_key("Key", "api_key", KEY, 2);
     narrowed["destination"]["paths"] = json!(["/v1"]);
     home.stores(&me, narrowed.clone()).await;
-    assert_eq!(answers_kept(&home.sanctum, person).await, 1);
+    // Nobody reads that something is always allowed which isn't.
+    assert!(home.stands(&me).await.is_empty());
     home.asked_and(&me, line(), "allow_always").await;
     assert!(is_allowed(&home.checks(line()).await));
     assert_eq!(home.stands(&me).await.len(), 1);
     // Replaced, for the same requests.
     narrowed["revision"] = json!(3);
     home.stores(&me, narrowed).await;
-    let card = asked_card(home.checks(line()).await);
     assert_eq!(answers_kept(&home.sanctum, person).await, 0);
+    home.asked_and(&me, line(), "allow_always").await;
+    // Called something else it is the same, and narrowed where it stands it
+    // isn't.
+    answer(
+        home.update(&me, json!({ "entry": KEY, "name": "Mine" }))
+            .await,
+    );
+    assert!(is_allowed(&home.checks(line()).await));
+    let mut narrower = a_key("Key", "api_key", KEY, 4)["destination"].take();
+    narrower["paths"] = json!(["/v1/chat"]);
+    home.seals();
+    let narrower = json!({ "entry": KEY, "destination": narrower });
+    answer(home.update(&me, narrower).await);
+    assert!(home.stands(&me).await.is_empty());
+    let card = asked_card(home.checks(line()).await);
     answer(home.says(&me, card, "deny").await);
 
     // Another that fits is another question while this one is answered for:
@@ -2727,6 +3036,53 @@ async fn leave_for_one_use_of_what_is_shared_is_for_the_credential_it_was() {
     assert!(home.offered(person_of(&him), share).await.is_some());
     home.asked_and(&him, line(4), "allow_once").await;
     assert!(is_allowed(&home.checks(line(4)).await));
+}
+
+/// What is always allowed with a credential that is shared ends as its owner
+/// narrows or replaces it, for whoever they share it with too: nobody reads that
+/// something is always allowed which isn't. An *Always allow* on a card that asked
+/// about it as it was leaves nothing either, and the next is asked about anew.
+#[tokio::test]
+async fn what_is_always_allowed_ends_for_whoever_it_is_shared_with_too() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let key = |revision| {
+        let mut key = a_key("Key", "api_key", KEY, revision);
+        key["destination"]["paths"] = json!(["/v1"]);
+        key
+    };
+    home.stores(&me, key(1)).await;
+    home.lends_key(person_of(&me), KEY, json!({ "everyone": {} }))
+        .await;
+    let line = |of: &Caller, number| asks(of, number, "code", credential("openai"));
+    for of in [&me, &him] {
+        home.asked_and(of, line(of, 1), "allow_always").await;
+        assert!(is_allowed(&home.checks(line(of, 2)).await));
+        assert_eq!(home.stands(of).await.len(), 1);
+    }
+    home.stores(&me, key(2)).await;
+    for of in [&me, &him] {
+        assert!(home.stands(of).await.is_empty());
+    }
+
+    let mut waiting = Vec::new();
+    for of in [&me, &him] {
+        waiting.push((of, asked_card(home.checks(line(of, 3)).await)));
+    }
+    let mut narrower = key(3)["destination"].take();
+    narrower["paths"] = json!(["/v1/chat"]);
+    home.seals();
+    let narrower = json!({ "entry": KEY, "destination": narrower });
+    answer(home.update(&me, narrower).await);
+    for (of, card) in waiting {
+        answer(home.says(of, card, "allow_always").await);
+        assert!(home.stands(of).await.is_empty());
+        home.asked_and(of, line(of, 4), "allow_always").await;
+        assert!(is_allowed(&home.checks(line(of, 5)).await));
+        assert_eq!(home.stands(of).await.len(), 1);
+    }
 }
 
 /// A card that waits for leave to use a credential ends with it, whether it is
@@ -3002,7 +3358,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
         }
         let card = home.card(&me, asked_card(checked)).await;
         assert_eq!(card.facts.len(), 32);
-        assert_eq!(said(&card, "Always allow counts for"), Some(CREW));
+        assert_eq!(said(&card, "Always allow counts for"), Some(CREW_TOO));
     }
 }
 

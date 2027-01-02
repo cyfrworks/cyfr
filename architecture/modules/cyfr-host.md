@@ -85,7 +85,6 @@ Home configuration is one closed, versioned JSON document pinned by `host_contro
 | `directory`, `directory_roots`, `account_poll_ms`, `account_freshness_ms` | Account directory address, optional pinned PEM root certificates for it, and optional shorten-only poll/freshness bounds (`2–300 s`, `10–86,400 s`, `freshness >= 3 × poll`, `hosted: false`) |
 | `prism`, `seed` | Built Prism static asset directory and shipped seed entries directory |
 | `telegram_api`, `discord_api`, `discord_gateway`, `whatsapp_api`, `chat_socket_roots`, `status_fd` | Optional chat API/Gateway base URL overrides, optional PEM root certificates for the dedicated chat-socket TLS client alone (`hosted: false`), and optional status pipe descriptor number (default `5` when hosted) |
-| `blobs` | Local path, or an S3 location and its machine credential |
 | `replica` | For a home kept in object storage as well: the relay's `socket`, the id of the `node` this is, optionally the `standby` that may take the home over, and `takeover`, the version of the claim in whose place this node may ([Arca](arca.md) §4.10) |
 | `private_hosts` | Private addresses allowed by the operator |
 | `limits` | Capacity ceilings |
@@ -161,8 +160,8 @@ Startup runs 16 ordered steps; each step finishes before the next, and any failu
 11  a restore is declared → Foundation::restore: one transaction, the marker cleared by its own commit
     then the rollback witness records this opening and every reduction so far, and answers before the next step
 12  clients, then port adapters, then Foundation::open and the domains, the roster, Emissary (§4.6)
-13  settle what the last opening left: open attempts, turns, builds, cards, staged blobs
-14  outbox consumers, schedules; startup release follow (`sanctum.athanor.follow`) drains to quiescence before opening listeners (changed shipped bytes/WIT → `78`; parked fill consumer → `70`; quota/low-disk skips cleanly)
+13  settle what the last opening left: who is let in, cards, open attempts, program sessions
+14  outbox consumers, schedules, and the builds and turns that were left, each taken up again; startup release follow (`sanctum.athanor.follow`) drains to quiescence before opening listeners (changed shipped bytes/WIT → `78`; parked fill consumer → `70`; quota/low-disk skips cleanly)
 15  open the gate; bind listeners and hand them to Emissary
 16  status `ready`
 ```
@@ -179,24 +178,13 @@ Startup runs 16 ordered steps; each step finishes before the next, and any failu
 
 All long-lived tasks and outbound effects inside `cyfrd` run under a structured supervision tree built on `Scope`:
 
-```rust
-pub struct Scope { /* name, parent, children, a cancellation token, a restart policy */ }
-impl Scope {
-    pub fn child(&self, name: &'static str, policy: Policy) -> Scope;
-    pub fn run<F, Fut>(&self, name: &'static str, task: F)
-    where F: Fn(Token) -> Fut + Send + Sync + 'static, Fut: Future<Output = Exit> + Send + 'static;
-    pub fn effect<T, Fut>(&self, name: &'static str, work: Fut) -> Handle<T>
-    where Fut: Future<Output = T> + Send + 'static, T: Send + 'static;
-    pub async fn close(self, deadline: Duration) -> Closed;
-}
-pub enum Policy { Never, OnFault { max: u32, within: Duration }, Always { backoff: Backoff } }
-```
+`Scope` is `crates/cyfrd/src/scope.rs`, and `prima::task::Tasks` is what of it a crate below sees. A scope has a name, children, and a policy for what faults in it: `Never`, `OnFault` (begun again so often within a time), or `Always`.
 
 - **Single spawn path:** `tokio::spawn`, `std::thread::spawn`, and `JoinSet` are on Clippy's disallowed list everywhere outside `scope.rs`, Arca's writer, and the reserved runtime. Lower crates never see `Scope`; they receive `prima::task::Tasks`, an object-safe trait implemented by `Scope`, so domains can spawn tasks without naming `cyfrd`.
-- **Long-lived tasks (`run`):** Restart policy defines how faults are handled. Past its restart limit, the fault escalates to the parent scope; past the root scope, the process exits `70`.
-- **Must-finish effects (`effect`):** An effect is owned by the scope rather than the caller, so dropping the `Handle` stops waiting without canceling the effect. Every outbound request, Teller job, and state-changing Locus call runs in an `effect`.
-- **Ordered close:** Closing cancels children in reverse startup order, waits for each up to its deadline, and reports any dropped effects. A dropped effect is recorded as `uncertain` in its owner's journal.
-- **Panic isolation:** A panic ends only its task. Any lock held during the panic becomes poisoned so untrusted state is never reused, and the owning scope restarts.
+- **Long-lived tasks (`run`):** The scope's policy says whether one that faulted or panicked is begun again, after a wait that doubles from 100 ms to 5 s. Past its limit, the fault escalates to the parent scope; past the root scope, the process exits `70`.
+- **Must-finish effects (`effect`):** An effect is the scope's and not its caller's, and answers nobody: it finishes whether or not anyone waits. Every outbound request, Teller job, and state-changing Locus call runs in one. An effect is never begun again.
+- **Ordered close:** Closing tells all that lives long to end, then waits for each child in reverse startup order, up to one deadline. What is left then is cut off. `close` answers the names of the effects among it, which `cyfrd` writes to its log. It writes no row: what came of such a step is for its owner to find at the next opening, as a turn's pending step or a run's uncertain post is.
+- **Panic isolation:** A panic ends only its task. One that lives long is then begun again by its scope's policy, and an effect is not.
 
 ### 4.4 The two runtimes
 
@@ -246,7 +234,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
     }));
     let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), outward.clone(), quota.clone()));
     let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, d.egress.clone(), outward, quota.clone()));
-    let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
+    let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads), quota.clone()));   // canvas::Files, canvas::OwnThreads
     let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));
     let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), Arc::new(CaptureBridge)));
     let roster      = Roster::new(receiving, &sanctum, &compendium, &opus, &canvas, &aqua, &aqua_memory);
@@ -305,7 +293,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 `locus.rs` implements `opus::ports::LocusDial`: the home's one connection to its Locus's runtime, and a connection to the builds or the backends role for each question that is asked ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
 
 - **Pinned.** The file `identities` names (`locus_homes.json`) says each Locus's Ed25519 key. It is read at every dial, since a Locus writes it as it starts; without it nothing is dialed. A certificate is taken only for a key that is named. Its names, dates, and issuer mean nothing and are not read.
-- **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/6`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.
+- **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/7`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.
 - **Certified.** A role that has no key of the Locus's is taken by a certificate that one of those keys signed, for that role's name and at that time, and by no other (`locus_homes.json`'s `certificates`). ALPN is `http/1.1`. `rustls` checks it as it does any server's, with the name and the key of each Locus as its trust anchors.
 - **Fresh.** No session is resumed and no early data is sent. The hello is made over the bytes TLS exports for this connection, and is worth nothing on another.
 - **Placed.** `place.rs` implements `opus::ports::LocusPlaces` where the description has a `place`: it asks at that socket, a connection for each question, for a place and for its end ([enterprise.md](enterprise.md) §4.9). An answer is taken only for the handle and the node that were asked for. The Locus of a place is dialed in the same way, by the key that the answer names instead of the file's. What it is known by is dropped with the place, and `cyfrd` tells its Teller nothing of it: whose word a Teller takes is root's to say.
@@ -316,7 +304,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 Every change to `cyfrd` must maintain six security invariants:
 
 1. `cyfrd` runs as the home's user with zero capabilities, `no_new_privs`, a read-only root filesystem, and only `home/` and `run/` writable.
-2. Description secrets (the Locus secret, machine S3 credentials) are wrapped in `Secret<T>` as they are parsed. The description file is mode `0400`, or delivered via an inherited pipe descriptor read once to EOF (keeping `#![forbid(unsafe_code)]`; the supervisor closes its write end immediately after writing).
+2. Description secrets (the Locus's and the tunnel's) are wrapped in `Secret<T>` as they are parsed. The description file is mode `0400`, or delivered via an inherited pipe descriptor read once to EOF (keeping `#![forbid(unsafe_code)]`; the supervisor closes its write end immediately after writing).
 3. No environment variable, CLI argument, header, or request alters the description. The restore bar is the sole environment variable read, and it can only refuse startup.
 4. The OS process list shows only a path or file descriptor number and nothing else.
 5. `cyfrd admin` runs locally as the home's user; it is unreachable through the API, and its socket answers that UID alone.

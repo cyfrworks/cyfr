@@ -37,8 +37,8 @@ type threadPolicy struct{ sandbox, approvalPolicy string }
 
 // accessChoices are the access choices the driver lists, each with the
 // policy a thread starts and resumes under in it; a start naming none runs
-// in the first. Full access is the keeper's box as the only boundary (the
-// user's ruling D2): Codex's own sandbox is off, since it would nest a
+// in the first. Full access is the keeper's box as the only boundary:
+// Codex's own sandbox is off, since it would nest a
 // second sandbox inside the box's and its namespaces are not the box's to
 // grant, and it asks for nothing: its commands and patches run as the box
 // lets them, and are shown by name with what each runs or changes
@@ -213,8 +213,7 @@ type rpc struct {
 
 // invalidRequest is the code Codex refuses a request with before it acts
 // on it (0.167.0 to 0.179.0: a steer of no active turn, a thread it does
-// not hold, a removal of one another process has open). Any other code is
-// a failure of its own, which may have come part way.
+// not hold). Any other code is a failure of its own, which may have come part way.
 const invalidRequest = -32600
 
 // item is a thread item, as far as the driver reads one: an own tool's as

@@ -120,7 +120,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     // A key that is shared with them and goes to a service is used in one press: that adds the first of their crew.
     const [lent] = SERVICES.filter((service) => has.lent.has(service) && !has.own.has(service));
     const by = lent && sharers.get(lent);
-    shared.replaceChildren(...(lent ? [row(`${lent.title} key`, metadata(pill("Shared with you", "good"), by === undefined ? false : `${people.name(by) ?? "Somebody"} shares it with you`), button("Use the key shared with you", async () => {
+    shared.replaceChildren(...(lent ? [row(`${lent.title} key`, metadata(pill("Shared with you", "good"), by === undefined ? false : `${people.name(by) ?? "Someone"} shares it with you`), button("Use the key shared with you", async () => {
       const given = await page.does(() => uses(ground, { model: { reagent: lent.reagent, model: lent.model } }, lent.title));
       if (!given) return;
       if (given.isNew) page.feedback(madeAqua(given.title, given));

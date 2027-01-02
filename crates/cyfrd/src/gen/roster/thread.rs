@@ -49,15 +49,24 @@ pub(super) mod thread {
                 }
             });
         table
-            .operation::<
+            .keyed::<
                 ::aqua::ops::ThreadStop,
-            >({
-                let owner = owner.clone();
-                move |call| {
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.stop(call).await })
-                }
-            });
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.stop(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.stop_repeat(call).await })
+                    }
+                },
+            );
         table
             .operation::<
                 ::aqua::ops::ThreadUnread,

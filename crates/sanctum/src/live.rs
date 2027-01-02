@@ -171,7 +171,7 @@ fn administrator(rows: &Rows<'_, '_>, person: PersonId) -> Result<bool, Refusal>
 /// What `person` calls by, if it goes on, as the rows have it: the session was
 /// not ended, and the device is let in. Whoever holds either is told only after
 /// its row has committed, and others read meanwhile.
-fn goes_on(
+pub(crate) fn goes_on(
     rows: &Rows<'_, '_>,
     person: PersonId,
     session: Option<&Session>,
@@ -415,6 +415,11 @@ pub(crate) fn holder(
     })
 }
 
+/// Whether `why` is that the disk is nearly full.
+fn is_full(why: &Refusal) -> bool {
+    *why == Refusal::from(StoreError::Depleted)
+}
+
 /// Once, and `met` written down as let in, in the one write.
 /// What it answers within is decided, and what it fails with is that nothing
 /// was.
@@ -576,16 +581,19 @@ impl Judge for Live {
                 return again(core, earlier, &row);
             }
             if !met.reduces {
-                let (held, of) = (core.clone(), met.clone());
-                let decided = core
-                    .store
-                    .write(Lane::Audit, move |tx| once(&held, tx, row, &of));
-                return match decided.await {
+                let writes = |lane| {
+                    let (held, of, row) = (core.clone(), met.clone(), row.clone());
+                    core.store.write(lane, move |tx| once(&held, tx, row, &of))
+                };
+                let mut decided = writes(Lane::Audit).await;
+                // What gives room back is written down where it is done.
+                if met.gives_room && matches!(&decided, Err(why) if is_full(why)) {
+                    decided = writes(Lane::Room).await;
+                }
+                return match decided {
                     // A home without room lets it in, and takes nothing on for
                     // it: neither does its row.
-                    Err(why) if met.light && why == Refusal::from(StoreError::Depleted) => {
-                        Ok(Recorded::First(None))
-                    }
+                    Err(why) if met.light && is_full(&why) => Ok(Recorded::First(None)),
                     // What `once` finds of an earlier call is that one's own.
                     decided => decided.map_err(unhanded)?,
                 };
@@ -648,7 +656,7 @@ impl Judge for Live {
         &'a self,
         core: &'a Arc<Core>,
         record: RecordId,
-        reduces: bool,
+        lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         let ends = move |lane| {
@@ -669,11 +677,12 @@ impl Judge for Live {
             })
         };
         Box::pin(async move {
-            let lane = if reduces { Lane::Control } else { Lane::Audit };
             // An ending that is not written is what `uncertain` is said of. The
             // row is there, so one of a call that was let in while there was
-            // room takes none of what is left.
-            if ends(lane).await == Err(StoreError::Depleted.into()) {
+            // room takes none of what is left. What gives room back is let in
+            // later than that, and its ending is held to what is kept as all of it.
+            let ended = ends(lane).await;
+            if lane == Lane::Audit && ended == Err(StoreError::Depleted.into()) {
                 let _: Result<(), Refusal> = ends(Lane::Control).await;
             }
         })
@@ -722,7 +731,7 @@ impl Judge for Live {
             basis.session.as_ref(),
             basis.device.as_ref(),
         )?;
-        let now = whose(rows, found.person, found.via).map_err(|_| ENDED)?;
+        let now = self.whose(rows, found.person, found.via)?;
         if !basis.reduces {
             people::unpaused(rows, found.person, found.via)?;
         }

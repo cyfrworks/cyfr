@@ -26,7 +26,7 @@ const noAnswer = "the keeper did not answer"
 const contentType = "application/x-ndjson"
 
 // Handler is the builds service's listener, the service side of the
-// builds wire (Prima.BuilderProtocol): its two POST routes and the pool
+// builds wire (package builderprotocol): its two POST routes and the pool
 // route (listener.ServePool), each answered in the builds wire's lines at
 // the status the wire gives a refusal's class; anything else is refused
 // malformed, as no operation of the service.

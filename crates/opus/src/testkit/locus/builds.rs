@@ -17,6 +17,7 @@ use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::{self, Integer, Value, object};
 use prima::locus::envelope::AUTH_HEADER;
+use prima::locus::worker::MAX_LIBRARIES;
 use prima::mac::{Key, is_value};
 use prima::{EntryRef, HomeId, b64};
 use tokio::io::{AsyncReadExt, BufReader};
@@ -41,7 +42,6 @@ use crate::{LocusClient, LocusEndpoint};
 
 const CONTENT_TYPE: &str = "application/x-ndjson";
 pub(crate) const MAX_SOURCE_FILES: usize = 512;
-const MAX_LIBRARIES: usize = 2;
 pub(crate) const MAX_LIBRARY_WIT_FILES: usize = 64;
 
 /// The HTTP status a refusal is answered at when the build never began.
@@ -81,8 +81,6 @@ pub struct Ordered {
     pub kind: EntryKind,
     /// When it is to be over, in Unix milliseconds, whatever its size.
     pub deadline: Integer,
-    /// Whether what it depends on is to be resolved anew.
-    pub resolve: bool,
     pub files: Files,
     pub libraries: Vec<Library>,
 }
@@ -185,7 +183,6 @@ fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
             "athanor_id",
             "language",
             "target_type",
-            "resolve",
             "deadline",
             "sources",
         ],
@@ -195,8 +192,6 @@ fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
         return Err(Unread::InvalidField);
     }
     let kind = pairing(&members)?;
-    let resolve = members.get("resolve").and_then(Value::as_bool);
-    let resolve = resolve.ok_or(Unread::InvalidField)?;
     let deadline = members.get("deadline").and_then(whole);
     let deadline = deadline.ok_or(Unread::InvalidField)?.clone();
     let mut spans = 0;
@@ -210,7 +205,7 @@ fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
     if let Some(named) = named {
         let named = named.as_list().filter(|it| !it.is_empty());
         let named = named.ok_or(Unread::InvalidField)?;
-        if named.len() > MAX_LIBRARIES {
+        if named.len() as u64 > MAX_LIBRARIES {
             return Err(Unread::TooMany);
         }
         for value in named {
@@ -223,7 +218,6 @@ fn order(home: HomeId, body: &[u8]) -> Result<Ordered, Unread> {
         athanor: athanor.to_owned(),
         kind,
         deadline,
-        resolve,
         files,
         libraries,
     })
@@ -810,7 +804,6 @@ mod tests {
                 (text("target_type"), text("language"))
             });
             assert_eq!(read.deadline.as_str(), deadline, "{name}");
-            assert_eq!(read.resolve, fields["resolve"], "{name}");
             let mut files = read.files.clone();
             files.sort_unstable();
             if let Some(listed) = fields.get("sources") {

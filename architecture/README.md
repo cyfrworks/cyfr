@@ -24,7 +24,7 @@ One home runs as one `cyfrd` process paired with one `cyfr-teller` process under
                └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Inside `cyfrd`, Cargo dependencies flow strictly downward across five layers (`cyfrd` → `emissary` → `opus` → `compendium` → `sanctum` → `arca` → `prima`, with `cyfrd` also wiring `aqua` → `canvas` → `opus` and `{aqua, aqua-memory}` → `aqua-core` → `prima`): `emissary` never depends on `canvas` or any Aqua crate (reaching them only through the Gate dispatch roster), and `aqua` and `aqua-memory` never depend on each other, so routine assistant and canvas work stays in the under-5-minute fast CI lane. The native client is a Cargo workspace of its own (`apps/prism/`) whose host crate depends on `prima` alone ([ARCHITECTURE.md](ARCHITECTURE.md) §2).
+Inside `cyfrd`, Cargo dependencies flow strictly downward across five layers (`cyfrd` → `emissary` → `opus` → `compendium` → `sanctum` → `arca` → `prima`, with `cyfrd` also wiring `aqua` → `{canvas, opus}`, `canvas` → `sanctum`, `aqua-memory` → `opus`, and `{aqua, aqua-memory}` → `aqua-core` → `prima`): `emissary` never depends on `canvas` or any Aqua crate (reaching them only through the Gate dispatch roster), and `aqua` and `aqua-memory` never depend on each other, so routine assistant and canvas work stays in the under-5-minute fast CI lane. The native client is a Cargo workspace of its own (`apps/prism/`) whose host crate depends on `prima` alone ([ARCHITECTURE.md](ARCHITECTURE.md) §2).
 
 ## 1. Read in this order
 
@@ -63,6 +63,7 @@ Each module specification under `modules/` follows a uniform seven-section outli
 | [aqua](modules/aqua.md) | Each person's assistant, thread content, Memory | `crates/aqua-core`, `crates/aqua`, `crates/aqua-memory` | Rust | fast |
 | [emissary](modules/emissary.md) | API, `/sync`, webhooks, OAuth, device channel, the browser host's static files, chat | `crates/emissary`, `crates/bridges` | Rust | fortress; bridges fast |
 | [cyfr-host](modules/cyfr-host.md) | `cyfrd`: wiring, listeners, opening, closing | `crates/cyfrd` | Rust | fortress |
+| [locus](modules/locus.md) | What a Locus holds of each home and person, and a person's VM | `apps/locus` | Go, Rust | fortress |
 | [enterprise](modules/enterprise.md) | `cyfr-hostd`: multi-home hosting on one node | `enterprise/` | Go | fortress |
 | [prism](modules/prism.md) | The one client: native host, browser host, and the shared application and canvas renderer | `apps/prism/`, `web/prism/` | Rust, TypeScript, thin Swift and Kotlin | `apps/prism/` and `web/prism/kernel/` fortress; `web/prism/app/` fast |
 
@@ -77,7 +78,7 @@ Shared vocabulary used across CYFR's documentation:
 | **Athanor** | One person's private, permanent workspace and data scope inside a home (`AthanorId` / `AthanorTx`). |
 | **Shared thread** | A collaborative thread (pair or group) of equal seated members, with messages, copied files, tiles, and a canvas (`SharedThreadId` / `SeatCheck` / `SharedTx`). |
 | **Canvas** | The one persistent document every own and shared thread has: addressable nodes (structured controls, a 2D board, 3D scenes) that people and their Aquas read, point at, and change through the same operations. It is data: nothing in it runs, loads an address, or carries authority ([canvas.md](modules/canvas.md)). |
-| **Standing** | A person's delegated authority that acts when they are away—an API key, schedule, webhook, feed, or paired chat channel—governed by one table and state machine. |
+| **Standing** | A person's delegated authority that acts when they are away—a schedule, webhook, feed, or chat channel—governed by one table and state machine. |
 | **Card** | CYFR's own question to its person, and nothing else that is drawn: an authoritative decision prompt owned solely by `sanctum::cards` (`Line`, `Ask`, `FreshConfirmation`, or `News`), shown only on a trusted host's system surface. |
 | **Tile** | What a person's Aqua puts into a thread beside what is said (`TileId`, the `tile` family): a task, a question, a note, or a group. It carries no authority, and on screen each is called by what it is. |
 | **Item** | Whatever stands on a canvas, as a person and their Aqua call it. The canvas's contract and its code name the same thing a node (`NodeId`). |
