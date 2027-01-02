@@ -22,9 +22,9 @@ interface Told {
   ofProgram?: true;
 }
 
-/** That nothing was lost and nothing failed, where an Aqua has no key that fits its model: none yet, or none any more since one was removed or a share of one ended. */
 /** What whoever reads that this CYFR itself is at fault does about it: whoever administers it looks at it, and anybody else tells them. */
 export const toldTo = (administrator: boolean): string => (administrator ? "run cyfr access status on the computer CYFR runs on" : "tell an administrator");
+/** That nothing was lost and nothing failed, where an Aqua has no key that fits its model: none yet, or none any more since one was removed or a share of one ended. */
 const KEPT = (who: string) => `Your message is in the thread. ${who} doesn’t have a key for this model.`;
 
 const named = (program = "The program") => program;

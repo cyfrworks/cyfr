@@ -432,7 +432,11 @@ test("the page a person is on is read anew once what they signed for was answere
   // A page that is no list and holds what was typed says that it is as before.
   const BEFORE = "This page may be out of date. Open it again to see it as it is now.";
   assert.equal(on.body.textContent.includes(BEFORE), false);
+  // Leaving a page on which something is filled in is said at the first press, and done at the second.
   await on.press("Settings");
+  assert.deepEqual([on.heading(), draft.isConnected, /New schedule is filled in and not sent\. Press again to discard it\./.test(on.body.textContent)], ["Automation", true, true]);
+  await on.press("Settings");
+  assert.equal(draft.isConnected, false);
   const kept = await types("Registries", 0);
   await signs();
   assert.deepEqual([kept.isConnected, kept.value, on.body.textContent.includes(BEFORE)], [true, "my-draft", true]);
@@ -522,6 +526,7 @@ test("a call that is handed back while its page is open is said there in place: 
   await on.turns();
   assert.deepEqual([on.heading(), typed.isConnected, line(on.body)], ["Automation", true, undefined]);
   assert.ok(on.body.textContent.includes("Your change wasn’t made. It is kept at the top of Settings → Tool servers."));
+  await on.press("Settings");
   await on.press("Settings");
   await on.press("Tool servers");
   assert.deepEqual([line(on.body), on.body.textContent.includes("It is kept at the top of")], [SAID.replace("Pushes", "search"), false]);

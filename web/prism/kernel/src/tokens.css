@@ -46,6 +46,7 @@
   --ink-primary: light-dark(#212821, #f4f5ef);
   --ink-secondary: light-dark(#49534d, #c9cec6);
   --ink-muted: light-dark(#5b645d, #b4bcb2);
+  --ink-on-accent: light-dark(#ffffff, #19221c);
   --action-bg: light-dark(#202922, #f4f6ed);
   --action-hover: light-dark(#101712, #ffffff);
   --action-hover-ink: light-dark(#ffffff, #19221c);

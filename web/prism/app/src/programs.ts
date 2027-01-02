@@ -11,7 +11,7 @@ import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
 import { aquasProgram } from "./keyed.ts";
 import { addable, isAquas, need, thereOf, titleOf } from "./known.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, inRow, metadata, part, row, turns, unleft, untilCancelled, when } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, fillsIn, inRow, metadata, part, row, turns, unleft, untilCancelled, when } from "./parts.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import type { Size } from "./screen.ts";
 import { type Watched, closes, watched } from "./session.ts";
@@ -628,11 +628,13 @@ export function programs(ground: Ground, page: Page): () => void {
       const form = page.form("program.update", fields, async (filled) => ({ ...(await sends(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
       changing.replaceChildren(form);
       changes = { program, revision: is.revision, form, reaches };
+      if (isAsSent) fillsIn(form);
       page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `A credential you gave ${program} has changed.` : `${program} changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
       return undefined;
     }
     const isAsSent = seen === undefined && isHeld;
     adding = isAsSent ? makes({ ...filled, program }) : makes();
+    if (isAsSent) fillsIn(adding);
     add.replaceChildren(adding);
     page.again(adding, isAsSent ? undefined : { why: seen === undefined ? "A credential you gave it has changed." : `${program} is gone, so this is the form for a new program.`, was: sentOf(filled, called, program) });
     return undefined;

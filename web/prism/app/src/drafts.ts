@@ -82,9 +82,9 @@ const TAKEN_BACK = "You took this back before it was sent.";
 const WORD_MS = 300;
 /** After how long one that the home said nothing of is asked again at first, and at the most: each wait is twice the one before. */
 const [AGAIN_MS, MOST_AGAIN_MS] = [1_000, 30_000];
-/** What is said of one whose answer was lost while the home stayed in reach: the home itself does not know. */
 /** What whoever leaves a thread is told of what lies there unsent. */
 export const UNSENT_GOES = "Leaving discards what you haven’t sent in this thread. Copy it first.";
+/** What is said of one whose answer was lost while the home stayed in reach: the home itself does not know. */
 export const UNKNOWN = "This CYFR's answer was lost. Check whether it is in the thread before you send it again.";
 
 /** One of which nobody knows whether it was sent. */

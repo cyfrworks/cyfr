@@ -9,7 +9,7 @@ import type { CameTo, Feed, Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
 import { words } from "./catalog.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, suspended, unleft, when } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, fillsIn, metadata, part, pill, row, security, statePill, suspended, unleft, when } from "./parts.ts";
 import { reading } from "./reading.ts";
 import { Results } from "./results.ts";
 import { runs } from "./runs.ts";
@@ -296,6 +296,7 @@ export function automation(ground: Ground): View {
     const thread = "thread" in starts ? own?.choices.now.find(([id]) => id === noted(starts.thread).thread)?.[1] : undefined;
     const isAsSent = secret !== undefined && ("thread" in starts ? thread !== undefined : looked !== undefined && looked.digest === sent.digest);
     webhook = isAsSent ? receiving(sent, own?.choices) : receiving();
+    if (isAsSent) fillsIn(webhook);
     receiver.replaceChildren(webhook);
     const was = facts({
       title: sent.title,

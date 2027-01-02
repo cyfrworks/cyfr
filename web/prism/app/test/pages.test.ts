@@ -392,7 +392,7 @@ test("what is open for a thing goes as that thing is ended, and what is open for
     typed.types("!");
     await press(first, "Change");
     assert.deepEqual([open(), typed.value.endsWith("!")], [[change(second)], true], `${second} stays filled in`);
-    assert.match(at.textContent, new RegExp(`${change(second)} is open with what you filled in\\. Send or close it first\\.`));
+    assert.match(at.textContent, new RegExp(`${change(second)} is filled in and not sent\\. Send it or press Cancel first\\.`));
     form(at, change(second)).button("Cancel").click();
     await press(first, "Change");
     assert.deepEqual(open(), [change(first)]);
@@ -1995,7 +1995,7 @@ test("what was handed back takes the place of no form that stands open: one that
   const open = await page(() => is);
   await open.types("Change weather", "Change");
   await opensAgain(open.made);
-  assert.match(handed(open.made)?.textContent ?? "", /Change weather is open with what you filled in\. Send or close it first\.$/);
+  assert.match(handed(open.made)?.textContent ?? "", /Change weather is filled in and not sent\. Send it or press Cancel first\.$/);
   assert.deepEqual([open.kept("Change weather"), form(open.made, "Change search")], [true, undefined]);
   open.view.end?.();
   // The same where it was opened while the server was being read.
@@ -2013,7 +2013,7 @@ test("what was handed back takes the place of no form that stands open: one that
     const gone = await page(() => refusal("not_found", "You have none of this name.", "not_found"), back);
     await gone.types("Connect this server");
     await opensAgain(gone.made);
-    assert.match(handed(gone.made)?.textContent ?? "", /Connect this server is open with what you filled in\. Send or close it first\./, back.op);
+    assert.match(handed(gone.made)?.textContent ?? "", /Connect this server is filled in and not sent\. Send it or press Cancel first\./, back.op);
     assert.deepEqual([gone.kept("Connect this server"), sentAbove(form(gone.made, "Connect this server")), gone.kernel.asked(back.op)], [true, "", []], back.op);
     gone.view.end?.();
   }
@@ -2027,13 +2027,13 @@ test("what was handed back takes the place of no form that stands open: one that
   assert.equal(form(made, "Change other")?.getAttribute("open"), "");
   (form(made, "Change other").tagged("input")[0] as Page).types(" -x");
   await opensAgain(made);
-  assert.match(handed(made)?.textContent ?? "", /Change other is open with what you filled in\. Send or close it first\.$/);
+  assert.match(handed(made)?.textContent ?? "", /Change other is filled in and not sent\. Send it or press Cancel first\.$/);
   assert.equal(form(made, "Change shell"), undefined);
   // Another's Change that is pressed there is held to the same.
   made.tagged("button").filter(({ textContent }) => textContent === "Change")[0]?.click();
   for (let turn = 0; turn < 5; turn++) await settle();
   assert.deepEqual([form(made, "Change shell"), (form(made, "Change other").tagged("input")[0] as Page).value], [undefined, "sh -x"]);
-  assert.match(made.textContent, /Change other is open with what you filled in\. Send or close it first\./);
+  assert.match(made.textContent, /Change other is filled in and not sent\. Send it or press Cancel first\./);
   view.end?.();
 });
 
@@ -2059,10 +2059,13 @@ test("what is typed to try a tool is typed in a form that stands open too: what 
   typed.dispatch("input");
   await opensAgain(made);
   assert.deepEqual([typed.isConnected, typed.value, form(made, "Change search"), kernel.asked("toolserver.call")], [true, '{"query":"my draft"}', undefined, []]);
-  assert.match(handed(made)?.textContent ?? "", /Use this tool is open with what you filled in\. Send or close it first\.$/);
-  // Closed, it is in nobody's way.
+  assert.match(handed(made)?.textContent ?? "", /Use this tool is filled in and not sent\. Send it or press Cancel first\.$/);
+  // Folded, what was typed is in it still, and it stays. Cancelled, it is in nobody's way.
   const tries = made.tagged("details").find((one) => one.tagged("textarea").includes(typed)) as Page;
   tries.removeAttribute("open");
+  await opensAgain(made);
+  assert.deepEqual([typed.isConnected, form(made, "Change search")], [true, undefined]);
+  tries.button("Cancel").click();
   await opensAgain(made);
   assert.deepEqual([form(made, "Change search")?.getAttribute("open"), handed(made)], ["", undefined]);
   view.end?.();
@@ -8063,7 +8066,7 @@ test("nothing takes the place of an editor that stands filled in: another is ope
   made.button("Change the rules").click();
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual([made.tagged("details").some((one) => one.tagged("summary")[0]?.textContent === "Change rules"), model.value], [false, "note.addhaiku"]);
-  assert.match(made.textContent, /Change your Aqua is open with what you filled in\. Send or close it first\./);
+  assert.match(made.textContent, /Change your Aqua is filled in and not sent\. Send it or press Cancel first\./);
   reads({ ...aqua, revision: 3 });
   for (let turn = 0; turn < 5; turn++) await settle();
   // Cancelled, it is nobody's any more, and the rules open.
@@ -10454,10 +10457,18 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: HOMES });
   assert.deepEqual(last(), { ...whole, namespaces: [PLACED, { namespace: "bob", registry: HOMES }] });
   // Which is asked first is changed without a signature, and each keeps its credential.
+  // What is typed in a form of the page stays while a change in another row is read: the page is drawn anew once that form is sent or cancelled.
+  const typed = form(made, "Choose where a namespace comes from").tagged("input")[0] as Page;
+  typed.types("carol");
   made.button("Make first").click();
   await settle();
   assert.deepEqual(last(), { ...whole, registries: [OLD, USED] });
   assert.equal(kernel.asked("registry.add").length, 1);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([typed.isConnected, typed.value], [true, "carol"]);
+  form(made, "Choose where a namespace comes from").button("Cancel").click();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(typed.isConnected, false);
 });
 
 test("whoever administers a CYFR holds a namespace to a key for everyone, at the revision they saw, and nobody else is offered that", async () => {

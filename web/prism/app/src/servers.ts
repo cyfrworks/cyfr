@@ -7,7 +7,7 @@
 import { button, el, focuses } from "./dom.ts";
 import type { At, FailingFor, Patterns, Server, ServerState } from "./gen/toolserver.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns, unleft } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, fillsIn, part, pill, row, turns, unleft } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
 import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
@@ -291,11 +291,13 @@ export function servers(ground: Ground, page: Page): () => void {
       const form = page.form("toolserver.update", fieldsOf(has, isAsSent ? filled : is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), list.again()), `Change ${server}`, undefined, { of: () => server });
       shows(form);
       edits(form);
+      if (isAsSent) fillsIn(form);
       page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `The credential you gave ${server} has changed.` : `${server} was changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
       return undefined;
     }
     const isAsSent = seen === undefined && isHeld;
     connect = isAsSent ? connects({ ...filled, server }) : connects();
+    if (isAsSent) fillsIn(connect);
     connecting.replaceChildren(connect);
     page.again(connect, isAsSent ? undefined : { why: seen === undefined ? "The credential you gave it has changed." : `${server} is gone, so this is the form for a new server.`, was: sentOf(filled, called, server) });
     return undefined;

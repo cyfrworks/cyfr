@@ -228,14 +228,28 @@ export interface Over {
   /** What to do about a refusal, by its reason, where the page can say more of it than the home. */
   refused?(reason: string): string | undefined;
 }
-/** A form, which its page may send as its person does. `before` is said beside what comes of that. */
-/** The forms in which something was filled in since they were opened, sent or cancelled, each by what it is called. */
-const begun = new WeakMap<Element, string>();
+/** What every form is called, and those in which something stands filled in that was not sent: since its person typed or chose something there, or what was handed back was put there, until it is sent or cancelled. Folded or open is the same: what is in it is there. */
+const titles = new WeakMap<Element, string>();
+const begun = new WeakSet<Element>();
 /** Whether something stands filled in in `form`. */
 export const isBegun = (form: Element): boolean => begun.has(form);
-/** Why nothing takes the place of `form`, the one rule for every page: it stands open with what its person filled in, which is theirs to send or to leave first. */
-export const unleft = (form: Element | null | undefined): string | undefined => (form?.isConnected && form.hasAttribute("open") && begun.has(form) ? `${begun.get(form)} is open with what you filled in. Send or close it first.` : undefined);
+/** What was put into `form` for its person is theirs as what they typed there. */
+export const fillsIn = (form: Element): void => void begun.add(form);
+/** What the first form is called that stands filled in within `within`, itself among them, or nothing. The one place that says so, for what would take a form's place inside a page and for leaving the page alike. */
+export function filledIn(within: Element | null | undefined): string | undefined {
+  if (!within?.isConnected) return undefined;
+  const form = [within, ...within.querySelectorAll("details")].find((one) => begun.has(one));
+  return form && titles.get(form);
+}
+/** Why nothing takes the place of what stands in `within`: a form there is filled in, which is its person's to send or to cancel first. */
+export const unleft = (within: Element | null | undefined): string | undefined => {
+  const title = filledIn(within);
+  return title === undefined ? undefined : `${title} is filled in and not sent. Send it or press Cancel first.`;
+};
+/** What whoever leaves a page is told where a form on it is filled in: the press that is said of is the first, and a second one leaves. */
+export const discards = (title: string): string => `${title} is filled in and not sent. Press again to discard it.`;
 
+/** A form, which its page may send as its person does. `before` is said beside what comes of that. */
 export type Form = HTMLElement & { send(before?: string): Promise<void>; /** Whoever put it there is told that it was cancelled, and not only folded. */ cancelled?: () => void };
 /** What a form may need beside what it asks for. */
 export interface More<Name extends Operation> {
@@ -678,7 +692,8 @@ export class Page implements View {
       ),
     );
     // What its person fills in is theirs until it is sent or cancelled (`unleft`).
-    for (const typed of ["input", "change"]) filling.addEventListener(typed, () => void begun.set(folded, title));
+    titles.set(folded, title);
+    for (const typed of ["input", "change"]) filling.addEventListener(typed, () => void begun.add(folded));
     // What was shown is of the thing that was named: another name is another thing.
     for (const { field, element } of made) {
       if (!field.names) continue;
@@ -722,8 +737,8 @@ export class Page implements View {
         shows: (...what: Node[]) => {
           if (!isMine()) return;
           // What stands filled in there stays until its person sends or closes it, whatever else they asked for.
-          const open = what.length > 0 ? [...element.children].map(unleft).find((says) => says !== undefined) : undefined;
-          if (open) return void this.say(open);
+          const filled = what.length > 0 ? unleft(element) : undefined;
+          if (filled) return void this.say(filled);
           element.replaceChildren(...what);
           shown = what.length > 0 ? of : undefined;
           for (const form of what) if ("send" in form) untilCancelled(form as Form, from, empties);

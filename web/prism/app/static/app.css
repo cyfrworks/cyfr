@@ -51,6 +51,7 @@
   --ink-primary: light-dark(#212821, #f4f5ef);
   --ink-secondary: light-dark(#49534d, #c9cec6);
   --ink-muted: light-dark(#5b645d, #b4bcb2);
+  --ink-on-accent: light-dark(#ffffff, #19221c);
   --action-bg: light-dark(#202922, #f4f6ed);
   --action-hover: light-dark(#101712, #ffffff);
   --action-hover-ink: light-dark(#ffffff, #19221c);
@@ -152,6 +153,7 @@
   --ink-primary: #172536;
   --ink-secondary: #3a4a5c;
   --ink-muted: #4f5b67;
+  --ink-on-accent: #fff8ea;
   --action-bg: #1b3350;
   --action-hover: #0f2238;
   --action-hover-ink: #fff8ea;
@@ -233,6 +235,7 @@
   --ink-primary: #1f1c18;
   --ink-secondary: #4a443a;
   --ink-muted: #5f584b;
+  --ink-on-accent: #fff9ee;
   --action-bg: #b83520;
   --action-hover: #96270f;
   --action-hover-ink: #fff9ee;
@@ -307,6 +310,7 @@
   --ink-primary: #ebe5d5;
   --ink-secondary: #c9c1ac;
   --ink-muted: #ada58f;
+  --ink-on-accent: #17140c;
   --action-bg: #d4a24c;
   --action-hover: #e8bb6a;
   --action-hover-ink: #17140c;

@@ -17,7 +17,7 @@ import { files } from "./files.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Kernel, Refused } from "./kernel.ts";
 import { posture } from "./layout.ts";
-import type { Ground } from "./parts.ts";
+import { type Ground, discards, filledIn } from "./parts.ts";
 import { People } from "./people.ts";
 import { type Place, SECTIONS } from "./places.ts";
 import { run } from "./runs.ts";
@@ -347,7 +347,18 @@ export function workspace(transport: Transport): void {
     shown.added?.(program);
   }
 
+  /** Where a first press led from a page on which something stood filled in: a second press for the same leaves. */
+  let leaving: string | undefined;
   function go(place: Place, focus = false): void {
+    // What is filled in and not sent on the page is said before it is left, by the rule the pages have inside them (`filledIn`). Nothing typed, nothing asked.
+    const filled = filledIn(main);
+    const to = JSON.stringify(place);
+    if (filled !== undefined && leaving !== to) {
+      leaving = to;
+      trouble.textContent = discards(filled);
+      return;
+    }
+    leaving = undefined;
     shown?.end?.();
     threadShown = threadHere = openedOn = broughtTo = undefined;
     trouble.textContent = "";
