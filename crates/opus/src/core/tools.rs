@@ -12,9 +12,8 @@ use prima::json::{self, Members, Value, object};
 use prima::mask::names_a_secret;
 use prima::words::{is_line, is_unseen};
 use prima::{Class, Reason, Refusal};
-use sanctum::cards::spelled;
+use sanctum::cards::{MAX_VALUE_CHARS, spelled};
 
-use crate::card::MAX_LINE_CHARS;
 use crate::core::Url;
 
 /// The most characters of a tool's name, of what it says of itself, and of
@@ -117,7 +116,7 @@ pub(crate) fn shortened(patterns: &[String]) -> String {
     for (at, pattern) in whole.iter().enumerate() {
         let between = if at == 0 { "" } else { ", " };
         let last = at + 1 == whole.len();
-        let room = MAX_LINE_CHARS - if last { 0 } else { MORE };
+        let room = MAX_VALUE_CHARS - if last { 0 } else { MORE };
         // By what it takes written down, where a character may take several.
         if json::write(&Value::Text(format!("{line}{between}{pattern}"))).len() > room {
             return format!("{line} and {} more", whole.len() - at);

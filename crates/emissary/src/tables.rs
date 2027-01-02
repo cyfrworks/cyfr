@@ -350,9 +350,12 @@ pub(crate) async fn taken(store: &Store, bot: EntryId) -> Result<Option<String>,
     taken.await
 }
 
-/// Keeps that the queue of `bot` was taken up to `offset`.
+/// Keeps that the queue of `bot` was taken up to `offset`. It is written as a no to
+/// a card is, however full the disk: that no would come again and again otherwise,
+/// and whatever is pressed after it would wait behind it. It is a few bytes in the
+/// place of those before.
 pub(crate) async fn takes(store: &Store, bot: EntryId, offset: String) -> Result<(), StoreError> {
-    let takes = store.write(Lane::Normal, move |tx| {
+    let takes = store.write(Lane::Control, move |tx| {
         let (rows, bot) = (tx.home::<EmissaryTables>(), bot.to_string());
         let params = [("bot", Value::Text(&bot)), ("offset", Value::Text(&offset))];
         if rows.run(TAKES, params)?.0 == 0 {
@@ -513,7 +516,9 @@ fn owes(
 /// Keeps that the chat of `channel` was told of `said`, but for what it is
 /// still `owed` of it, and what it was `sent`. How far it was told of a thread
 /// only ever goes on, and only in the one it goes on in. What was said by then
-/// of the parts before the rest stands, and what is owed for that with it.
+/// of the parts before the rest stands, and what is owed for that with it. It is
+/// kept however full the disk: nothing else is said there before it is, and a card
+/// that waits behind it could not be said no to.
 pub(crate) async fn tells(
     store: &Store,
     channel: StandingId,
@@ -521,7 +526,7 @@ pub(crate) async fn tells(
     owed: Option<Owed>,
     sent: Option<Sent>,
 ) -> Result<(), StoreError> {
-    let tells = store.write(Lane::Normal, move |tx| {
+    let tells = store.write(Lane::Control, move |tx| {
         let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
         let (name, seq) = said.named()?;
         if let What::Item(_) = said {
@@ -664,13 +669,14 @@ pub(crate) async fn owed(
 }
 
 /// Drops all that is kept of `cards`, which wait no more, for the chat of
-/// `channel`.
+/// `channel`. It goes with the no to them, however full the disk: a chat is shown no
+/// card before those that are over are forgotten.
 pub(crate) async fn forget_cards(
     store: &Store,
     channel: StandingId,
     cards: Vec<CardId>,
 ) -> Result<(), StoreError> {
-    let forgotten = store.write(Lane::Normal, move |tx| {
+    let forgotten = store.write(Lane::Control, move |tx| {
         let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
         for card in cards {
             let (name, seq) = What::Card(card).named()?;

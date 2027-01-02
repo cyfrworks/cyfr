@@ -539,7 +539,7 @@ arca::statements! { OpusTables;
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = d.run_id AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run FROM own_opus_deliveries d
         WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
-    ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
+    ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, received_at, run_id);
 
     ARMED = query "SELECT a.standing_rev FROM own_opus_armed a WHERE a.standing_id = :standing_id";
     ADD_ARMED = insert opus_armed (standing_id, standing_rev);

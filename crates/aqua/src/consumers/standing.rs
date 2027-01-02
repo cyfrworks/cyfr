@@ -4,7 +4,6 @@
 //! `aqua.standing`: stops the turns that had begun under a standing by when it
 //! was suspended or revoked.
 
-use aqua_core::StopReason;
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use prima::Refusal;
 use sanctum::{Entered, STANDING_CHANGED, StandingChange, StandingChanged};
@@ -47,7 +46,7 @@ impl Consumer for Changes {
         // Their own place in the home is what every turn of theirs is under.
         let under =
             |turn: &crate::tables::TurnRow| standing.is_none() || turn.standing() == standing;
-        turns.end_where(StopReason::StandingEnded, record.seq(), under)?;
+        turns.end_where(record.seq(), under)?;
         Ok(Reaction::Done)
     }
 }

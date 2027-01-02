@@ -151,14 +151,15 @@ Each module has an authoritative specification under `modules/`:
 
 - **[Contracts](modules/contracts.md)** — Language-neutral spine: operation and stream catalog, WIT world, and wire vectors. Drives code generation for Rust types and dispatch, both Prism hosts and the application, and the conformance suite.
 - **[Prima](modules/prima.md)** — Pure shared types and rules: IDs, `Actor`, `Refusal`, `Secret<T>`, canonical JSON, network/destination policies, signing domains, and wire codecs. Zero I/O.
-- **[Arca](modules/arca.md)** — Persistence toolkit: lease and fence, single-writer SQLite engine, scoped transactions (`AthanorTx`, `SharedTx`), outbox and signals, immutable blobs, storage reserve, and migrations. Owns six infrastructure tables and zero product tables.
+- **[Arca](modules/arca.md)** — Persistence toolkit: lease and fence, single-writer SQLite engine, scoped transactions (`AthanorTx`, `SharedTx`), outbox and signals, immutable blobs, storage reserve, and migrations. Owns infrastructure tables and no product table.
 - **[Sanctum](modules/sanctum.md)** — Authority and policy engine: identity, sessions, athanors, shared threads and seats, standings, vault metadata, shares, every card, paired channels, the Gate, and decision records.
 - **[Teller](modules/teller.md)** — Isolated credential-custody process (`cyfr-teller`); the sole process permitted to decrypt stored credentials.
-- **[Compendium](modules/compendium.md)** — Package owner: entries, which are reagents, with their manifests, versions and activation, sources, build orders, and the OCI registry.
+- **[Compendium](modules/compendium.md)** — Package owner: entries, which are reagents, tinctures, and scrolls, with their manifests, versions and activation, sources, build orders, and the OCI registry.
 - **[Opus](modules/opus.md)** — Execution owner: runs, attempts, budgets, schedules, webhooks, feeds, external tool servers, programs, files and file offers, and the Locus client wires.
 - **[Canvas](modules/canvas.md)** — Owner of what a thread draws on (`crates/canvas`): the scene document of every own and shared thread, the closed catalog of node kinds with its bounds and layout, revisions, conflicts, undo, the change and presence streams, inspected assets, what people did with a canvas's controls, and what a person pointed at.
 - **[Aqua](modules/aqua.md)** — Personal assistant vertical split across three independent crates: pure `state + event -> decision` core (`crates/aqua-core`), execution shell and thread/crew store (`crates/aqua`), and Memory capture, publication, and recall (`crates/aqua-memory`).
-- **[Emissary](modules/emissary.md)** — External protocol layer: HTTP API, `/sync`, MCP, webhooks, the OAuth return, the browser host's static files, device channel, link control, and chat gateway.
+- **[Emissary](modules/emissary.md)** — External protocol layer: HTTP API, `/sync`, webhooks, the OAuth return, the browser host's static files, device channel, link control, and chat gateway.
+- **[Locus](modules/locus.md)** — The untrusted execution island (`apps/locus`): the keeper, its roles for runs, builds, and programs, the runner, and the egress guard.
 - **[cyfr-host](modules/cyfr-host.md)** — Composition root (`crates/cyfrd`): home description, startup/shutdown lifecycle, dependency wiring, listeners, supervision, and `cyfrd admin`.
 - **[Enterprise](modules/enterprise.md)** — Multi-home host daemon (`cyfr-hostd`): hostname routing, home wake/eviction, operator CLI, replication, transfer, and placement.
 - **[Prism](modules/prism.md)** — The one client: the Tauri 2 native host (`apps/prism/`), the browser host (`web/prism/kernel/`), and the application and canvas renderer both run (`web/prism/app/`).
@@ -196,12 +197,18 @@ Every upward dependency is inverted through an explicit trait port:
 | Entry facts needed by the Gate (which version of an entry is in use, and whose tool it is) | `sanctum::EntryFacts` | `compendium::ports::Facts` | Stateless (uses caller's transaction) |
 | External tool-server schemas during admission | `sanctum::ToolProxy` | `opus::ports::ToolTable` | Stateless (uses caller's transaction) |
 | What a change to a person's definition adds, for its confirmation | `sanctum::Definitions` | `opus::ports::DefinitionTable` | Stateless (uses caller's transaction) |
-| Live run/turn execution-fence verification, with a turn's `read_scopes` and the place it may act in (`place`) | `sanctum::ExecutionFences` | `cyfrd::OwnersFences` over `opus::ports::Fences` and `aqua::ports::Fences` | Stateless (uses caller's `AthanorRead` inside the transaction) |
+| Live run/turn execution-fence verification, with a turn's `read_scopes` and the place it may act in (`place`) | `sanctum::ExecutionFences` | `cyfrd::OwnersFences` over the `ports::Fences` of `opus`, `compendium`, and `aqua` | Stateless (uses caller's `AthanorRead` inside the transaction) |
 | Dispatching an admitted call or stream by name | `sanctum::Handlers` (and stream subscription) | `cyfrd` dispatch mailbox | Bounded channel |
+| Keeping, outside the home's file, how far the home has come | `sanctum::Witness` | `cyfrd`, over Teller or whoever hosts the home | Teller's socket or the host's |
+| Looking up where a host may be dialed | `sanctum::Addresses` | `cyfrd` | The machine's lookup under Prima's address policy |
 | Fetching account-directory log bytes and an account's name | `sanctum::DirectoryTransport` | `cyfrd` | Pinned HTTP client |
 | Sending an outbound HTTP request that carries no credential, to a registry or an external tool server | `sanctum::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
-| What kind of own thread a canvas belongs to, and whether it is archived | `canvas::OwnThreads` | `aqua::ports::Threads` | Stateless (uses caller's `AthanorRead`) |
+| Whether a person has this thread of their own, and whether it is archived | `canvas::OwnThreads` | `aqua::ports::Threads` | Stateless (uses caller's `AthanorRead`) |
 | Reading one person's file as it stands when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
+| Dialing the home's Locus | `opus::ports::LocusDial` | `cyfrd` | TLS client |
+| Getting a place on a node that runs virtual machines | `opus::ports::LocusPlaces` | `cyfrd` | The socket of whoever hosts the home |
+| Whether anything still waits for how a run ended | `opus::ports::RunReaders` | `aqua::ports::Readers` | Stateless (uses caller's `AthanorRead`) |
+| Opening a chat socket at an address its platform made for it alone | `emissary::Dials` | `cyfrd` | TLS client under Prima's address policy |
 | Executing a build order on Locus | `compendium::BuildRunner` | `opus::ports::BuildClient` | Locus client |
 | Reading committed Aqua messages and turns for Memory capture | `aqua_memory::CaptureSource` | `cyfrd::CaptureBridge` forwarding to `aqua::ports::Capture` | Stateless (uses caller's `WriteTx<'x>` and `CaptureScope<'_, 'x>`, preserving zero Cargo dependency between `aqua` and `aqua-memory`) |
 | Speaking a chat platform protocol | `prima::chat::ChatBridge` | Each crate under `crates/bridges/` | Attach orders via Sanctum |
@@ -235,7 +242,7 @@ Port rules:
 
 CYFR separates durable side effects, live wake-ups, atomic revocations, and ephemeral streams:
 
-- **Durable reactions use the outbox.** Records commit atomically with the state change that produced them. Each consumer tracks its cursor in its own table and advances it inside the transaction performing the reaction, guaranteeing effectively-once execution. Emitting a record with no declared consumer fails the build.
+- **Durable reactions use the outbox.** Records commit atomically with the state change that produced them. Each consumer tracks its cursor in its own table and advances it inside the transaction performing the reaction, guaranteeing effectively-once execution. A record that nobody consumes, and a consumer of one that nobody emits, fail a test of the program's ([arca.md](modules/arca.md) §4.4).
 - **Reader notifications use in-memory signals.** A signal indicates only that a table's head sequence advanced. Dropping a signal adds latency, never data loss.
 - **Atomic cancellations happen in-transaction.** State that must end atomically with its cause is updated inside the same transaction via a direct call to the lower owner (§4.4).
 - **Ephemeral streams stay off the journal.** LLM token deltas and terminal bytes ride bounded delta/byte lanes over `/sync` and may coalesce or drop under backpressure. Only the completed output is persisted as a row.
@@ -325,7 +332,7 @@ The Gate returns `Admitted<Op>`, the sole capability accepted by handlers. Insid
 
 **Non-HTTP admin socket.** `cyfrd`'s admin socket is a local Unix socket inside the home's runtime directory restricted to the home's OS user. It answers three fixed queries (`roster`, `dump`, `link-text`), does two things about an outbox record that a consumer gave up on, by its number (`retry`, `dismiss`), and two about the link, which let nobody in (`expect`, `link-moves`), for `cyfrd admin` without HTTP, the Gate, or an `AdmissionEntry` ([cyfr-host.md](modules/cyfr-host.md) §3.1).
 
-*Browser* and *machine* `Origin` rules are defined in [SECURITY.md](SECURITY.md) §8.1. The two operation doors enforce the rule matching whichever credential is presented. Emissary's route table ([emissary.md](modules/emissary.md) §3.2) and `prima::AdmissionEntry` bind directly to `contracts/admission.json`, and an automated check asserts parity across `contracts/admission.json`, code, and this table.
+*Browser* and *machine* `Origin` rules are defined in [SECURITY.md](SECURITY.md) §8.1. The two operation doors enforce the rule matching whichever credential is presented. Emissary's route table ([emissary.md](modules/emissary.md) §3.2) and `prima::AdmissionEntry` bind directly to `contracts/admission.json`, and a test holds both to it. This table says the same for a reader, and no check reads it.
 
 **Cards.** Whenever an action needs its person's yes, `sanctum::cards`—and nothing else—raises a card:
 
@@ -359,7 +366,7 @@ Everything in Locus belongs to one home by the credential it was asked for with,
 
 ### 5.8 Separate meanings
 
-Resource limits, platform ceilings, capacity ceilings, recursion depth caps, and invocation budgets are distinct types in Prima with no implicit conversions. Zero and `None` mean exactly what each type defines. Security bounds are never exposed as capacity knobs.
+How much may be held at once and how deep calls may nest are types of their own in Prima with no conversion between them, and each says what zero means. What a manifest's limits may ask for is held to the platform's ceiling where the manifest is read, and what a run's tree may spend is counted where it spends it. Security bounds are never exposed as capacity knobs.
 
 ### 5.9 One person answers for every act
 
@@ -418,7 +425,7 @@ Any transaction removing authority increments that row's revision, but for the a
 
 ### 6.6 The storage reserve
 
-Every home reserves preallocated disk headroom. Below the low-water mark, the Gate admits only reads and authority-revoking operations (cards are judged by their verdict). Lease renewals, shutdown writes, and declared restores are never blocked. Reserve state is evaluated at startup and maintained in memory so entering the depleted latch requires no disk write.
+Every home reserves preallocated disk headroom. Below the low-water mark, the Gate admits only reads, authority-revoking operations (cards are judged by their verdict), and deletions that give room back, which leave half of the headroom to the revoking ones. Lease renewals, shutdown writes, and declared restores are never blocked. Reserve state is evaluated at startup and maintained in memory so entering the depleted latch requires no disk write.
 
 ### 6.7 Schema
 

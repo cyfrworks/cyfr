@@ -3071,14 +3071,14 @@ test("a variable is a text or a credential that code may see, and a bundle's say
   // A credential that nobody chose is asked for, and no text is sent in its place.
   assert.match(await sendsOf(made, OWN), /^Choose the credential for TOKEN\./);
   await says(row, "Credential", "“passwords”");
-  assert.match(await sendsOf(made, OWN), /^TOKEN is one secret of a bundle\. Choose which\./);
+  assert.match(await sendsOf(made, OWN), /^TOKEN is one value of a bundle\. Choose which\./);
   // What was typed of one bundle is of that one alone.
-  await says(row, "Which secret of the bundle", "db");
+  await says(row, "Which value of the bundle", "db");
   await says(row, "Credential", "“logins”");
-  assert.equal(partIn(row, "Which secret of the bundle").value, "");
-  await says(row, "Which secret of the bundle", "mail");
+  assert.equal(partIn(row, "Which value of the bundle").value, "");
+  await says(row, "Which value of the bundle", "mail");
   await says(row, "Credential", "“weather”, may be sent to api.weather.example");
-  assert.throws(() => partIn(row, "Which secret of the bundle"));
+  assert.throws(() => partIn(row, "Which value of the bundle"));
   assert.deepEqual(kernel.asked("program.create"), []);
   await sendsOf(made, OWN);
   assert.deepEqual(kernel.asked("program.create").at(-1)?.environment, [{ name: "TOKEN", is: { credential: { entry: fixtureId("ent", 7) } } }]);
@@ -6109,7 +6109,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.equal(told(), "Your Aqua couldn’t answer. The model’s provider didn’t answer. Ask again in a few minutes.");
   // What kept a program from it is said as the home has it.
   kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "program_failed", says: "The program didn't respond in time." } }, 3);
-  assert.equal(told(), "Your Aqua couldn’t answer. The program didn't respond in time. If asking again doesn’t help, check the program under Programs.Open Programs");
+  assert.equal(told(), "Your Aqua couldn’t answer. The program didn't respond in time. If asking again doesn’t help, check the program under Settings → Programs.Open Programs");
   ends("key_elsewhere", 4);
   assert.match(told(), /No key fits the address you set for this model\. If someone shared a key with you, they may have stopped\./);
   made.button("Add a credential").click();

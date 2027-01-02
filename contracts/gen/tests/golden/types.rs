@@ -47,6 +47,7 @@ pub mod note {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -110,6 +111,7 @@ pub mod note {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "note",
@@ -182,6 +184,7 @@ pub mod note {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[],
@@ -257,6 +260,7 @@ pub mod note {
             fresh: Some(::prima::op::Fresh::CredentialSharing),
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "note",
@@ -343,6 +347,7 @@ pub mod note {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[],
@@ -586,6 +591,7 @@ pub mod note {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",

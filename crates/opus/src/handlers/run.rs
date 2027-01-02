@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use arca::{ReadTx, ScopedRead, StoreError};
 use prima::json::{self, Document, Value};
+use prima::piece::of_text;
 use prima::task::BoxFuture;
-use prima::{Class, Operation, Reason, Refusal, RunId, Seq};
+use prima::{Operation, Refusal, RunId, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
 use serde::{Deserialize, de::value::StrDeserializer};
 
@@ -19,14 +20,6 @@ use crate::runs::{Answered, Origin, RUN_ENDED, RUN_EVENTS, RunEnd, RunState, Run
 use crate::watch::{Look, watch};
 use crate::{Opus, runs};
 
-const NO_PIECE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("piece_invalid"),
-    "You can't read from there. Continue from the point the last piece gave.",
-);
-
-/// The most bytes of what a run returned that one answer has.
-const PIECE_BYTES: usize = 32 * 1024;
 /// The most runs one answer lists, and how many things of a run are read at
 /// once.
 const AT_ONCE: u64 = 50;
@@ -34,18 +27,6 @@ const AT_ONCE: u64 = 50;
 const POSTS: usize = 64;
 /// The most characters of a reason.
 const REASON_CHARS: usize = 1_024;
-
-/// The piece of `text` that begins at the byte `from`, and where the next one
-/// does. Neither cuts a character.
-fn piece(text: &str, from: Option<u64>) -> Result<(String, Option<u64>), Refusal> {
-    let from = usize::try_from(from.unwrap_or_default()).map_err(|_| NO_PIECE)?;
-    if from > 0 && from >= text.len() {
-        return Err(NO_PIECE);
-    }
-    let end = text.floor_char_boundary(from.saturating_add(PIECE_BYTES));
-    let held = text.get(from..end).ok_or(NO_PIECE)?;
-    Ok((held.to_owned(), (end < text.len()).then_some(end as u64)))
-}
 
 /// What a run said, as the object it is.
 fn document(event: &Value) -> Result<Document, Refusal> {
@@ -192,8 +173,12 @@ impl RunHandlers for Opus {
                 RunState::Ended(RunEnd::Completed(output)) => Some(json::write(output)),
                 _ => None,
             };
-            let returned = returned.map(|text| piece(&text, args.from)).transpose()?;
+            let returned = returned
+                .as_deref()
+                .map(|text| of_text(text, args.from))
+                .transpose()?;
             let (output, next) = returned.unzip();
+            let output = output.map(str::to_owned);
             let changes = view.changes.as_deref().map(Document::parse).transpose();
             let changes = changes.map_err(|_| rows::CORRUPT)?;
             Ok(RunGetAnswer::Run {

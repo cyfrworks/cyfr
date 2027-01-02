@@ -50,6 +50,7 @@ pub mod invitation {
             fresh: None,
             replay: ::prima::op::Replay::Never,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[("label", "For")],
@@ -117,6 +118,7 @@ pub mod invitation {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "invitation",

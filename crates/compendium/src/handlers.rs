@@ -9,6 +9,7 @@ use arca::ScopedRead;
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::Document;
+use prima::piece::{NO_PIECE, Piece, of_text, piece};
 use prima::task::BoxFuture;
 use prima::{Class, EntryRef, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
@@ -66,48 +67,17 @@ const ANOTHER: Refusal = Refusal::new(
     Reason::new("version_replaced"),
     "This version was removed and created again. Read it from the start.",
 );
-const NO_PIECE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("piece_invalid"),
-    "You can't read from there. Continue from the point the last piece gave.",
-);
 const NO_BUILD: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("build_not_found"),
     "There is no such build of this entry.",
 );
 
-/// The most bytes of a file or a log one answer has: written as JSON, no
-/// text of so many is longer than a frame of the kernel's socket.
-const PIECE_BYTES: usize = 32 * 1024;
 /// The most files of a tree and versions of an entry one answer lists.
 const FILES: usize = 64;
 const VERSIONS: usize = 100;
 /// The most functions a webhook may start that one answer names.
 const OTHERS: usize = 64;
-
-/// Where the piece of `bytes` that begins at `from` ends, and where the next
-/// one begins. None begins past the end or within a character of a text.
-fn piece(bytes: &[u8], from: Option<u64>) -> Result<(Piece<'_>, Option<u64>), Refusal> {
-    let from = usize::try_from(from.unwrap_or_default()).map_err(|_| NO_PIECE)?;
-    if from > 0 && from >= bytes.len() {
-        return Err(NO_PIECE);
-    }
-    let end = bytes.len().min(from + PIECE_BYTES);
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        let next = (end < bytes.len()).then_some(end as u64);
-        return Ok((Piece::Bytes(&bytes[from..end]), next));
-    };
-    let end = text.floor_char_boundary(end);
-    let held = text.get(from..end).ok_or(NO_PIECE)?;
-    Ok((Piece::Text(held), (end < text.len()).then_some(end as u64)))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Piece<'b> {
-    Text(&'b str),
-    Bytes(&'b [u8]),
-}
 
 /// The piece of the file `bytes` that begins at `from`, as an answer has it, and
 /// where the next one begins.
@@ -434,11 +404,8 @@ async fn inspect(
                 None => Vec::new(),
             };
             let text = String::from_utf8_lossy(&text);
-            let (piece, next) = piece(text.as_bytes(), from)?;
-            let text = match piece {
-                Piece::Text(text) => text.to_owned(),
-                Piece::Bytes(_) => return Err(CORRUPT.into()),
-            };
+            let (text, next) = of_text(&text, from)?;
+            let text = text.to_owned();
             Ok(EntryInspectAnswer::Log { build, next, text })
         }
         Read::Functions(version, digest, functions) => Ok(EntryInspectAnswer::Functions {

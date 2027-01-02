@@ -213,14 +213,16 @@ fn raw(text: &str) -> Box<RawValue> {
     text.unwrap_or_else(|_| RawValue::NULL.to_owned())
 }
 
-/// `value` with each `{"$repeat": [what, times]}` written out.
+/// `value` with each `{"$repeat": [what, times]}` written out. The generator
+/// wrote it, so one that says anything else is a mistake of the generator's.
 pub fn spelled(value: &Value) -> Value {
     if let Some([what, times]) = value["$repeat"].as_array().map(Vec::as_slice) {
-        let times = usize::try_from(times.as_u64().unwrap_or(0)).unwrap_or(0);
-        return match what {
-            Value::String(text) => text.repeat(times).into(),
-            Value::Array(items) => vec![items.first().map_or(Value::Null, spelled); times].into(),
-            other => other.clone(),
+        let times = times.as_u64().and_then(|it| usize::try_from(it).ok());
+        let times = times.unwrap_or_else(|| panic!("{value} is not repeated so often"));
+        return match (what, what.get(0)) {
+            (Value::String(text), _) => text.repeat(times).into(),
+            (_, Some(item)) => vec![spelled(item); times].into(),
+            _ => panic!("{what} is not repeated"),
         };
     }
     match value {

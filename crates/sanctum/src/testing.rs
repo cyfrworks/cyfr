@@ -784,7 +784,7 @@ impl Judge for Allow {
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
-        _reduces: bool,
+        _lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -1005,7 +1005,7 @@ impl Judge for Refuse {
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
-        _reduces: bool,
+        _lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);

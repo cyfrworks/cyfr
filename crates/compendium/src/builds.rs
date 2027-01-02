@@ -24,6 +24,7 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::entry::EntryKind;
+use prima::locus::worker::MAX_LIBRARIES;
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
     Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
@@ -57,7 +58,6 @@ const OUTPUT_BOUNDS: Bounds = Bounds {
     file_bytes: 64 * 1024 * 1024,
     bytes: 64 * 1024 * 1024,
 };
-const MAX_LIBRARIES: usize = 2;
 /// The most a kept log spans. The end of one says how the build ended.
 const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// The builds of one athanor that may be open at once.
@@ -879,7 +879,7 @@ fn libraries(
             digest: held.artifact,
         });
     }
-    (found.len() <= MAX_LIBRARIES)
+    (found.len() as u64 <= MAX_LIBRARIES)
         .then_some((found, drew_on))
         .ok_or(LIBRARY_INVALID)
 }

@@ -8,11 +8,8 @@ use arca::StoreError;
 use prima::confirm::Detail;
 use prima::json::{self, Value};
 use prima::op::Bounded;
-use sanctum::cards::Also;
+use sanctum::cards::{Also, MAX_VALUE_CHARS};
 use serde::de::DeserializeOwned;
-
-/// The most one line of a card holds.
-pub(crate) const MAX_LINE_CHARS: usize = 512;
 
 /// The arguments the Gate read already, as it wrote them down.
 pub(crate) fn said<A: DeserializeOwned + Bounded>(args: &str) -> Result<A, StoreError> {
@@ -134,7 +131,7 @@ fn packed(parts: &[Was], most: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for part in parts {
         let part = part.line(most);
-        let room = MAX_LINE_CHARS.saturating_sub(BETWEEN.len() + part.chars().count());
+        let room = MAX_VALUE_CHARS.saturating_sub(BETWEEN.len() + part.chars().count());
         match lines.last_mut().filter(|line| line.chars().count() <= room) {
             Some(line) => line.extend([BETWEEN, &part]),
             None => lines.push(part),
@@ -148,10 +145,10 @@ fn packed(parts: &[Was], most: usize) -> Vec<String> {
 /// is new is said whole elsewhere.
 pub(crate) fn until_now(parts: &[Was], room: usize) -> Option<Also> {
     let room = room.clamp(1, MAX_WAS);
-    let mut lines = packed(parts, MAX_LINE_CHARS);
+    let mut lines = packed(parts, MAX_VALUE_CHARS);
     if lines.len() > room {
         let on_each = parts.len().div_ceil(room);
-        let most = (MAX_LINE_CHARS + BETWEEN.len()) / on_each - BETWEEN.len();
+        let most = (MAX_VALUE_CHARS + BETWEEN.len()) / on_each - BETWEEN.len();
         lines = packed(parts, most);
     }
     (!lines.is_empty()).then_some(Also {
@@ -196,7 +193,7 @@ mod tests {
             for room in 0..=5 {
                 let lines = lines(&long, room);
                 assert!(lines.len() <= room.clamp(1, MAX_WAS), "{n} in {room}");
-                let fits = |line: &String| line.chars().count() <= MAX_LINE_CHARS;
+                let fits = |line: &String| line.chars().count() <= MAX_VALUE_CHARS;
                 assert!(lines.iter().all(fits), "{n} in {room}");
                 assert_eq!(lines.concat().matches("Part: \"é").count(), n);
             }

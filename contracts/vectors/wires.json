@@ -23,14 +23,14 @@
       "brain_wire": ["crates/opus"],
       "locus_backends": ["crates/cyfrd", "crates/opus", "crates/prima", "crates/teller"],
       "locus_builds": ["crates/compendium", "crates/opus"],
-      "program_logins": ["crates/opus", "web/prism/app", "web/prism/kernel"]
+      "program_logins": ["web/prism/app", "web/prism/kernel"]
     }},
     {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima"], "files": {
-      "canvas_shape": ["crates/compendium", "crates/opus"],
+      "canvas_shape": ["crates/opus"],
       "tiles_stream": ["crates/aqua"],
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
-      "json_form": ["crates/compendium", "crates/prima", "web/prism/app"],
+      "json_form": ["crates/compendium", "web/prism/app"],
       "model_chat": ["crates/aqua-core", "crates/prima", "web/prism/app"],
       "prose_links": ["crates/aqua-core"],
       "reagent_features": ["crates/compendium"]
@@ -78,7 +78,6 @@
     "oauth_return.json",
     "place_wire.json",
     "placements.json",
-    "reagent_functions.json",
     "rejection.json",
     "replica_wire.json",
     "sync_wire.json",

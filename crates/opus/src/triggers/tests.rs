@@ -1928,8 +1928,8 @@ async fn a_busy_webhook_is_ended_at_once_and_what_it_kept_goes_in_batches() {
         &folder.0,
         &format!(
             "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 2500)
-             INSERT INTO opus_deliveries (athanor_id, standing_id, delivery_id, digest, received_at)
-             SELECT '{scope}', '{busy}', 'd-' || n, 'of it', {now} FROM n"
+             INSERT INTO opus_deliveries (athanor_id, standing_id, delivery_id, received_at)
+             SELECT '{scope}', '{busy}', 'd-' || n, {now} FROM n"
         ),
     );
     let left = || -> u64 {

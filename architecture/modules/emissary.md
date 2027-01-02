@@ -19,7 +19,7 @@ Emissary implements every protocol through which anything outside `cyfrd` reache
 **Never owns**
 
 - **Authorization or domain decisions**, beyond checking that a frame is well-formed and a body is within bounds. Every effect passes through Gate admission and the owning domain's handler.
-- **Domain state.** Its sole database table stores chat platform transport offsets.
+- **Domain state.** Its tables hold how far each chat has come, and nothing anyone wrote (§3.3).
 - **Credentials or MAC keys.** Teller verifies signatures and attaches credentials; Emissary passes raw bytes.
 - **Listeners or TLS.** `cyfrd` binds sockets and hands over accepted connections ([cyfr-host.md](cyfr-host.md)).
 - **Platform-specific bridge code.** Each chat platform lives in its own crate under `crates/bridges/`.
@@ -108,13 +108,14 @@ Each door follows the credential presented: with a bearer token, the cookie is i
 
 ### 3.3 Owned tables
 
-Emissary owns five `Home`-scoped tables for chat bridge transport state:
+Emissary owns these `Home`-scoped tables for chat bridge transport state:
 
 | Table | Scope | Holds |
 |---|---|---|
 | `emissary_bridge_cursors` | `Home` | Per channel standing: the thread followed, the place of the decision that let in the message which said so, and the stream `seq` last delivered outward; no message content |
 | `emissary_bot_cursors` | `Home` | Per bot credential: the single platform queue offset (such as a Telegram update ID) shared by all standings carried by that bot so multiple chats on one bot never race for updates; no message content |
-| `emissary_bridge_owed`, `emissary_bridge_sent` | `Home` | What a chat is still to be told, and which messages may not have arrived (§4.10); no message content |
+| `emissary_bridge_owed` | `Home` | What a chat is still owed of what it was told of, an item of its thread or a card: how many of its parts the platform took, and the digest of the whole; no message content |
+| `emissary_bridge_sent` | `Home` | What became of each part that was sent, by the platform's own ID of it, for as long as the platform may still speak of it; no message content |
 | `emissary_idle_stops` | `Home` | The key of each `/stop` that was refused or met no thread, for the seven days a platform may send it again; no message content |
 
 Emissary deletes a chat's cursor row once its standing has ended for good, and a bot's once no chat goes by it. A paused chat keeps its row, so it goes on where it was once it is given back. But for those stops it stores no delivery IDs: webhook deduplication belongs to Opus (§4.7), and chat message deduplication belongs to the message's owner (§4.10). Sessions, keys, standings, and device certificates belong to Sanctum; webhook definitions belong to Opus.

@@ -115,13 +115,7 @@ func TestAContractThatIsNotTheOneKnownDoesNotRead(t *testing.T) {
 		"null for whether it does": func(c map[string]json.RawMessage) {
 			c["ends"] = bytes.Replace(c["ends"], []byte(`"exit_line":false`), []byte(`"exit_line":null`), 1)
 		},
-		"a description that does not say whether it opens a home": func(c map[string]json.RawMessage) {
-			c["descriptions"] = bytes.Replace(c["descriptions"], []byte(`"opens":false,`), nil, 1)
-		},
-		"null for whether that does": func(c map[string]json.RawMessage) {
-			c["descriptions"] = bytes.Replace(c["descriptions"], []byte(`"opens":false`), []byte(`"opens":null`), 1)
-		},
-		"one that does not say whether it is hosted": func(c map[string]json.RawMessage) {
+		"a description that does not say whether it is hosted": func(c map[string]json.RawMessage) {
 			c["descriptions"] = bytes.Replace(c["descriptions"], []byte(`"hosted":false,`), nil, 1)
 		},
 		"a user of whom it does not say whether they are let in": func(c map[string]json.RawMessage) {
@@ -138,12 +132,6 @@ func TestAContractThatIsNotTheOneKnownDoesNotRead(t *testing.T) {
 		},
 		"two ends of one name": func(c map[string]json.RawMessage) {
 			c["ends"] = bytes.Replace(c["ends"], []byte(`"stalled"`), []byte(`"held"`), 1)
-		},
-		"a hosted home that does not open": func(c map[string]json.RawMessage) {
-			c["descriptions"] = bytes.Replace(c["descriptions"], []byte(`"hosted":true,"opens":true`), []byte(`"hosted":true,"opens":false`), 1)
-		},
-		"nothing that does not open": func(c map[string]json.RawMessage) {
-			c["descriptions"] = bytes.ReplaceAll(c["descriptions"], []byte(`"opens":false`), []byte(`"opens":true`))
 		},
 		"a section that is empty": func(c map[string]json.RawMessage) { c["lines"] = json.RawMessage("[]") },
 	} {

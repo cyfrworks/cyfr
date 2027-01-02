@@ -210,6 +210,11 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
             ("Based on", &*with(&[bea]), true),
             ("Message", WORDS, true),
             ("Always allow covers", &*for_good, false),
+            (
+                "Always allow counts for",
+                "Cards already waiting for the same too",
+                false
+            ),
         ]
     );
     // Nothing is said while it waits, nor once it is denied.
@@ -491,20 +496,20 @@ async fn what_is_said_aloud_has_all_the_room_there_is_on_its_card() {
     let wider = clears(sanctum, (thread(1), me), &said).await;
     let wider = wider.unwrap().unwrap();
     // Beside who asks, where, who reads it, what it is based on and what always
-    // allowing it covers.
-    for (number, pieces) in [(1, 27), (2, 28)] {
+    // allowing it covers and counts for.
+    for (number, pieces) in [(1, 26), (2, 27)] {
         let line = Line {
             facts: Fact::whole("Message", &"x".repeat(512 * pieces)),
             ..asks(&said, number, wider.clone())
         };
         let checked = home.checks(line).await;
-        if pieces == 28 {
+        if pieces == 27 {
             assert_eq!(refused(checked), "line_not_shown");
             continue;
         }
         let card = home.card(&caller, asked_card(checked)).await;
         assert_eq!(card.facts.len(), 32);
-        assert_eq!(card.facts[31].label, "Always allow covers");
+        assert_eq!(card.facts[31].label, "Always allow counts for");
     }
 }
 

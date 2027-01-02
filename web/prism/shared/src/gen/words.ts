@@ -38,7 +38,7 @@ export const systemVerdict = {
 /** What a person is shown for each `CredentialKind` of `vault`. */
 export const vaultCredentialKind = {
   api_key: "API key",
-  bundle: "Bundle of secrets",
+  bundle: "Bundle of values",
   oauth_client: "Client at a provider, for everyone here",
   registry: "Registry login",
   chat: "Chat bot token",
