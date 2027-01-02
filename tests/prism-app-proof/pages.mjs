@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { until } from "./waits.mjs";
+import { HAND_MS, until } from "./waits.mjs";
 
 /** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
 const SEEN_MS = 11_000;
@@ -252,6 +252,8 @@ export function pages(desk) {
     /** Leaves a page of the app's own, which has no key that only closes it: by Escape, which does what the window's own button does. */
     leaves: () => desk.keys("Escape"),
 
+    /** Its page says that a card is open over it, to whoever hears that: it is looked for alone, and nothing is pressed again meanwhile. */
+    saysThatACardIsOpen: () => until("the page saying that a card is open", async () => (await desk.shows()).includes(SAYS.asks), 2 * HAND_MS),
     /** Has read that the app keeps running once its window is closed. */
     takesIt: () => presses("OK"),
     /** Goes on to what they were asked about, whatever is not sent. */
