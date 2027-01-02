@@ -8,7 +8,7 @@ use prima::device::shown_code;
 use prima::device::wire::Admission;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request};
 use prima::task::Canceller;
-use sanctum::ops::{DecisionHandlers, DecisionList};
+use sanctum::ops::{DecisionHandlers, DecisionList, VaultHandlers, VaultPut};
 use sanctum::testing::carol;
 use sanctum::{Greeted, LetIn, Waits};
 use tokio::task::JoinHandle;
@@ -768,4 +768,23 @@ async fn what_a_device_signed_is_done_only_while_it_is_let_in() {
         let signs = home.signs_by_device(&me, &alice(), card).await;
         assert_eq!(why(signs).1, "signature_refused");
     }
+}
+
+/// That is asked once more in the commit that does it: the device may be out since the
+/// call was let in.
+#[tokio::test]
+async fn what_a_device_signed_is_asked_about_again_in_the_commit_that_does_it() {
+    let home = home();
+    let me = home.alice().await;
+    drop(home.lets_device_in(&alice()).await);
+    let args = a_key("OpenAI", "api_key", KEY, 1);
+    let card = asked(home.put(&me, raw(args.clone())).await);
+    answer(home.signs_by_device(&me, &alice(), card).await);
+    let admitted = home.sanctum.gate().admit::<VaultPut>(&me, with(card, args));
+    let admitted = admitted.await.unwrap();
+    home.removes_device(&me, &alice()).await;
+    home.seals();
+    let refused = VaultHandlers::put(&*home.sanctum, admitted).await.err();
+    let refused = refused.unwrap().reason;
+    assert_eq!(refused.as_str(), "confirmation_not_signed");
 }

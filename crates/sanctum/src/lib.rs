@@ -201,7 +201,6 @@ struct Core {
     /// the devices' certificates are signed with.
     connections: Arc<devices::Connections>,
     unlocking: Arc<devices::Unlocking>,
-    /// What the devices that wait asked for.
     installation: devices::Installation,
     /// What this opening shows devices that it is the home's by.
     answering: whose::Answering,
