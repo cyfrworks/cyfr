@@ -18,7 +18,7 @@ One Locus runs for any number of homes. Everything it holds is one home's, and m
 | A person's disk | `<kept root>/<home id>/<person>`, a folder or an `.img`, with a UID no other disk of any home has |
 | The disks' records, the packs | `<kept root>/<home id>/.disks` and `.packs`: that one folder is all a Locus keeps of a home |
 | A person's VM and its checkpoints | One for each `(home, person)`, made under the credential the home had |
-| The list of kept folders, the counters of use | Asked for by home, and answered with that home's alone |
+| The list of disks with the kept folders on each, the counters of use | Asked for by home, and answered with that home's alone |
 
 - **How long a home is known.** `internal/homekeys` is one role's knowledge of its homes. A role asks the keeper after a home when a request names it, and again every 4 seconds while the home has anything there. The keeper looks at each file every 2 seconds itself. Whichever sees first that a file is gone or another ends that home's part, with no grace, and leaves every other home's as it is. A file that is there and not as it should be ends the home's part the same, but the home has not gone: once the file is mended by the same secret, no opening earlier than its last one comes in. Only a home whose file was gone, or one by another secret, begins anew.
 - **The programs role holds a home apart.** Each home has its own table of owners, sessions, generations, and nonces there, so one home's opening, reconcile, or release says nothing of another's.
