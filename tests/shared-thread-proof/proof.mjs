@@ -50,6 +50,7 @@ await proof(async ({ alice, sync, cards, hosts }) => {
   const key = token();
   const seen = script(hosts, key);
   await alice.stores({ name: "OpenAI", fields: { value: key }, destination: destination(["api.openai.com"]) });
+  await alice.adds();
   const { created: { thread } } = await alice.call("shared_thread.create", { title: "Citrus" });
   const seat = (who, op, person) => who.call("shared_thread." + op, { thread, person });
   await seat(alice, "add", b);
@@ -99,6 +100,7 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     };
     const joining = await aside("Relay Oranges");
     const narrow = await joining();
+    assert.deepEqual(narrow.facts.find((it) => it.label === "Asked by"), { label: "Asked by", value: "“First”", untrusted: false });
     await seat(bob, "add", c);
     const before = cards.here;
     await settle(alice, narrow, "allow_once");

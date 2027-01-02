@@ -33,7 +33,7 @@ export interface Options {
   signedIn?: boolean;
   /** Its person came in by an invitation, and runs nothing of it. */
   guest?: boolean;
-  /** Its person has said nothing here yet, and their Aqua has no key: there is no thread, and what is said to it fails for want of one. */
+  /** Its person has said nothing here yet, and there is no thread. Nobody is their Aqua unless it is given a `crew`, and what is said to nobody waits. */
   unused?: boolean;
   /** It holds nothing of its person's yet but their threads. */
   bare?: boolean;
@@ -41,8 +41,12 @@ export interface Options {
   crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
   lent?: boolean;
-  /** It is known where their Aqua's model is asked, and so that no key of theirs goes there. */
+  /** A key is shared with its person that goes where OpenAI's models are asked. */
+  shared?: boolean;
+  /** It is known where their Aqua's model is asked, and so that no key of theirs goes there: what is said to it fails for want of one. */
   keyless?: boolean;
+  /** The crew that a home with programs of its own begins with, the first of them the person's Aqua. */
+  members?: { name: string; title: string; brain: Json }[];
   /** Its person's programs, in place of the roster's one, each of which is installed, signed in to and asked as a home's are. */
   programs?: StubProgram[];
   /** Begins what its person's program `claude` does at each terminal that is opened, which `writes` there and may end. */
@@ -86,6 +90,8 @@ export interface StubHome {
   storeAsset(bytes: Uint8Array): string;
   /** How long this home takes to answer a call from now on, as one far away does. */
   late: number;
+  /** Has no entry be in its person's place for `ms` from now, as in a place that was made this moment: each is refused as not found until then. */
+  entriesIn(ms: number): void;
   /** How long this home takes to serve a file of the application's from now on: its frame stands that long with no document of its own. */
   slow: number;
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
@@ -295,8 +301,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const attached = new Map<string, Json[]>();
   /** What each of the crew wears whose person chose it, and the revision that left them at. */
   const faces = new Map<string, { revision: number; avatar?: Json }>();
-  /** What the person's Aqua was set to use. */
-  let thinks: { revision: number; brain?: Json } | undefined;
+  /** From when its person's place has its entries. */
+  let entriesFrom = 0;
+  /** The crew of a home whose programs are its own: each member by name, and who of them is the person's Aqua. The first that is added is. */
+  const crewed = new Map<string, { revision: number; title: string; brain: Json; text: string; tools?: string[]; avatar?: Json; retired: boolean }>((options.members ?? []).map(({ name, title, brain }) => [name, { revision: 1, title, brain, text: "", retired: false }]));
+  const role = { revision: 1, is: options.members?.[0]?.name as string | undefined };
   /** The person's own threads, today's first. */
   const today = (): Json => ({ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() });
   const threads: Json[] = options.unused ? [] : [today()];
@@ -331,7 +340,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const programs = options.programs && new StubPrograms(options.programs, opens, (session) => terminals.get(session)?.isOver !== false);
   let cardSeq = 0;
   let listsSeq = 0;
-  let turn: { id: string; card?: string } | undefined;
+  let turn: { id: string; card?: string; by?: Json } | undefined;
 
   const load = async () => {
     manifest = JSON.parse(await readFile(`${options.dist}/manifest.json`, "utf8"));
@@ -417,7 +426,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function end(card: string, state: string, verdict?: string): void {
     const held = cards.get(card);
     if (!held || held.state !== "open") return;
-    if (verdict === "allow_always") allowed.push({ answer: id("ans"), line: "http", caller: "Your Aqua", about: held.title, may_be_for_any: false });
+    if (verdict === "allow_always") allowed.push({ answer: id("ans"), line: "http", caller: "Your Aqua and everyone in your crew", about: held.title, may_be_for_any: false });
     showCard({ ...held, state, ...(verdict ? { verdict } : {}) });
   }
 
@@ -629,29 +638,47 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const listed = reads(op, args) as Json;
         const [one] = listed.crew.members;
         const wears = (name: string) => (faces.has(name) ? { avatar: faces.get(name)?.avatar, revision: faces.get(name)?.revision } : {});
-        if (programs) return { ok: { crew: { members: [{ ...one, name: "aqua", ...(thinks && { brain: thinks.brain }) }] } } };
-        return { ok: options.crew ? { crew: { members: ["aqua", ...options.crew].map((name, nth) => ({ ...one, name, retired: nth === options.crew?.length, ...wears(name) })) } } : listed };
+        const aqua = { text: "You are Aqua.", tools: [], revision: role.revision, shipped: true };
+        if (programs) return { ok: { crew: { aqua: { ...aqua, ...(role.is !== undefined && { is: role.is }) }, members: [...crewed].map(([name, { text, tools = [], ...member }]) => ({ ...member, name, text, tools })) } } };
+        // Whoever has said nothing here yet has nobody in their crew, and so no Aqua.
+        if (options.unused && !options.crew) return { ok: { crew: { aqua, members: [] } } };
+        return { ok: options.crew ? { crew: { aqua: { ...aqua, is: options.crew[0] }, members: options.crew.map((name, nth) => ({ ...one, name, title: titled(name), retired: nth === (options.crew?.length ?? 0) - 1 && nth > 0, ...wears(name) })) } } : listed };
       }
       // A face that was chosen is kept, as a home keeps it: each choice is a revision.
       case "crew.inspect": {
-        if (programs && args.name === "aqua" && thinks) {
-          const { crew } = (reads(op, args) as Json).crew;
-          return { ok: { crew: { crew: { ...crew, revision: thinks.revision, brain: thinks.brain } } } };
+        if (programs && args.name !== "rules") {
+          if (args.name === "aqua") return { ok: { crew: { crew: { name: "aqua", revision: role.revision, retired: false, offered: false, release: { revision: 1, text: "You are Aqua.", tools: [] } } } } };
+          const member = crewed.get(args.name);
+          if (!member) return { refusal: refusal("not_found", "crew_member_not_found", "Nobody in your crew has that name.", "handler") };
+          return { ok: { crew: { crew: { ...member, name: args.name, offered: false, release: { revision: 1 } } } } };
         }
-        const { crew } = (reads(op, { name: "aqua" }) as Json).crew;
+        const { crew } = (reads(op, { name: "ada" }) as Json).crew;
         const held = faces.get(args.name);
-        return options.crew?.includes(args.name) ? { ok: { crew: { crew: { ...crew, name: args.name, text: `You are ${args.name}.`, revision: held?.revision ?? 1, ...(held?.avatar ? { avatar: held.avatar } : {}) } } } } : { ok: reads(op, args) };
+        return options.crew?.includes(args.name) ? { ok: { crew: { crew: { ...crew, name: args.name, title: titled(args.name), text: `You are ${args.name}.`, revision: held?.revision ?? 1, ...(held?.avatar ? { avatar: held.avatar } : {}) } } } } : { ok: reads(op, args) };
       }
       case "crew.set": {
-        if (programs && args.name === "aqua") {
-          thinks = { revision: (thinks?.revision ?? 1) + 1, brain: args.brain };
-          return { ok: { set: { revision: thinks.revision } } };
+        if (programs && args.name === "aqua") return { ok: { set: { revision: ++role.revision } } };
+        if (programs && args.name !== "rules") {
+          const member = crewed.get(args.name);
+          if (args.seen !== (member?.revision ?? 0)) return { ok: { changed: { revision: member?.revision ?? 0 } } };
+          if (!args.brain) return { refusal: refusal("invalid_argument", "crew_brain_needed", "Choose what they use.", "handler") };
+          const revision = (member?.revision ?? 0) + 1;
+          crewed.set(args.name, { revision, title: args.title ?? member?.title ?? args.name, brain: args.brain, text: args.text ?? "", tools: args.tools, avatar: args.avatar, retired: args.retired ?? false });
+          // The first that is added has the role by itself.
+          role.is ??= args.name;
+          return { ok: { set: { revision } } };
         }
         if (!options.crew?.includes(args.name)) return { ok: reads(op, args) };
         const revision = (faces.get(args.name)?.revision ?? 1) + 1;
         if (args.seen !== revision - 1) return { ok: { changed: { revision: revision - 1 } } };
         faces.set(args.name, { revision, avatar: args.avatar });
         return { ok: { set: { revision } } };
+      }
+      case "crew.make_aqua": {
+        if (!crewed.has(args.name)) return { refusal: refusal("not_found", "crew_member_not_found", "Nobody in your crew has that name.", "handler") };
+        if ("was" in args && args.was !== role.is) return { ok: { changed: { ...(role.is !== undefined && { is: role.is }) } } };
+        [role.is, role.revision] = [args.name, role.revision + 1];
+        return { ok: { made: {} } };
       }
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
@@ -696,7 +723,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const stopped = turn;
         turn = undefined;
         if (stopped.card) end(stopped.card, "withdrawn");
-        say({ turn: { id: stopped.id, state: "stopped" } }, args.thread);
+        say({ turn: { id: stopped.id, state: "stopped", ...stopped.by } }, args.thread);
         return { ok: { stopped: { turn: stopped.id } } };
       }
       case "file.list": {
@@ -791,6 +818,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { athanor: { ...athanor, administrator: !options.guest, ...(options.guest && { invited_by: OTHER_PERSON }) } } };
       }
     }
+    if (op === "entry.inspect" && Date.now() < entriesFrom) return { refusal: refusal("not_found", "entry_not_found", "There is no such entry.", "handler") };
     // What is shared with its person is theirs in a home that holds nothing else of theirs too.
     const ok = lent(op, args) ?? (options.bare ? nothing[op] : undefined) ?? reads(op, args);
     return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
@@ -811,21 +839,42 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   /** What is read where it matters which key fits: where the person's Aqua's model is asked, and the key that is shared with them, where one is. */
   function lent(op: string, args: Json): Json | undefined {
+    if (options.shared && op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8772", name: "Studio’s OpenAI", kind: "api_key", hosts: ["api.openai.com"], owner: OTHER_PERSON }] } };
     if (!options.lent && !options.unused && !options.keyless && !programs) return undefined;
     if (options.lent && op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
     if (op !== "entry.inspect" || args.entry !== "r:local.openai" || args.file || args.webhook || args.functions) return undefined;
     return { entry: { ...(reads(op, args) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } };
   }
 
+  /** What one of a crew that is given by its names is called. */
+  const titled = (name: string) => `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`;
+
   /** One turn of the Aqua's: a model call its person is asked about, then its answer. */
   async function answer(body: string, of: string): Promise<void> {
-    const mine = { id: id("turn") } as { id: string; card?: string };
+    const mine = { id: id("turn") } as { id: string; card?: string; by?: Json };
     // In the thread of one of the crew it is they who answer.
     const { member } = threads.find((thread) => thread.id === of) ?? {};
-    const by = member ? { member } : {};
+    // Who of the crew answers: the one the thread is with, as themselves, or whoever is the Aqua, as that. Nobody, while nobody is the Aqua.
+    const is = programs ? role.is : (options.crew?.[0] ?? (options.unused ? undefined : "ada"));
+    const titleOf = (name: string) => (programs ? (crewed.get(name)?.title ?? name) : titled(name));
+    const who = member !== undefined ? { name: member, title: titleOf(member), as_aqua: false } : is !== undefined ? { name: is, title: titleOf(is), as_aqua: true } : undefined;
+    const by = who ? { by: who } : {};
+    // Where nobody is the Aqua no turn begins: the home says so in its place, and what was said waits.
+    if (!who) return void say({ message: { at: Date.now(), author: { aqua: ME }, body: "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", id: id("msg"), waits: "nobody" } }, of);
+    mine.by = by;
     turn = mine;
     say({ turn: { id: mine.id, state: "working", ...by } }, of);
-    if (options.unused) {
+    // An Aqua that uses a program is answered by that, as it stands now: one that is not there or not signed in answers nobody, and the turn says which.
+    const program: string | undefined = programs && !member && role.is !== undefined ? crewed.get(role.is)?.brain?.program?.name : undefined;
+    if (programs && program !== undefined) {
+      const stands = programs.standsOf(program);
+      const why = !stands ? "program_missing" : stands.is !== "available" ? "program_not_ready" : stands.account?.is === "signed_out" ? "program_signed_out" : undefined;
+      turn = undefined;
+      if (why) return void say({ turn: { id: mine.id, state: "failed", why, program, ...by } }, of);
+      say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg"), ...by } }, of);
+      return void say({ turn: { id: mine.id, state: "answered", ...by } }, of);
+    }
+    if (options.keyless) {
       turn = undefined;
       return void say({ turn: { id: mine.id, state: "failed", why: "key_missing", ...by } }, of);
     }
@@ -841,7 +890,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     turn = undefined;
     if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent", ...by } }, of);
     const reply = messageSendHasWords(body) ? `You said: ${body}` : "You sent an attachment.";
-    say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg") } }, of);
+    say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg"), ...by } }, of);
     say({ turn: { id: mine.id, state: "answered", ...by } }, of);
   }
 
@@ -1092,6 +1141,9 @@ document.getElementById("sign").onclick = () => {
     },
     get late() {
       return late;
+    },
+    entriesIn(ms) {
+      entriesFrom = Date.now() + ms;
     },
     set late(ms: number) {
       late = ms;

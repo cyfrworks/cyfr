@@ -18,15 +18,17 @@ export interface Known {
   isFree: boolean;
   /** The providers it asks with a key that it is never shown. */
   asks: readonly string[];
+  /** What its own sign-in asks of its person, where nothing there says so: which answer is whose, or when it is done. */
+  signIn?: string;
 }
-const known = (driver: string, name: string, title: string, program: string, asks: readonly string[], isFree = false): Known => ({ driver, name, title, command: `${driver} ${program}`, isFree, asks });
+const known = (driver: string, name: string, title: string, program: string, asks: readonly string[], isFree = false, signIn?: string): Known => ({ driver, name, title, command: `${driver} ${program}`, isFree, asks, ...(signIn && { signIn }) });
 /** In the order in which a person is offered them. */
 export const KNOWN: readonly Known[] = [
   known("cyfr-claude-code", "claude-code", "Claude Code", "claude", ["anthropic"]),
   known("cyfr-codex", "openai-codex", "OpenAI Codex", "codex", ["openai"]),
-  known("cyfr-antigravity", "antigravity", "Antigravity", "agy", []),
+  known("cyfr-antigravity", "antigravity", "Antigravity", "agy", [], false, "Sign in, then answer its first questions: its colours, its terms, and whether it trusts its folder. You’re finished once it waits for a message."),
   known("cyfr-opencode", "opencode", "OpenCode", "~/.opencode/bin/opencode", ["anthropic", "openai", "xai"], true),
-  known("cyfr-grok", "grok", "Grok Build", "grok", ["xai"]),
+  known("cyfr-grok", "grok", "Grok Build", "grok", ["xai"], false, "Choose “Sign in with Grok” for a plan at Grok. “Sign in with Grok Build” signs in through cursor.com."),
 ];
 /** How much the folder of a program may hold that CYFR adds. */
 const MEGABYTES = 5_120;

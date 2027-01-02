@@ -89,9 +89,13 @@ await proof(async (keep) => {
   const has = () => page.call(APP, () => (document.hasFocus() ? (({ tagName, title, textContent }) => (/^(BODY|MAIN|TEXTAREA)$/.test(tagName) ? tagName : title || textContent))(document.activeElement) : "nothing"));
   /** Waits until `what` of the application has the keyboard, without a press: a browser takes a moment to hand it to the frame. */
   const gets = (what, when) => until(`${what} at the keyboard, ${when}`, async () => (await has()) === what);
-  /** Somebody writes "hello" in the message box, and goes back to behind "hel". */
+  /** Somebody writes "hello" in the message box, and goes back to behind "hel". The page is told that the box was emptied: it keeps what is being written, and puts it back as it draws. */
   const writes = async () => {
-    await page.call(APP, (box) => void (document.querySelector(box).value = ""), BOX);
+    await page.call(APP, (selector) => {
+      const box = document.querySelector(selector);
+      box.value = "";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }, BOX);
     await presses(APP, BOX);
     await page.type("hello");
     for (let nth = 0; nth < 2; nth++) await page.key("ArrowLeft");

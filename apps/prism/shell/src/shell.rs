@@ -432,22 +432,14 @@ impl Shell {
     /// and did not send holds it back once, and says so before them. A desktop that
     /// ends their session waits for nobody.
     pub(crate) fn quits(&self, by: By) -> bool {
-        let goes_on = !prism_platform::session_ends();
-        let mut is_kept = false;
-        let is_asked = self.pressed(by, |homes, now| {
-            is_kept = goes_on && homes.is_unsent();
-            let acts = if is_kept {
-                homes.quits(now)
-            } else {
-                Vec::new()
+        self.pressed(by, |homes, now| {
+            let acts = match prism_platform::session_ends() {
+                true => homes.session_ends(now),
+                false => homes.quits(now),
             };
             let ends = acts.iter().any(|it| matches!(it, Act::Quit { .. }));
-            (is_kept && !ends, acts)
-        });
-        if !is_kept {
-            self.quit(0);
-        }
-        is_asked
+            (!ends, acts)
+        })
     }
 
     /// The program ends: its person quit, or was told why there is no window.

@@ -260,6 +260,12 @@ export class Session {
     return stored;
   }
 
+  /** Adds one of its person's crew, who thinks with CYFR's own OpenAI reagent unless `brain` says what else. The first one added is their Aqua. */
+  async adds({ name = "first", title = "First", text, brain = { model: { model: "gpt-5.2", reagent: "r:local.openai" } } } = {}) {
+    const { set } = await this.call("crew.set", { name, seen: 0, title, text, brain });
+    return set;
+  }
+
   /** The first thing `finds` answers of the items of a stream, read over a socket of its own. */
   async first(stream, args, finds) {
     const sync = await this.sync();

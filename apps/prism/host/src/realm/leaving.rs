@@ -103,7 +103,7 @@ impl Homes {
     }
 
     /// Whether anything is lost by leaving.
-    pub fn is_unsent(&self) -> bool {
+    pub(super) fn is_unsent(&self) -> bool {
         !self.unsent().is_empty()
     }
 
@@ -111,6 +111,14 @@ impl Homes {
     /// that is theirs to close.
     pub fn quits(&mut self, now: Now) -> Vec<Act> {
         self.asks_to_leave(Leaving::Quit, now)
+    }
+
+    /// The desktop ends their session, which waits for nobody: what is not sent goes.
+    pub fn session_ends(&mut self, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.leaves(Leaving::Quit, now, &mut acts);
+        self.tell(&mut acts);
+        acts
     }
 
     /// The app is started, and a newer one lies in this one's place. Where nobody
@@ -124,9 +132,12 @@ impl Homes {
 
     /// The program ends, whoever ends it. Nothing is signed from then on: what
     /// the system was asking its person for is decided no more, whatever it says
-    /// of them yet.
+    /// of them yet, and it asks them for no passkey.
     pub fn signs_no_more(&mut self, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.undecided(now.steady))
+        let mut acts = self.on_surface(now, |surface| surface.undecided(now.steady));
+        self.unasked = None;
+        self.asks_no_more(now, &mut acts);
+        acts
     }
 
     /// The person signs out where nothing says what that drops.

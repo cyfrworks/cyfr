@@ -141,17 +141,19 @@ test("a form closed while it looks at what is there sends nothing", async () => 
 
 // ── a member of the crew ─────────────────────────────────────
 
-const member = (revision: number, text: string, name = "Ada") => ({ name, brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
-const whole = (revision: number, text: string, name = "Ada") => ({ name, revision, text, brain: { program: { name: "claude" } }, tools: ["file.read"], retired: false, offered: false, release: { brain: { program: { name: "claude" } }, tools: [] } });
+const member = (revision: number, text: string, title = "Ada") => ({ name: title.toLowerCase(), title, brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
+const whole = (revision: number, text: string, title = "Ada") => ({ name: title.toLowerCase(), title, revision, text, brain: { program: { name: "claude" } }, tools: ["file.read"], retired: false, offered: false, release: { revision: 1 } });
+/** The role of the Aqua as the crew's list has it, which the first of the crew has. */
+const ROLE = { text: "You are an Aqua.", tools: [], revision: 1, shipped: true, is: "ada" };
 
 /** The crew's page, opened on Ada, of whom its home answers `after` from then on, and says that everyone is at revision 4. */
 async function crewed(after: () => unknown) {
-  let isFirst = true;
+  let isOpen = false;
   const { kernel, ground } = setup({
-    "crew.list": { crew: { members: [member(3, "Before."), member(3, "Bo's.", "Bo")] } },
+    "crew.list": { crew: { aqua: ROLE, members: [member(3, "Before."), member(3, "Bo's.", "Bo")] } },
     "crew.inspect": ({ name }: Json) => {
-      if (name !== "Ada") return { crew: { crew: whole(3, "Bo's.", name) } };
-      return isFirst ? ((isFirst = false), { crew: { crew: whole(3, "Before.") } }) : after();
+      if (name !== "ada") return { crew: { crew: whole(3, "Bo's.", "Bo") } };
+      return isOpen ? after() : { crew: { crew: whole(3, "Before.") } };
     },
     "crew.set": ({ seen }: Json) => (seen === 4 ? { set: { revision: 5 } } : { changed: { revision: 4 } }),
   });
@@ -161,12 +163,16 @@ async function crewed(after: () => unknown) {
   await rest();
   const changes = async (name: string) => {
     view.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name)?.button("Change").click();
+    // What they use is looked at before their form stands.
+    await rest();
     await rest();
     return form(view, `Change ${name}`);
   };
   const open = await changes("Ada");
+  isOpen = true;
   (open.tagged("textarea")[0] as Page).value = "My draft.";
   open.button("Change Ada").click();
+  await rest();
   await rest();
   return { kernel, view, open, changes };
 }
@@ -232,24 +238,29 @@ test("what is there now, read too late for a form that another took the place of
   assert.equal(form(view, "Change Bo").tagged("textarea")[0]?.value, "Bo's draft.");
 });
 
-test("someone new takes nobody's place: whoever has the name already is shown first", async () => {
+test("someone new takes nobody's place: where their name was taken meanwhile the next is tried, and nobody is told", async () => {
+  const taken = new Set(["ada"]);
   const { kernel, ground } = setup({
-    "crew.inspect": now,
-    "crew.set": ({ seen }: Json) => (seen === 4 ? { set: { revision: 5 } } : { changed: { revision: 4 } }),
+    "crew.list": { crew: { aqua: ROLE, members: [member(3, "Before.")] } },
+    "program.list": { programs: { programs: [{ program: "claude-code", way: "brain", command: "cyfr-claude-code claude", revision: 3, folder: { kept: { megabytes: 5120 } }, environment: [], keys: [], sessions: [], ended: [] }] } },
+    "program.status": ({ program }: Json) => ({ status: { program, revision: 3, installs: false, updates: true, is: "available", account: { is: "signed_in" } } }),
+    "program.models": ({ program }: Json) => ({ models: { program, revision: 3, models: [{ model: "opus", name: "Opus" }], default: "opus" } }),
+    // Whoever is added elsewhere is there once somebody asks for their name.
+    "crew.inspect": ({ name }: Json) => (taken.has(name) ? now() : refusal("crew_member_not_found", "Nobody in your crew has that name.", "not_found")),
+    "crew.set": ({ name }: Json) => (taken.has(name) ? { changed: { revision: 4 } } : (taken.add("bo"), name === "bo" ? { changed: { revision: 1 } } : { set: { revision: 1 } })),
   });
   const app = new AppPage(ground, "Aqua");
   aqua(ground, app);
+  await rest();
+  await rest();
   const add = form(app.element as unknown as Page, "Add a crew member");
   add.open = true;
-  const [name, text] = [add.tagged("input")[0], add.tagged("textarea")[0]] as [Page, Page];
-  [name.value, text.value] = ["Ada", "Mine."];
+  (add.tagged("input")[0] as Page).value = "Bo";
   add.button("Add a crew member").click();
   await rest();
-  assert.match(said(add), /There is already someone called Ada/);
-  assert.ok(add.textContent.includes("Elsewhere."));
-  add.button("Save mine over it").click();
-  await rest();
-  assert.deepEqual(kernel.asked("crew.set").map(({ seen }) => seen), [0, 4]);
+  assert.equal(said(add), "");
+  assert.deepEqual(kernel.asked("crew.set").map(({ name, title, seen }) => [name, title, seen]), [["bo", "Bo", 0], ["bo-2", "Bo", 0]]);
+  assert.equal(add.open, false);
 });
 
 // ── the source of an entry ───────────────────────────────────

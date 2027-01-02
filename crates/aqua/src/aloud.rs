@@ -36,7 +36,6 @@ pub struct OpenStep {
     pub(crate) seq: u64,
     pub(crate) person: PersonId,
     pub(crate) via: Option<Via>,
-    pub(crate) member: Option<String>,
     pub(crate) read: ScopeSet,
 }
 
@@ -81,7 +80,9 @@ impl Aloud {
             person: step.person,
             turn: step.turn,
             via: step.via,
-            member: step.member.as_deref(),
+            // What their crew is called is their own to read.
+            by: None,
+            unbegun: None,
             read: &of_thread(thread),
             key: None,
         };
