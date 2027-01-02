@@ -2285,6 +2285,10 @@ fn first_presses(app: &AppHandle, rounds: usize) {
         says(app, SYSTEM, "for (const it of ['mousedown', 'mouseup', 'click', 'focus', 'blur']) addEventListener(it, () => heard.push(it + Math.round(performance.now())), true);
              const key = document.createElement('button'); key.textContent = 'Allow once'; document.body.replaceChildren(key); heard.push('there' + Math.round(performance.now()))");
         let acts = || Command::new(HAND).args(["acts", &id().to_string(), "Allow once"]).output().expect("it was made");
+        if std::env::var_os("READS").is_some() {
+            let _ = Command::new(HAND).args(["acts", &id().to_string(), "nobody"]).output();
+            sleep(NEVER / 2);
+        }
         let did = acts();
         if comes_within(NEVER * 2, || heard(app, SYSTEM).contains("click")) {
             ok += 1;
