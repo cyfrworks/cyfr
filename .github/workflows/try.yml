@@ -1,5 +1,5 @@
 name: Who is in front after another program, tried
-on: { push: { branches: ["try/wall-front*"] } }
+on: { push: { branches: ["try/wall-none*"] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 jobs:
