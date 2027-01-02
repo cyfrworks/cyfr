@@ -2427,6 +2427,13 @@ test("one of the crew to begin a thread with is chosen of those there are, whoev
   whom.value = "scout";
   whom.dispatch("change");
   assert.deepEqual([facing.hidden, facing.classed("face").length], [false, 1]);
+  // Whoever of them is the Aqua has the drop beside their face, and it says so to whoever hears the page or points at it.
+  assert.equal(facing.classed("aqua-mark").length, 0);
+  whom.value = "tom";
+  whom.dispatch("change");
+  assert.deepEqual(facing.classed("aqua-mark").map((mark) => [mark.getAttribute("role"), mark.getAttribute("aria-label"), mark.getAttribute("title")]), [["img", "Aqua", "Aqua"]]);
+  whom.value = "scout";
+  whom.dispatch("change");
   // While the list is read anew nobody is chosen of it: their face is there again once they are.
   const read = crew;
   let whole = () => {};

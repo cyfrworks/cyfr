@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { click, proof, says, until } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
-import { APP, CARD, FORM, GUARD_MS, person } from "./person.mjs";
+import { APP, CARD, FORM, person } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const pictures = process.argv[2];
@@ -55,7 +55,7 @@ await proof(async (keep) => {
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true, unused: true, programs: [] }));
   home.programs.installs = 6_000;
   const page = keep(await engine());
-  const { sign } = person(page, KERNEL);
+  const { sign, pressOnceFree } = person(page, KERNEL);
   const see = () => page.call(APP, standing);
   const sees = (what, is) => until(what, async () => {
     const now = await see().catch(() => undefined);
@@ -84,7 +84,8 @@ await proof(async (keep) => {
     if (!part || part.tagName !== "SECTION") return null;
     const rows = [...part.querySelectorAll(".row")].filter((row) => row.querySelector(".setting-meta")).map((row) => ({
       title: row.querySelector("strong")?.textContent,
-      pills: [...row.querySelectorAll(".pill")].map(({ textContent }) => textContent),
+      // The drop beside whoever is the Aqua by its word, where it is drawn and can be seen, and then what stands in words.
+      pills: [...[...row.querySelectorAll(".aqua-mark")].filter((mark) => mark.checkVisibility() && mark.querySelector("svg path")).map((mark) => mark.getAttribute("aria-label")), ...[...row.querySelectorAll(".pill")].map(({ textContent }) => textContent)],
       uses: row.querySelector(".setting-meta > div")?.textContent,
       keys: [...row.querySelectorAll("button")].filter((one) => one.checkVisibility()).map((one) => one.textContent || one.title),
     }));
@@ -98,8 +99,10 @@ await proof(async (keep) => {
   /** Nothing of the page reaches past the screen of a phone, with the window or without. */
   const isNarrow = async (what) => {
     await page.resize(390, 844);
-    await sleep(150);
-    assert.deepEqual(await page.call(APP, () => [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll(".window-body")].every((one) => one.scrollWidth <= one.clientWidth)]), [0, true], what);
+    // Of its new size a page hears as it is drawn next, and a terminal takes its own after that.
+    await page.waitFor(APP, "the page as wide as a phone", () => innerWidth === 390);
+    await page.call(APP, () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+    await page.waitFor(APP, `${what} within a phone's width`, () => document.documentElement.scrollWidth === innerWidth && [...document.querySelectorAll(".window-body")].every((one) => one.scrollWidth <= one.clientWidth));
     const now = await see();
     if (now) assert.equal(now.fits, true, what);
     await page.resize(1280, 900);
@@ -129,17 +132,12 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "the card", says, CARD, "Add this program");
   const card = await page.call(KERNEL, () => document.querySelector("dialog.system").textContent);
   for (const fact of ["claude-code", "cyfr-claude-code claude", "Every public host", "Kept, up to 5120 megabytes"]) assert.ok(card.includes(fact), fact);
-  // It takes no answer before it stood still for as long as its guard, which an engine that draws slowly begins late.
-  await until("the card, signed for", async () => {
-    await sleep(GUARD_MS);
-    await page.call(KERNEL, () => {
-      const made = document.querySelector("dialog.system");
-      made.scrollTop = made.scrollHeight;
-      [...made.querySelectorAll("button")].find((one) => one.textContent === "Sign" && !one.disabled)?.click();
-    }).catch(() => undefined);
-    await sleep(GUARD_MS);
-    return page.call(KERNEL, (selector) => document.querySelector(selector) === null, CARD).catch(() => true);
+  await page.call(KERNEL, () => {
+    const made = document.querySelector("dialog.system");
+    made.scrollTop = made.scrollHeight;
   });
+  await page.waitFor(KERNEL, "the card read to its end", () => !document.querySelector("dialog.system").hasAttribute("data-unread"));
+  await pressOnceFree("dialog.system button", "Sign");
   await sign();
   const going = await sees("the window, open again", (now) => now?.steps[0]?.[1] === "Installing…");
   assert.equal(going.title, "Set up Claude Code");
@@ -173,7 +171,7 @@ await proof(async (keep) => {
   await isNarrow("the sign-in");
   // Escape is the program's. Somebody who left the terminal closes the window by it.
   await page.key("Escape");
-  await sleep(150);
+  await until("that the program has it", () => home.heard.map((text) => JSON.parse(text)).some(({ op, args }) => op === "program.input" && args.input.base64 === btoa("\x1b")));
   assert.equal((await see())?.isTyping, true);
   await page.type("the-code");
   await page.key("Enter");

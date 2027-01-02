@@ -4,7 +4,7 @@
 // A person's crew, and what their Aqua remembers and notes.
 
 import { words } from "../catalog.ts";
-import { button, el, focuses, sure } from "../dom.ts";
+import { aquaMark, button, el, focuses, sure } from "../dom.ts";
 import { crewed, dressed, face, wears } from "../faces.ts";
 import { aquaFace } from "../../../shared/src/aqua.ts";
 import type { Aqua, Brain, Member, Whole } from "../gen/crew.ts";
@@ -393,11 +393,13 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
       const anew = () => (void connected.again(), again());
       const made = row(
         title,
-        el("div", { class: "setting-meta" }, isAqua && pill("Aqua", "good"), retired && pill("Retired"), uses, stands.state),
+        el("div", { class: "setting-meta" }, retired && pill("Retired"), uses, stands.state),
         stands.next,
         !isAqua && !retired && button("Make Aqua", () => makes(name, again), { "aria-label": `Make ${title} your Aqua` }),
         button("Change", () => change(name, anew), { "aria-label": `Change ${title}` }),
       );
+      // Who has the role has the drop beside their name.
+      if (isAqua) made.querySelector("strong")?.append(aquaMark());
       // Their face is pressed for another.
       const wearing = button("", () => dress(name, again, made), { class: "face-key", title: `Change ${title}’s avatar` });
       wearing.append(face(name, { large: true, retired }));

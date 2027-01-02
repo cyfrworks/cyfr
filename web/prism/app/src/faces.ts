@@ -165,6 +165,8 @@ let aqua: string | undefined;
 export const calledAs = (name: string): string => titles.get(name) ?? name;
 /** What whoever is the person's Aqua is called. Nothing while nobody is. */
 export const aquaCalled = (): string | undefined => (aqua === undefined ? undefined : calledAs(aqua));
+/** Whether the one of the crew known by `name` is the Aqua, as far as that was read. */
+export const isTheAqua = (name: string): boolean => aqua === name;
 /** What says something of the crew by what they are called, each with the part of a page that it is said on. */
 let said: { on: { isConnected?: boolean }; say: () => void }[] = [];
 /** Has `say` be said once more whenever somebody of the crew is called another, or another is the Aqua, for as long as `on` is on a page. */

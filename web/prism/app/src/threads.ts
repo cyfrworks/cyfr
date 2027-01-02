@@ -5,8 +5,8 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el, floating, focused, focuses, onceScrolled, sayings } from "./dom.ts";
-import { calledAs, crewSays, face } from "./faces.ts";
+import { aquaMark, button, el, floating, focused, focuses, onceScrolled, sayings } from "./dom.ts";
+import { calledAs, crewSays, face, isTheAqua } from "./faces.ts";
 import type { Thread, Unread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
@@ -785,8 +785,10 @@ export class Threads {
     const faces = () => {
       const chosen = crew.read();
       facing.hidden = chosen === undefined;
-      facing.replaceChildren(...(chosen === undefined ? [] : [face(chosen)]));
+      // Whoever of them is the Aqua has the drop beside their face: a system's own list takes no drawing.
+      facing.replaceChildren(...(chosen === undefined ? [] : [face(chosen), ...(isTheAqua(chosen) ? [aquaMark()] : [])]));
     };
+    crewSays(facing, faces);
     // While the list is read anew nobody counts as chosen, and whoever was does once it is whole.
     members.watch(faces);
     const others = new Choices("Nobody else is on this CYFR yet.", { ofPeople: true });

@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
-import { browser, click, proof, says } from "./browser.mjs";
+import { browser, click, proof, says, until } from "./browser.mjs";
 import { APP, CARD, person } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
@@ -303,7 +303,11 @@ await proof(async (keep) => {
     await page.call(APP, () => document.querySelector(".help summary").click());
     await page.waitFor(APP, "Show me around", () => [...document.querySelectorAll(".help button")].some((made) => made.textContent === "Show me around" && made.checkVisibility()));
     await page.call(APP, click, ".help button", "Show me around");
-    const shown = (count) => page.waitFor(APP, `the step ${count}`, (count) => document.querySelector(".walkthrough-count")?.textContent === count && document.querySelector(".walkthrough-ring").hasAttribute("data-placed"), count);
+    /** The step `count`, once its ring is round what it points at. */
+    const shown = (count, targets) => until(`the step ${count}`, async () => {
+      const is = await page.call(APP, stands, targets);
+      return is.count === count && is.target && is.ring && within(is.target, is.ring, 4) && is;
+    });
     const shoot = async (name) => {
       if (!pictures) return;
       for (const scheme of ["light", "dark"]) {
@@ -314,18 +318,14 @@ await proof(async (keep) => {
     };
     // Their thread has the way to its canvas, so there is a step for that too.
     const steps = [FIRST, THREADS, CANVAS, PAGES, SECURITY, ["Your Aqua is set up", ["#aqua-connect"]]];
-    await shown("1 of 6");
-    await sleep(300);
-    let is = await page.call(APP, stands, FIRST[1]);
+    let is = await shown("1 of 6", FIRST[1]);
     assert.deepEqual([is.title, is.words, is.page], ["This is your Aqua", "Your assistant. Write to it here: it answers, remembers and makes things for you.", "thread"]);
     await shoot("1");
     for (let nth = 1; nth < steps.length; nth++) {
       await page.call(APP, click, ".walkthrough-box button", "Next");
-      await shown(`${nth + 1} of 6`);
-      await sleep(300);
       const [title, targets] = steps[nth];
-      is = await page.call(APP, stands, targets);
-      assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `step ${nth + 1}`);
+      is = await shown(`${nth + 1} of 6`, targets);
+      assert.equal(is.title, title, `step ${nth + 1}`);
       await shoot(`${nth + 1}`);
     }
     assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["It’s one of your crew. Make someone else your Aqua here, or look here if it ever doesn’t answer.", ["Back", "Done"], "Done", false]);
