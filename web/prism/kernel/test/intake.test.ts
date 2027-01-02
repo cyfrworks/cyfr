@@ -907,6 +907,83 @@ test("each kind of credential is asked for what it is made of, and stored as tha
   }
 });
 
+test("the form for a key of a service that is known asks for the key alone, says where it goes, and stores to the letter what the whole form would", async () => {
+  const { key, intake } = await teller();
+  /** What is stored once `typed` is sent in the form that `opens`: all that is signed for but the credential's own ID and what is sealed, and what the teller opens of that. */
+  const stored = async (opens: (forms: Forms) => unknown, fills: (dialog: FakeElement) => void) => {
+    const form = forms_();
+    const dialog = form.forms.dialog as unknown as FakeElement;
+    void opens(form.forms);
+    fills(dialog);
+    send(dialog);
+    await until(() => form.home.sent.at(-1)?.op === "vault.intake");
+    form.home.say({ t: "ret", id: (form.home.sent.at(-1) as Json).id, ok: { intake } });
+    await until(() => form.home.sent.at(-1)?.op === "vault.put");
+    const { entry: _, sealed: __, ...args } = (form.home.sent.at(-1) as Json).args;
+    return { args, document: await opened(key, (form.home.sent.at(-1) as Json).args) };
+  };
+  for (const [service, title, host] of [["openai", "OpenAI", "api.openai.com"], ["openrouter", "OpenRouter", "openrouter.ai"]] as const) {
+    const form = forms_();
+    const dialog = form.forms.dialog as unknown as FakeElement;
+    void form.forms.secret(undefined, { service });
+    // The key is the one thing in sight, with the keyboard in it. All else stands filled in under one fold, which is shut.
+    const [fold] = dialog.querySelectorAll("details") as [FakeElement];
+    const seen = (dialog.querySelectorAll("input, select, textarea") as FakeElement[]).filter((one) => !fold.contains(one));
+    const [secret, name, hosts, methods, placement] = dialog.querySelectorAll("input") as FakeElement[];
+    assert.deepEqual([dialog.querySelector("h2")?.textContent, seen.map((one) => one.getAttribute("type")), document.activeElement === (secret as unknown), secret?.parent?.parent?.textContent, fold.open, fold.querySelector("summary")?.textContent], [`Add your ${title} key`, ["password"], true, `API keyCYFR sends it only to ${host}. It is encrypted before it leaves this page.`, false, "More options"], service);
+    assert.deepEqual([name?.value, (dialog.querySelectorAll("select") as FakeElement[])[0]?.value, hosts?.value, methods?.value, placement?.value], [title, "api_key", host, "POST", "authorization: Bearer {}"], service);
+    form.forms.end();
+    // What leaves is the same to the letter, whichever form it was typed in.
+    const alone = await stored((forms) => forms.secret(undefined, { service }), (dialog) => void ((dialog.querySelectorAll("input") as FakeElement[])[0]!.value = SECRET));
+    const whole = await stored((forms) => forms.secret(), (dialog) => {
+      const [name, secret, hosts] = dialog.querySelectorAll("input") as FakeElement[];
+      [name!.value, secret!.value, hosts!.value] = [title, SECRET, host];
+      hosts!.dispatch("input");
+    });
+    assert.deepEqual(alone, whole, service);
+    assert.deepEqual([alone.args, alone.document], [{ revision: 1, name: title, kind: "api_key", disclosable: false, destination: { hosts: [host], scheme: "https", port: 443, methods: ["POST"], paths: [] }, placement: "authorization: Bearer {}" }, { value: SECRET }], service);
+  }
+  // Where its key goes is said as it stands in the fold, and what is wrong in there opens it. What is wrong with the key does not.
+  const wrong = forms_();
+  const dialog = wrong.forms.dialog as unknown as FakeElement;
+  void wrong.forms.secret(undefined, { service: "openai" });
+  const [fold] = dialog.querySelectorAll("details") as [FakeElement];
+  const [secret, , hosts] = dialog.querySelectorAll("input") as FakeElement[];
+  secret!.value = "[REDACTED]";
+  send(dialog);
+  await until(() => wrong.forms.status.textContent !== "");
+  assert.deepEqual([/^This secret was hidden where you copied it/.test(wrong.forms.status.textContent), fold.open], [true, false]);
+  secret!.value = SECRET;
+  hosts!.value = "api.openai.com, api.example.com";
+  hosts!.dispatch("input");
+  assert.equal(secret?.parent?.parent?.textContent, "API keyCYFR sends it only to api.openai.com, api.example.com. It is encrypted before it leaves this page.");
+  hosts!.value = "https://api.openai.com/v1";
+  hosts!.dispatch("input");
+  send(dialog);
+  await until(() => fold.open);
+  assert.match(wrong.forms.status.textContent, /^“Hosts it may be sent to”: /);
+  assert.equal(wrong.home.sent.some(({ op }) => op === "vault.put"), false);
+  wrong.forms.end();
+  // Whoever makes something else of it there has the whole form, as for any credential.
+  const other = forms_();
+  const made = other.forms.dialog as unknown as FakeElement;
+  void other.forms.secret(undefined, { service: "openai" });
+  const [kind] = made.querySelectorAll("select") as [FakeElement];
+  kind.value = "signing";
+  kind.dispatch("change");
+  assert.deepEqual([made.querySelector("h2")?.textContent, made.querySelectorAll("details").length, (made.querySelectorAll("label") as FakeElement[]).map((one) => one.querySelector("span")?.textContent)], ["Add a credential", 0, ["Name", "Kind", "Secret"]]);
+  other.forms.end();
+  // One that is known by no such name is asked for as any credential: what a page calls a service is no word of the kernel's.
+  for (const named of [{}, { service: "OpenAI" }, { service: "api.example.com" }]) {
+    const form = forms_();
+    void form.forms.secret(undefined, named);
+    const all = form.forms.dialog as unknown as FakeElement;
+    const [name, , hosts] = all.querySelectorAll("input") as FakeElement[];
+    assert.deepEqual([all.querySelector("h2")?.textContent, all.querySelectorAll("details").length, name?.value, hosts?.value], ["Add a credential", 0, "", ""], JSON.stringify(named));
+    form.forms.end();
+  }
+});
+
 const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 
 test("what a credential holds is replaced in a form that says all else of it, and stored as its next revision", async () => {
@@ -924,7 +1001,7 @@ test("what a credential holds is replaced in a form that says all else of it, an
   ];
   for (const [kind, more, sent, document] of cases) {
     const form = forms_();
-    const filled = form.forms.secret(undefined, ENTRY);
+    const filled = form.forms.secret(undefined, { entry: ENTRY });
     assert.deepEqual([(form.home.sent.at(-1) as Json).op, (form.home.sent.at(-1) as Json).args], ["vault.list", { entry: ENTRY }]);
     await form.answer({ ok: { entry: { entry: { ...its, kind, ...more } } } });
     assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Replace “OpenAI”");
@@ -947,7 +1024,7 @@ test("what a credential holds is replaced in a form that says all else of it, an
   }
   // An account is connected again at the provider it is at, for what it may do now.
   const form = forms_();
-  void form.forms.secret(undefined, ENTRY);
+  void form.forms.secret(undefined, { entry: ENTRY });
   await form.answer({ ok: { entry: { entry: { ...its, kind: "oauth", provider: "example", placement: "?token={}", scopes: ["mail.read", "mail.send"] } } } });
   assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Connect “OpenAI” again");
   form.submit();
@@ -956,15 +1033,15 @@ test("what a credential holds is replaced in a form that says all else of it, an
   assert.equal(form.ops().includes("vault.providers"), false);
 
   // One that is not there is said so, and nothing is asked.
-  void form.forms.secret(undefined, ENTRY);
+  void form.forms.secret(undefined, { entry: ENTRY });
   await form.answer({ refusal: { class: "not_found", reason: "credential_not_found", message: "There is no such credential in your vault.", stage: "handler" } });
   assert.deepEqual([form.dialog.querySelectorAll("p")[0]?.textContent, form.dialog.querySelectorAll("input").length], ["There is no such credential in your vault.", 0]);
   // Nor is one opened on what cannot be read.
-  void form.forms.secret(undefined, ENTRY);
+  void form.forms.secret(undefined, { entry: ENTRY });
   await form.answer({ ok: { entries: { entries: [], more: false } } });
   assert.deepEqual([form.dialog.querySelectorAll("h2")[0]?.textContent, form.dialog.querySelectorAll("input").length], ["That can’t be replaced", 0]);
   // Another form was opened while it was read: it is not opened over that one.
-  const late = form.forms.secret(undefined, ENTRY);
+  const late = form.forms.secret(undefined, { entry: ENTRY });
   void form.forms.invite();
   const asked = form.home.sent.findLast(({ op }) => op === "vault.list") as Json;
   form.home.say({ t: "ret", id: asked.id, ok: { entry: { entry: { ...its, kind: "api_key" } } } });
@@ -979,7 +1056,7 @@ test("what its person leaves alone of a credential is asked for again exactly as
   /** The call that the form for `of` sends once `edit` was done to it. */
   const sends = async (of: Json, edit: (form: ReturnType<typeof forms_>) => void) => {
     const form = forms_();
-    void form.forms.secret(undefined, ENTRY);
+    void form.forms.secret(undefined, { entry: ENTRY });
     await form.answer({ ok: { entry: { entry: { ...kept, ...of } } } });
     if (of.kind !== "oauth") form.field("Secret").value = SECRET;
     edit(form);
