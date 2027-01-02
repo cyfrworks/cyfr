@@ -348,7 +348,7 @@ pub mod session {
         }
     }
     impl ::prima::op::Keyed for SessionRevokeOthers {}
-    /// Open a session in the browser beside a device of yours.
+    /// Open a session by a device of yours.
     pub struct SessionUnlock;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -409,7 +409,7 @@ pub mod session {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Open a session in the browser beside a device of yours.",
+            summary: "Open a session by a device of yours.",
             args_schema: None,
             title: "Unlock",
             sentence: None,
@@ -734,7 +734,7 @@ pub mod session {
             '_,
             Result<SessionRevokeOthersAnswer, ::prima::Refusal>,
         >;
-        /// Open a session in the browser beside a device of yours.
+        /// Open a session by a device of yours.
         fn unlock(
             &self,
             call: ::sanctum::Admitted<SessionUnlock>,

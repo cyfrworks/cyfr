@@ -13,7 +13,7 @@
 
 use hyper::header::{CACHE_CONTROL, SET_COOKIE};
 use hyper::{Request, StatusCode};
-use prima::device::unlock::COMPLETE_FORM;
+use prima::device::unlock::COMPLETE_FIELD;
 use prima::device::whose::Question;
 use prima::identity::grammar::Home as Address;
 use prima::link::PeerKey;
@@ -148,26 +148,15 @@ pub(crate) async fn door(
 /// field is none.
 fn ticket_of(form: &[u8]) -> Option<Secret<String>> {
     let form = std::str::from_utf8(form).ok()?;
-    let mut ticket = None;
-    for field in form.split('&') {
-        let (name, value) = field.split_once('=')?;
-        if !COMPLETE_FORM.contains(&name) {
-            return None;
-        }
-        // A ticket is written in characters a form sends as they are.
-        let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
-        if name == "ticket" && (ticket.is_some() || !value.bytes().all(plain)) {
-            return None;
-        }
-        if name == "ticket" {
-            ticket = Some(value);
-        }
-    }
-    ticket.map(|ticket| Secret::new(ticket.to_owned()))
+    let (name, ticket) = form.split_once('=')?;
+    // A ticket is written in characters a form sends as they are.
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    let is_one = name == COMPLETE_FIELD && ticket.bytes().all(plain);
+    is_one.then(|| Secret::new(ticket.to_owned()))
 }
 
-/// Redeems the device's one-use ticket from the home's browser page at
-/// `origin` and sets the session cookie.
+/// Redeems the device's one-use ticket, which its app posts as `origin`, and sets
+/// the session cookie.
 pub(crate) async fn unlock(
     home: &Home,
     arrived: Arrived,
@@ -216,12 +205,11 @@ mod tests {
         let ticket = "kWv9JM-SnFKinXOrSQ1Vln_O2Arkef-2GgvR8NdiTd4";
         let held = |form: &str| ticket_of(form.as_bytes()).is_some();
         assert!(held(&format!("ticket={ticket}")));
-        assert!(held(&format!("_csrf_token=x%2By&ticket={ticket}")));
-        assert!(held(&format!("ticket={ticket}&_csrf_token=")));
         for form in [
             String::new(),
             "ticket".to_owned(),
-            "_csrf_token=x".to_owned(),
+            format!("token={ticket}"),
+            format!("next=x&ticket={ticket}"),
             format!("ticket={ticket}&ticket={ticket}"),
             format!("ticket={ticket}&next=%2F"),
             format!("ticket={ticket}&"),
