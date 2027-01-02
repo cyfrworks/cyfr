@@ -6226,6 +6226,30 @@ test("once something is connected the first step is its one ticked line, which a
   const come = await aquaPage({ programs: [knownOne()] });
   assert.deepEqual([firstOf(come).stands.slice(0, 2), document.activeElement === (nameOf(come.made) as unknown)], [["done", true], true]);
   come.view.end?.();
+  // A key's form ends as its person goes to sign, and the page hears of the key once that is done. Whoever came for a key, with the step open for them, is at what is left all the same.
+  const signs = await aquaPage({ to: "keys" });
+  await turnsOf();
+  signs.kernel.comes = { state: "signing" };
+  (document.activeElement as unknown as Page).click();
+  await turnsOf();
+  assert.deepEqual([signs.kernel.hosted, firstOf(signs).stands.slice(0, 2)], [[["secret_form", "openai"]], ["now", false]]);
+  Object.assign(document, { activeElement: document.body });
+  signs.held.keys = [stored(2, "openai", { hosts: ["api.openai.com"] })];
+  comesToFront(false);
+  comesToFront(true);
+  await turnsOf();
+  assert.deepEqual([firstOf(signs).stands.slice(0, 3), document.activeElement === (nameOf(signs.made) as unknown)], [["done", true, false], true]);
+  // So is whoever adds a second one from the step they opened again.
+  firstOf(signs).opens.click();
+  signs.made.tagged("button").find((one) => one.getAttribute("aria-label") === "Add a key for OpenRouter")?.click();
+  await turnsOf();
+  Object.assign(document, { activeElement: document.body });
+  signs.held.keys = [...signs.held.keys, stored(3, "router", { hosts: ["openrouter.ai"] })];
+  comesToFront(false);
+  comesToFront(true);
+  await turnsOf();
+  assert.deepEqual([firstOf(signs).stands.slice(0, 2), document.activeElement === (nameOf(signs.made) as unknown)], [["done", true], true]);
+  signs.view.end?.();
   // Nobody is taken from what they are at. Whoever is at something of the first step as a key comes from elsewhere keeps the step open, and whoever is elsewhere on the page stays there as it folds.
   for (const [where, folded] of [["step", false], ["form", true]] as const) {
     const at = await aquaPage();

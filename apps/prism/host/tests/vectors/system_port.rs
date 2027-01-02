@@ -311,7 +311,11 @@ fn page_of(json: &Json) -> Page {
             of: json
                 .get("entry")
                 .map(|it| form::Of::Entry(spelled(it)))
-                .or_else(|| json.get("service").map(|it| form::Of::Service(form::Service::named(it.as_str().unwrap()).unwrap()))),
+                .or_else(|| {
+                    json.get("service").map(|it| {
+                        form::Of::Service(form::Service::named(it.as_str().unwrap()).unwrap())
+                    })
+                }),
             done: json.get("done").map(|it| Done {
                 op: string(&it["op"]),
                 args: raw(&it["args"]),

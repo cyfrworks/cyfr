@@ -73,12 +73,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   };
   /** In its row while the page leads, or in the second step once the first is folded, or at what there is to do by now: asking the Aqua once it may answer, or adding to the crew. */
   const at = (title: string): HTMLElement | undefined => (isLeading ? (rowsOf.hidden ? nameOf() : inRow(rowsOf, title)) : undefined) ?? (asks.hidden || asks.disabled ? (adds.querySelector<HTMLElement>("summary") ?? undefined) : asks);
-  /** Something was connected here, or may have been: the first step is folded again once it is, whatever its person had open of it. */
-  const connects = () => {
-    isOpened = false;
-    return reads();
-  };
-  const window = setups(ground, page, { changed: () => (changed(), connects()), keys: toKeys, at });
+  const window = setups(ground, page, { changed: () => (changed(), reads()), keys: toKeys, at });
   // What one press added, and its person signed for.
   page.added = async (name) => {
     await reads();
@@ -99,7 +94,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     }
   };
   /** Asks for a key of `service` in the kernel's form, which knows by its name what to fill in. */
-  const addsKey = ({ name, title }: Service) => button("Add key", () => fills(page, () => kernel.keyOf(name), () => connects()), { "aria-label": `Add a key for ${title}` });
+  const addsKey = ({ name, title }: Service) => button("Add key", () => fills(page, () => kernel.keyOf(name), () => reads()), { "aria-label": `Add a key for ${title}` });
   let draws: (() => void)[] = [];
   /** What the rows are of. */
   let drawn = "";
@@ -211,16 +206,17 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   const rowsOf = el("div", { class: "connects" }, shared, there, services);
   /** Whether the first step stands open once it is done: its person opened it, or came for a key. */
   let isOpened = to === "keys";
-  /** Whether something is connected, once that is known. */
-  let isDone: boolean | undefined;
+  /** How many are connected, once that is known. */
+  let had: number | undefined;
   const opens = button("Show", () => {
     isOpened = !isOpened;
     folds();
   }, { class: "link", hidden: "" });
   /** The first step is its one ticked line once something is connected, so that what is left stands in view, and all of it again by a press. */
   const folds = () => {
-    rowsOf.hidden = isDone === true && !isOpened;
-    opens.hidden = isDone !== true;
+    const isDone = had !== undefined && had > 0;
+    rowsOf.hidden = isDone && !isOpened;
+    opens.hidden = !isDone;
     opens.textContent = rowsOf.hidden ? "Show" : "Hide";
     opens.setAttribute("aria-expanded", String(!rowsOf.hidden));
     opens.setAttribute("aria-label", rowsOf.hidden ? "Show what you can connect" : "Hide what you can connect");
@@ -262,14 +258,16 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     asks.disabled = !mayAnswer(is);
     if (isSet === undefined) return;
     offers.tells();
-    const isAny = connected().length > 0;
-    const isFolding = isDone !== isAny && isAny;
-    // Nobody who is at something of the first step has it go from under them: it stays open for them.
-    if (isFolding && isAt(rowsOf)) isOpened = true;
-    isDone = isAny;
+    const now = connected().length;
+    const isAny = now > 0;
+    // Something was connected while the page stood, however its person signed for it: the step is folded, whatever they had open of it or came for. Nobody who is at something of it has it go from under them: it stays open for them.
+    const isMore = had !== undefined && now > had;
+    if (isMore) isOpened = isAt(rowsOf);
+    const isFound = had === undefined && isAny;
+    had = now;
     folds();
-    /** Whether the step was folded just now with the keyboard nowhere: its person is at what is left then. */
-    const isLeft = isFolding && rowsOf.hidden && [null, document.body].includes(document.activeElement as HTMLElement | null);
+    /** Whether the step is folded by what was connected or found so, with the keyboard nowhere: its person is at what is left then. */
+    const isFreed = (isMore || isFound) && rowsOf.hidden && [null, document.body].includes(document.activeElement as HTMLElement | null);
     first.draws(isAny ? "done" : "now");
     second.draws(isAny ? "now" : "later");
     if (isLeading === undefined) places(isSet);
@@ -284,10 +282,10 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
       const isSet = isSetBy(stands().is);
       if (isSet !== undefined && isLeading === isSet) places(isSet);
     });
-    // Whoever came to set their Aqua up, and has something connected, is at what is left to do: the second step, with the keyboard in its form. So is whoever has just connected something, or finds it connected with the keyboard nowhere. Nobody who is at something else by then is taken from it.
+    // Whoever came to set their Aqua up, and has something connected, is at what is left to do: the second step, with the keyboard in its form. So is whoever has just connected something, or finds it connected, with the keyboard nowhere. Nobody who is at something else by then is taken from it.
     const isCome = toCrew && isAny && !isAt(leads) && !isAt(adds);
     if (isAny) toCrew = false;
-    if (isSet === false && (isCome || isLeft)) {
+    if (isSet === false && (isCome || isFreed)) {
       // Folded, the first step's line stays in sight above it.
       second.element.scrollIntoView?.({ block: isCome ? "center" : "nearest" });
       focuses(nameOf(), { preventScroll: true });

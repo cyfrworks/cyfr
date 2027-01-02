@@ -152,7 +152,10 @@ fn each_message_is_taken() {
             act(with("secret_form", arg.into())),
             HostAct::Form(Form::Secret, Some(of))
         );
-        assert_eq!(serde_json::to_value(of).unwrap()[if arg == entry { "entry" } else { "service" }], arg);
+        assert_eq!(
+            serde_json::to_value(of).unwrap()[if arg == entry { "entry" } else { "service" }],
+            arg
+        );
     }
     let link = "https://example.com/a";
     assert_eq!(
