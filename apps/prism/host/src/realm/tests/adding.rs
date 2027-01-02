@@ -228,7 +228,8 @@ impl App {
         self.store = store;
         let sign_in = SignIn::new(self.holder.clone(), directory());
         let keys = Keys::new(self.holder.clone(), self.watch.clone(), Box::new(|_| ()));
-        self.homes = homes_of(keys, sign_in);
+        // No start draws what one before it drew.
+        self.homes = homes_drawn_by(self.homes.draw.clone(), "Laptop", keys, sign_in);
         self.shown = Json::Null;
         self.did.clear();
         self.sent.values_mut().for_each(VecDeque::clear);
@@ -1166,9 +1167,6 @@ fn nobody_goes_on_by_the_key_of_another_whom_the_disk_never_had() {
         assert!(!app.homes.is_signed_in());
         assert_eq!(app.homes.account_id(), Some(alice.account()));
         assert_eq!(app.holder.holds(), Holds::Nothing);
-        // The rig draws what it drew for bob, and another key by the next.
-        app.begins();
-        app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
         app.signs_in(&alice, "alice");
         assert_ne!(app.holder.key(), bobs);
         app.carol().heard.clear();

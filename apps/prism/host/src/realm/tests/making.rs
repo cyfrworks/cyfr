@@ -5,10 +5,12 @@
 //! at the home that they gave. What fails on the way is the machine's to hold
 //! (`making/tests.rs`).
 
+use prima::identity::registry::Undone;
 use prima::identity::{Entry, Identifier};
 
-use super::adding::CAROL;
+use super::adding::{CAROL, LINK};
 use super::*;
+use crate::making::Answered;
 use crate::testkit::{Fails, FakeAccounts, FakePasskey, Lets};
 
 /// Somebody at a computer that knows nobody, whose system has a window for passkeys.
@@ -267,6 +269,63 @@ fn whoever_stopped_halfway_finishes_by_their_passkey() {
     }
 }
 
+/// A passkey of another account says who somebody else is: nothing goes out by it, and the
+/// page says that it is another.
+#[test]
+fn nothing_is_finished_by_another_passkey() {
+    let mut new = Newcomer::begins();
+    new.has_code();
+    new.app.submits(&act("saved", &json!({})));
+    new.app.submits(&act("yes", &json!({})));
+    new.restarts();
+    new.answers();
+    let own = std::mem::replace(&mut new.passkey, FakePasskey::new(2));
+    new.app.submits(&act("go_on", &json!({})));
+    new.touches();
+    assert_eq!(
+        (new.step(), &new.page()["why"]),
+        ("finish", &json!("unknown_passkey"))
+    );
+    assert!(new.app.questions.is_empty() && !new.app.homes.is_signed_in());
+    new.passkey = own;
+    new.app.submits(&act("go_on", &json!({})));
+    for _ in 0..2 {
+        new.touches();
+        new.answers();
+    }
+    assert!(new.app.homes.is_signed_in());
+}
+
+/// Whoever is to wait is not asked for a touch that would be refused again. They are once
+/// the time is over.
+#[test]
+fn whoever_finishes_it_too_often_waits_before_they_touch_again() {
+    let mut new = Newcomer::begins();
+    new.has_code();
+    new.app.submits(&act("saved", &json!({})));
+    new.app.submits(&act("yes", &json!({})));
+    new.restarts();
+    new.answers();
+    new.app.submits(&act("go_on", &json!({})));
+    new.touches();
+    let (number, _) = new.app.questions.pop_front().unwrap();
+    let came = Answered::Did(Err(Undone::TooOften(Some(60))));
+    let now = new.app.now();
+    let acts = new.app.homes.answered_by_accounts(number, came, now);
+    new.app.done(acts);
+    let too_often = (json!("finish"), json!("too_often"));
+    let says = |new: &Newcomer| (json!(new.step()), new.page()["why"].clone());
+    assert_eq!(says(&new), too_often);
+    new.app.did();
+    new.app.submits(&act("go_on", &json!({})));
+    assert_eq!(new.app.did(), ["say \"too_often\""]);
+    assert!(new.app.asked.is_none());
+    assert_eq!(says(&new), too_often);
+    new.app.pass(60_000);
+    new.app.submits(&act("go_on", &json!({})));
+    assert!(new.app.asked.is_some());
+}
+
 /// Nothing is sent before it is on the disk. Where that has no room its person is told, on
 /// that page alone, and it goes on once there is some.
 #[test]
@@ -305,6 +364,21 @@ fn the_code_is_covered_by_a_lock() {
     assert!(new.app.secret.is_none(), "what is covered is not copied");
     new.app.submits(&act("show", &json!({})));
     assert_eq!(new.page()["code"], code);
+}
+
+/// A link to a home that is pressed meanwhile takes nobody from the page of it, and is
+/// there for them once they are in.
+#[test]
+fn a_link_that_is_pressed_meanwhile_waits() {
+    let mut new = Newcomer::begins();
+    let code = new.has_code();
+    new.app.comes_back(LINK);
+    assert_eq!(new.page()["code"], code);
+    new.app.submits(&act("saved", &json!({})));
+    new.app.submits(&act("yes", &json!({})));
+    new.answers();
+    assert!(new.app.homes.is_signed_in());
+    assert_eq!(new.page()["offered"], LINK);
 }
 
 /// Whoever closes the window ends the app. What they had not saved is nowhere, and what

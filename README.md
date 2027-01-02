@@ -82,7 +82,7 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker if it is missing an
 `cyfr up` ends on a **setup link**. It prints your chosen way first, and below it the other ways to use it:
 
 - **In a browser at your address,** if you chose one. It begins with that address, such as `https://cyfr.example.com/setup#`. Open it once that address works, and press **Set up this CYFR**.
-- **In the [CYFR app](#the-cyfr-app), on any computer,** unless the private link is off. It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
+- **In the [CYFR app](#the-cyfr-app), on any computer,** unless the private link is off. It begins with `cyfr://`. Paste it in the app as you sign in, or under **Add a CYFR** if you are signed in. It works from anywhere, so it is good for an hour.
 - **In a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**.
 
 All of them use the same one-time key: the first person to use any of them becomes the administrator of this CYFR. Until then, nobody can sign in without the setup link. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code on paper, apart from your computer and not in its bag. It is the way back if you lose your passkeys, and anyone who has it can open your account. Then you are back in your CYFR, signed in as its administrator.
@@ -215,17 +215,17 @@ It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. 
 
 ### Sign in
 
-1. Open CYFR and press **Sign in**. Your browser opens at [cyfr.run](https://cyfr.run). New to CYFR? Press **Get your @name** there first.
-2. Press **Use your passkey** there, but only if you pressed **Sign in** in the app yourself just now. If the browser then asks to open CYFR, say yes.
-3. Back in the app, under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One on another computer has [a private link or an HTTPS address](#reaching-it-from-other-devices), such as `cyfr.example.com`.
+1. Open CYFR and press **Sign in**.
+2. Under **Where's your CYFR?**, paste its address, its setup link or an invitation, and press **Sign in**. A CYFR on this computer is at `http://localhost:4000`. One on another computer has [a private link or an HTTPS address](#reaching-it-from-other-devices), such as `cyfr.example.com`. No CYFR yet? Press **Sign in without one**.
+3. On Windows and Linux your browser opens at [cyfr.run](https://cyfr.run). New to CYFR? Press **Get your @name** there first. Then press **Use your passkey**, but only if you pressed **Sign in** in the app yourself just now. If the browser asks to open CYFR, say yes. Back in the app, check that the code is the same and press **Let this computer in**.
 
-If it says **Waiting to be let in**, that CYFR knows you, but not this computer yet. Press **Confirm with your passkey**: your browser opens your account's page, which shows the same code. The CYFR opens in the app once you have confirmed there.
+If it says that your CYFR **asks for your passkey**, that CYFR doesn't know this computer yet. Press **Let this computer in**: your browser opens your account's page, which shows the same code. The CYFR opens in the app once you have confirmed there.
 
 The name of your CYFR is at the top left. Press it to go to another of your CYFRs, or to add one.
 
 As you sign out, the app asks whether your CYFRs stay on this computer for the next time. Its first page does not say who was signed in.
 
-**On a Mac** the computer asks for your passkey itself, to sign in and to confirm, and your browser opens only if the Mac does not have it or you press **Use your browser instead**.
+**On a Mac** the computer asks for your passkey itself, to sign in and to confirm, and your browser opens only if the Mac does not have it or you choose your browser. If you are new, you get your `@name` in the app.
 
 **On Linux** the app needs your desktop's keyring to sign you in, and polkit, which lets the system ask for your password, to approve a change. If one is missing the app says so, and you can use your browser instead.
 
@@ -419,7 +419,7 @@ Each asks before it makes the change; `--yes` does not ask. Without a terminal `
 
 **The private link.** A computer behind a router usually has no address that others can reach. So CYFR and the CYFR app both connect out to a *relay*, a server that passes their traffic between them until they reach each other directly, or all the time if they cannot. The traffic is encrypted end to end: the relay sees who connects, from where and how much, never what is sent. Tailscale runs the relays, and guarantees neither their speed nor that they will stay available. CYFR gets their list from `tailcat.dev`, which is Tailscale's too, and uses the last one it got if that does not answer.
 
-`cyfr access link show` prints the link. It begins with `cyfr://`, and you paste it in the app under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one stops working. Members and their devices stay let in: the computers that are connected get the new link automatically, and the command says how many others need it by hand. A computer that is off or locked gets nothing: send it the new link, unless it has another address of CYFR's. So do it while they are in use.
+`cyfr access link show` prints the link. It begins with `cyfr://`, and you paste it in the app as you sign in, or under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one stops working. Members and their devices stay let in: the computers that are connected get the new link automatically, and the command says how many others need it by hand. A computer that is off or locked gets nothing: send it the new link, unless it has another address of CYFR's. So do it while they are in use.
 
 Over the private link, a new computer of someone who is already a member can ask to be let in only during a ten-minute window. In **Settings → Security**, below their devices, they press **Add another computer** and then **Get a link**. An administrator can do it for them: at the very end of the administrator's own **Settings → Security** is **Let someone add a computer**. Press it, say who it is for, and press **Get a link**. On the server, `cyfr access link expect <their name>` (for example `alice`) prints the same link. They open it on that computer, and confirm it there with their passkey.
 
