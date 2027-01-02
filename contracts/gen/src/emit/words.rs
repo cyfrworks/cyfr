@@ -26,7 +26,9 @@ pub fn fragments(families: &[Family]) -> Fragments {
             let called = pascal(&family.name);
             let (first, rest) = called.split_at(1);
             let called = first.to_ascii_lowercase() + rest + name;
-            let said = values.iter().map(|it| format!("  {it}: {:?},\n", words[it]));
+            let said = values
+                .iter()
+                .map(|it| format!("  {it}: {:?},\n", words[it]));
             text += &format!(
                 "\n/** What a person is shown for each `{name}` of `{}`. */\nexport const {called} = {{\n{}}} as const;\n",
                 family.name,

@@ -21,11 +21,10 @@ use semver::Version;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::links::RELEASES;
 use crate::release::{is_one, named};
 
-const RELEASES: &str = "https://api.github.com/repos/cyfrworks/cyfr/releases";
-/// Where a person finds each release of the app.
-pub const PAGE: &str = "https://github.com/cyfrworks/cyfr/releases";
+const LISTING: &str = "https://api.github.com/repos/cyfrworks/cyfr/releases";
 const MANIFEST: &str = "latest.json";
 
 /// What GitHub gives of its list at once.
@@ -122,7 +121,7 @@ impl System {
 }
 
 fn address(version: &Version, file: &str) -> String {
-    format!("{PAGE}/download/{version}/{file}")
+    format!("https://{RELEASES}/download/{version}/{file}")
 }
 
 /// A release as GitHub lists it.
@@ -157,7 +156,7 @@ impl Listing {
     /// Where the next page is. None once there is none.
     pub fn next(&self) -> Option<String> {
         let at = self.pages + 1;
-        (!self.is_whole).then(|| format!("{RELEASES}?per_page={ON_A_PAGE}&page={at}"))
+        (!self.is_whole).then(|| format!("{LISTING}?per_page={ON_A_PAGE}&page={at}"))
     }
 
     pub fn add(&mut self, page: &[u8]) -> Result<(), NotWhole> {
@@ -368,7 +367,10 @@ mod tests {
             let of =
                 |named: &dyn Fn(&str) -> String| Update::of(&version, *by, &manifest_of(named));
             let ours = of(&|file| format!("file:{file}\tversion:1.2.3")).unwrap();
-            let own = format!("{PAGE}/download/1.2.3/CYFR-1.2.3-{}{ending}", HERE.name);
+            let own = format!(
+                "https://{RELEASES}/download/1.2.3/CYFR-1.2.3-{}{ending}",
+                HERE.name
+            );
             assert_eq!((&ours.address, &ours.announced["url"]), (&own, &json!(own)));
             assert_eq!(ours.announced["version"], "1.2.3");
             assert!(ours.is_ours());
@@ -502,7 +504,10 @@ mod tests {
     fn the_files_of_a_release_are_named_as_the_release_names_them() {
         let vectors = prima::testkit::own_vectors("app_packages");
         let version = Version::parse(prima::testkit::text(vectors.section("version"))).unwrap();
-        assert_eq!(vectors.section("downloads"), &format!("{PAGE}/download"));
+        assert_eq!(
+            vectors.section("downloads"),
+            &format!("https://{RELEASES}/download")
+        );
         let cases = vectors.cases("systems");
         assert_eq!(cases.len(), SYSTEMS.len());
         for (system, case) in SYSTEMS.iter().zip(cases) {

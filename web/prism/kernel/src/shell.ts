@@ -21,7 +21,7 @@ import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { AT_WORK, NOT_CONFIRMED, type Outcome, copied } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
-import { account } from "../../shared/src/names.ts";
+import { AGAIN_MS, SOON_MS, account } from "../../shared/src/names.ts";
 import { RUNS } from "../../shared/src/runs.ts";
 import { addedBy } from "../../shared/src/setups.ts";
 import type { Handed, Whereabouts } from "../../shared/src/port.ts";
@@ -98,9 +98,6 @@ const FOCUS_PX = 6;
 const UNSAID = "This CYFR didn’t say who is signed in.";
 /** What is said beside an account whose name the home has not read at its registry yet. */
 const UNNAMED = ", name not known yet";
-/** How soon who is signed in is asked again while the home has not said it whole, and how often after the last of these. */
-const SOON_MS = [2_000, 10_000, 60_000];
-const AGAIN_MS = 5 * 60_000;
 /** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
 const TAKEN = "The page behind this took the keyboard, so it was closed. It opens again when you’re done here.";
 /** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
