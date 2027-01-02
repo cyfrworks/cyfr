@@ -1138,7 +1138,7 @@ t_stage_side_by_side() {
     >"$repo/scripts/stages.tsv"
   (staged 4) >"$scratch/stage4.out" 2>"$scratch/stage4.err" &
   runner=$!; started+=("$runner")
-  until_true 20 grep -q '^0 0 ' "$scratch/stage-logs-4/dev.results" || fail "the row never passed: $(tr '\n' '|' <"$scratch/stage4.out")"
+  until_true 20 grep -qx '0 0' "$scratch/stage-logs-4/dev.results" || fail "the row never passed: $(tr '\n' '|' <"$scratch/stage4.out")"
   ticket=$(sed -n 's/^_START=//p' "$scratch/stage-logs-4/dev.queue.log") nested=$(cat "$scratch/stage-logs-4/nested.pid")
   kill -0 "$ticket" || fail 'the ticket had already ended'
   kill -KILL "$ticket"
