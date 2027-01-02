@@ -211,15 +211,15 @@ arca::statements! { SanctumTables;
     ADD_SHARE_USE = insert sanctum_share_uses (share_id, person_id, day, athanor_id, uses);
     SET_SHARE_USE = update sanctum_share_uses set "uses = :uses" where "share_id = :share_id AND person_id = :person_id AND day = :day";
 
-    CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE card_id = :card_id";
-    CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
-    CARDS_LATE = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE state = 'open' AND deadline <= :now ORDER BY deadline LIMIT :most";
+    CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by FROM sanctum_cards WHERE card_id = :card_id";
+    CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
+    CARDS_LATE = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by FROM sanctum_cards WHERE state = 'open' AND deadline <= :now ORDER BY deadline LIMIT :most";
     FIRST_END = query "SELECT deadline FROM sanctum_cards WHERE state = 'open' AND deadline IS NOT NULL ORDER BY deadline LIMIT 1";
-    CARDS_WAITING_FOR = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE entry = :entry AND state IN ('open', 'left') ORDER BY seq";
-    CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
+    CARDS_WAITING_FOR = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by FROM sanctum_cards WHERE entry = :entry AND state IN ('open', 'left') ORDER BY seq";
+    CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
     // By the first change to each, which is that it was made (`raise`).
-    CARDS_ABOUT = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND digest = :digest ORDER BY (SELECT min(e.seq) FROM sanctum_card_events e WHERE e.card_id = sanctum_cards.card_id) DESC";
-    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
+    CARDS_ABOUT = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND digest = :digest ORDER BY (SELECT min(e.seq) FROM sanctum_card_events e WHERE e.card_id = sanctum_cards.card_id) DESC";
+    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
     CARD_EVENTS_AFTER = query "SELECT e.seq, e.athanor_id, e.card_id, e.revision, e.state, e.verdict, e.deadline FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.athanor_id = :athanor_id AND e.seq > :seq AND (c.asked_of IS NULL OR c.asked_of = :through) AND (c.kept_from IS NULL OR c.kept_from IS NOT :through) ORDER BY e.seq LIMIT 500";
     LAST_CARD_SEQ = query "SELECT coalesce(max(last), 0) AS seq FROM sanctum_card_places";
     LAST_CARD_TOLD = query "SELECT coalesce(max(e.seq), :last) AS seq FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.seq > :last AND c.asked_of = :through";
@@ -227,8 +227,8 @@ arca::statements! { SanctumTables;
     ADD_CARD_SEQ = insert sanctum_card_places (id, last);
     SET_CARD_SEQ = update sanctum_card_places set "last = :last" where "id = 1";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
-    ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, signed_by);
-    SET_CARD = update sanctum_cards set "tool = :tool, entry = :entry, shown = :shown, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq, put_away = :put_away, answered_on = :answered_on, signed_by = :signed_by" where "card_id = :card_id";
+    ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on, answered_through, signed_by);
+    SET_CARD = update sanctum_cards set "tool = :tool, entry = :entry, shown = :shown, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq, put_away = :put_away, answered_on = :answered_on, answered_through = :answered_through, signed_by = :signed_by" where "card_id = :card_id";
 
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE answer_id = :answer_id";
@@ -989,6 +989,8 @@ impl Record for CardRow {
                 places.collect::<Option<_>>().ok_or(())
             })?,
             answered_on: read.maybe_parsed("answered_on", |it| serde_json::from_str(it))?,
+            answered_through: read
+                .maybe_parsed("answered_through", |it| Through::parse(it).ok_or(()))?,
             signed_by: read.maybe_parsed("signed_by", Digest::parse)?,
         })
     }
@@ -1032,6 +1034,7 @@ fn card(row: &CardRow) -> Binds {
             "answered_on",
             maybe(row.answered_on.as_ref().map(kept_as), text),
         ),
+        ("answered_through", maybe(row.answered_through, text)),
         ("signed_by", maybe(row.signed_by, text)),
     ])
 }
@@ -2761,6 +2764,7 @@ impl RowsMut<'_, '_> {
             "seq",
             "put_away",
             "answered_on",
+            "answered_through",
             "signed_by",
         ];
         self.run(SET_CARD, card(row).only(&names))

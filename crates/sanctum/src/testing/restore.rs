@@ -158,6 +158,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         kept_from: None,
         put_away: Vec::new(),
         answered_on: None,
+        answered_through: None,
         signed_by: None,
     }
 }

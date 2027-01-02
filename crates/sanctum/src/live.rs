@@ -181,8 +181,7 @@ fn goes_on(
     if let Some(session) = session {
         let row = rows.session(session.id())?.filter(|row| !row.ended);
         let row = row.ok_or(ENDED)?;
-        let unlocked_by = row.device.map(Through::Device);
-        through = unlocked_by.or(Some(Through::Session(row.id)));
+        through = Some(row.through());
     }
     if let Some(device) = device {
         if !devices::stands(rows, device.kid, person)? {

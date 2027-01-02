@@ -234,19 +234,21 @@ pub(crate) struct SessionRow {
     pub(crate) ended: bool,
 }
 
-/// What a person calls by: a device of theirs, whichever session it is in, or
-/// one session of a browser's that no device unlocked.
+/// Where a person is: on a device of theirs, whichever session it is in, in one session
+/// of a browser's that no device unlocked, or in a chat, by its standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Through {
     Device(Digest),
     Session(SessionId),
+    Chat(StandingId),
 }
 
 impl Through {
     pub(crate) fn parse(kept: &str) -> Option<Self> {
         let session = || SessionId::parse(kept).ok().map(Self::Session);
+        let chat = || StandingId::parse(kept).ok().map(Self::Chat);
         let device = Digest::parse(kept).ok().map(Self::Device);
-        device.or_else(session)
+        device.or_else(session).or_else(chat)
     }
 }
 
@@ -255,7 +257,16 @@ impl fmt::Display for Through {
         match self {
             Self::Device(kid) => kid.fmt(f),
             Self::Session(id) => id.fmt(f),
+            Self::Chat(id) => id.fmt(f),
         }
+    }
+}
+
+impl SessionRow {
+    /// What its person calls by in it.
+    pub(crate) fn through(&self) -> Through {
+        self.device
+            .map_or(Through::Session(self.id), Through::Device)
     }
 }
 
@@ -654,11 +665,20 @@ pub(crate) struct CardRow {
     pub(crate) put_away: Vec<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,
+    /// The device, the session or the chat that answered it.
+    pub(crate) answered_through: Option<Through>,
     /// The key that signed it: a passkey of theirs, or a device's.
     pub(crate) signed_by: Option<Digest>,
 }
 
 impl CardRow {
+    /// Where its person allowed once what it asks, if they did. What they signed for is of
+    /// no place: it goes by the key that signed it.
+    pub(crate) fn allowed_once_at(&self) -> Option<Through> {
+        let is_once = self.verdict == Some(Verdict::AllowOnce);
+        self.answered_through.filter(|_| is_once)
+    }
+
     /// Whether what it asks may still come to be done by it at `now`: it waits
     /// for its person, or has their signature, which nothing has used.
     pub(crate) fn goes_on(&self, now: u64) -> bool {

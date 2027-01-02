@@ -28,6 +28,7 @@ use crate::Core;
 use crate::authority::StandingKind;
 use crate::cards::Arguments;
 use crate::custody::{NOT_SIGNED, Verified};
+use crate::deck;
 use crate::entropy;
 use crate::gate::{Caller, NOBODY, StandingCaller};
 use crate::live::whose;
@@ -38,6 +39,7 @@ use crate::ports::Chats;
 use crate::rates::{Client, Kind, Tried};
 use crate::rows::{
     Bridged, Carried, ChannelRow, EntryRow, PendingCode, StandingRow, StandingState,
+    Through as Place,
 };
 use crate::standings::{self, By, NO_SIGNING_SECRET, PAUSED, Turn, UNPAIRED};
 use crate::tables::Rows;
@@ -720,7 +722,8 @@ pub(crate) fn only_takes_away(
 }
 
 /// Has the chat `id` allow once or not, and pauses it or has it go on. What
-/// is not said stays as it is.
+/// is not said stays as it is. What was allowed once there and nobody did yet ends as it
+/// may allow nothing more.
 pub(crate) fn update(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -737,6 +740,9 @@ pub(crate) fn update(
     if let Some(allow_once) = allow_once {
         row.allow_once = allow_once;
         rows.set_channel(&row)?;
+        if !allow_once {
+            deck::lapse_at(&rows, athanor, Place::Chat(id))?;
+        }
     }
     if let Some(paused) = paused {
         let turn = if paused {

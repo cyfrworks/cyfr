@@ -238,6 +238,21 @@ impl Home {
         answer(self.says(caller, card, verdict).await);
         card
     }
+
+    /// Whether what `line` asks is another question by now: its number is used up.
+    async fn asks_again(&self, line: Line) -> bool {
+        let (cards, store) = (self.sanctum.cards(), self.sanctum.store());
+        let asked = store.read(move |tx| cards.is_used_up(tx, line.by, line.fence, line.number));
+        asked.await.unwrap()
+    }
+
+    /// Signs out every place of Alice's but `me`, for which her passkey signs.
+    async fn signs_out_elsewhere(&self, me: &Caller) {
+        let card = asked(self.asks_sign_out_elsewhere(me, raw(json!({}))).await);
+        answer(self.signs(me, &alice(), card).await);
+        let all = with(card, json!({}));
+        answer(self.asks_sign_out_elsewhere(me, all).await);
+    }
 }
 
 fn id_of(answer: &Value) -> &str {
@@ -945,6 +960,114 @@ async fn what_is_done_by_a_standing_yes_leaves_no_yes_behind() {
     assert!(used.await.unwrap());
 }
 
+/// What was allowed once ends with the place that it was allowed at, where its person
+/// ends that from elsewhere or takes off the passkey that let them in there: they are
+/// asked again. Whoever signs out there themselves has what they allowed done still, and
+/// so has any other place of theirs.
+#[tokio::test]
+async fn what_was_allowed_once_ends_with_the_place_it_was_allowed_at() {
+    for (how, ends) in [
+        ("left alone", false),
+        ("signed out there", false),
+        ("signed out from elsewhere", true),
+        ("signed out everywhere else", true),
+        ("computer removed", true),
+        ("passkey taken off", true),
+        ("passkey taken off after they signed out there", true),
+    ] {
+        let home = home();
+        let other = alice().with_another_passkey();
+        let serves = |log| home.directory.serve(&other.identifier, log);
+        serves(other.log.clone());
+        let me = home.alice().await;
+        home.served.declares("Mail", "send", "sends a message");
+        let line = |number| step(asks(&me, number, "code", tool("Mail", "send")));
+        let there = if how == "computer removed" {
+            let device = super::sessions::device_of(&home.lets_device_in(&alice()).await);
+            home.unlocks(&device, &alice()).await.caller
+        } else {
+            home.signs_in(&other).await.unwrap().0
+        };
+        home.asked_and(&there, line(1), "allow_once").await;
+        home.asked_and(&me, line(2), "allow_once").await;
+        if how.ends_with("signed out there") {
+            let session = there.session().unwrap().id();
+            answer(home.ends_session(&there, session).await);
+        }
+        match how {
+            "signed out from elsewhere" => home.signs_out_of(&me, &alice(), &there).await,
+            "signed out everywhere else" => home.signs_out_elsewhere(&me).await,
+            "computer removed" => home.removes_device(&me, &alice()).await,
+            how if how.starts_with("passkey taken off") => {
+                serves(other.without_its_passkey());
+                testing::follow_all(&home.sanctum).await;
+            }
+            _ => {}
+        }
+        assert_eq!(home.acts(&there).await, how == "left alone", "{how}");
+        assert_eq!(home.asks_again(line(1)).await, ends, "{how}");
+        let is_done = is_allowed(&home.checks(line(1)).await);
+        assert_eq!(is_done, !ends, "{how}");
+        let by_me = home.checks(line(2)).await;
+        assert!(is_allowed(&by_me), "{how}: it was allowed at another place");
+    }
+}
+
+/// The same of a chat that is disconnected, paired anew or paused, or that may allow
+/// nothing more, and of nothing that leaves it as it is.
+#[tokio::test]
+async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
+    for (how, ends) in [
+        ("left alone", false),
+        ("signed out everywhere else", false),
+        ("disconnected", true),
+        ("paired anew", true),
+        ("paused", true),
+        ("paused and resumed", true),
+        ("it may allow no more", true),
+        ("it may allow still", false),
+    ] {
+        let (home, me) = home_that_asks().await;
+        home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+            .await;
+        let (standing, code) = home.pairs(&me).await;
+        let chat = home.redeems(&code).await.unwrap();
+        allows_once(&home.sanctum, standing, true).await;
+        home.begins_by(BegunBy::Standing(standing));
+        let line = |number| step(asks(&me, number, "code", gets("example.com")));
+        home.asked_and(&chat, line(1), "allow_once").await;
+        home.asked_and(&me, line(2), "allow_once").await;
+        let updates = async |said: &str, so: bool| {
+            let args = json!({ "channel": standing, said: so });
+            answer(home.updates(&me, args).await);
+        };
+        match how {
+            "signed out everywhere else" => {
+                drop(home.signs_in(&alice()).await.unwrap());
+                home.signs_out_elsewhere(&me).await;
+            }
+            "disconnected" => drop(answer(home.lets_go(&me, standing).await)),
+            "paired anew" => {
+                let (_, code) = home.pairs(&me).await;
+                home.redeems(&code).await.unwrap();
+            }
+            "paused" => updates("paused", true).await,
+            "paused and resumed" => {
+                updates("paused", true).await;
+                updates("paused", false).await;
+            }
+            "it may allow no more" => updates("allow_once", false).await,
+            "it may allow still" => updates("allow_once", true).await,
+            _ => {}
+        }
+        assert_eq!(home.asks_again(line(1)).await, ends, "{how}");
+        let is_done = is_allowed(&home.checks(line(1)).await);
+        assert_eq!(is_done, !ends, "{how}");
+        let by_me = home.checks(line(2)).await;
+        assert!(is_allowed(&by_me), "{how}: it was allowed at another place");
+    }
+}
+
 /// What nobody answered is neither allowed nor denied, and the same is not asked
 /// a second time by the turn or the run that asked it: no card comes of it. It
 /// is asked by another anew.
@@ -1542,14 +1665,7 @@ async fn a_yes_that_is_used_up_is_no_no() {
             let line = asks(&me, 100 * nth + number, "code", kind.made.clone());
             if kind.of_turn { step(line) } else { line }
         };
-        let is_used_up = async |number: u64| {
-            let (cards, line) = (home.sanctum.cards(), line(number));
-            let asked = home
-                .sanctum
-                .store()
-                .read(move |tx| cards.is_used_up(tx, line.by, line.fence, line.number));
-            asked.await.unwrap()
-        };
+        let is_used_up = async |number: u64| home.asks_again(line(number)).await;
         assert!(!is_used_up(1).await, "{on}: nobody asked");
         let card = asked_card(home.checks(line(1)).await);
         assert!(!is_used_up(1).await, "{on}: nobody answered");
@@ -2671,11 +2787,7 @@ async fn leave_for_one_use_ends_with_the_credential_it_was_given_for() {
     answer(home.says(&me, card, "allow_once").await);
     assert_eq!(refused(home.checks(line(2)).await), changed);
     // Its number is used up: the same thing again is another question.
-    let used = home.sanctum.store().read({
-        let (cards, line) = (home.sanctum.cards(), line(2));
-        move |tx| cards.is_used_up(tx, line.by, line.fence, line.number)
-    });
-    assert!(used.await.unwrap());
+    assert!(home.asks_again(line(2)).await);
     home.asked_and(&me, line(3), "allow_once").await;
     assert!(is_allowed(&home.checks(line(3)).await));
 
