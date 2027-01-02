@@ -37,6 +37,8 @@
     "scene_lights": 8,
     "again_copies": 10000,
     "scene_copies": 50000,
+    "voxel_fills": 300,
+    "voxel_edge": 256,
     "voxel_blocks": 262144,
     "scene_drawn": 3000000,
     "scene_texture_bytes": 268435456,

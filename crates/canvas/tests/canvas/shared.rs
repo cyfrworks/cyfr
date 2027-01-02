@@ -699,6 +699,26 @@ async fn a_refusal_for_what_is_on_the_canvas_is_told_with_what_that_was_written_
         assert_eq!(came.refused(), why);
         assert_eq!(came.1, read, "{why}");
     }
+    // How full it is and how far it has come are of all there is.
+    let deep: Vec<_> = (0..10)
+        .map(|nth| {
+            let mut op = json!({ "add": { "node": format!("g{nth}"), "is": { "group": {} } } });
+            if nth > 0 {
+                op["add"]["at"] = json!({ "inside": format!("g{}", nth - 1) });
+            }
+            op
+        })
+        .collect();
+    for (nth, base, ops, why) in [
+        (5, 1, json!(deep), "too_deep"),
+        (6, 9, json!([note("m", "A")]), "revision_unknown"),
+    ] {
+        let later = home.turn(&home.alice, nth, home.own, None);
+        home.drew_on(&later, &[]);
+        let came = home.apply(&later, batch(home.own, base, ops)).await;
+        assert_eq!(came.refused(), why);
+        assert_eq!(came.1, from(&[home.pair]), "{why}");
+    }
     // It names nothing that is there.
     let later = home.turn(&home.alice, 4, home.own, None);
     home.drew_on(&later, &[]);

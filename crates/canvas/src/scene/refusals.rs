@@ -142,10 +142,11 @@ macro_rules! bounds {
     ($($name:ident, $reason:literal, $message:literal;)+) => {
         $(pub(crate) const $name: Refusal = no($reason, $message);)+
 
-        /// Whether `why` is that a bound is passed, which can depend on all there is
-        /// on a canvas.
-        pub(crate) fn is_a_bound(why: &Refusal) -> bool {
-            [$($reason),+].contains(&why.reason.as_str())
+        /// Whether `why` can depend on all there is on a canvas: that a bound is
+        /// passed, or that it has not reached a revision.
+        pub(crate) fn is_of_all(why: &Refusal) -> bool {
+            let reason = why.reason.as_str();
+            reason == REVISION_UNKNOWN.reason.as_str() || [$($reason),+].contains(&reason)
         }
     };
 }

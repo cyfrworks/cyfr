@@ -9,7 +9,7 @@
 import { type Checked, checked, count, own, plus, times, unfit } from "./checked.ts";
 import { type BlockBytes, type Ktx2, blockFrom, isKtx2, ktx2Bytes, readKtx2 } from "./ktx2.ts";
 import { Corners, NOWHERE, type Placing, type Triple, after, ofMatrix, ofSteps, place, plus as moved, times as scaled } from "./place.ts";
-import { drawLimit } from "./preflight.ts";
+import { EDGE, drawLimit } from "./preflight.ts";
 import { type Tags, readTags } from "./sculta.ts";
 import type { PreflightBudget, Vector } from "./types.ts";
 
@@ -693,9 +693,9 @@ function pictured(bytes: Uint8Array): Pick<Picture, "media" | "width" | "height"
 }
 
 /** A picture as this screen would hold it: sized by its header, scaled where a hand must, and charged. */
-export function picture(bytes: Uint8Array, budget: PreflightBudget, block: BlockBytes, most = 4096): Picture {
+export function picture(bytes: Uint8Array, budget: PreflightBudget, block: BlockBytes): Picture {
   if (isKtx2(bytes)) {
-    const ktx2 = readKtx2(bytes, most);
+    const ktx2 = readKtx2(bytes, EDGE);
     // A hand draws from the first level that fits it, where the texture has one.
     const level = Math.max(0, Math.ceil(Math.log2(Math.max(ktx2.width, ktx2.height) / budget.texture_edge)));
     if (level >= ktx2.blocks.length) unfit(`Its texture is larger than ${budget.texture_edge} pixels an edge, and holds no smaller copy.`);
@@ -704,7 +704,7 @@ export function picture(bytes: Uint8Array, budget: PreflightBudget, block: Block
   }
   const { media, width, height } = pictured(bytes);
   if (width < 1 || height < 1) unfit("One of its pictures has no size.");
-  if (width > most || height > most) unfit(`One of its pictures is larger than ${most} pixels an edge.`);
+  if (width > EDGE || height > EDGE) unfit(`One of its pictures is larger than ${EDGE} pixels an edge.`);
   let shrink = 1;
   while (Math.max(width, height) / shrink > budget.texture_edge) shrink *= 2;
   // Four bytes a pixel, and a third more for its smaller copies.
