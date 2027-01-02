@@ -685,7 +685,7 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	// the list is what follows if the address changes, and says so.
 	out.Reset()
 	printPreview(&out, access.Preview{New: local, NewWords: access.Describe(local, testPrivate), AddressChanges: []string{"Every browser signs in again."}}, true)
-	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address that .env had. If there was one for browsers on other devices, it goes, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
+	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address in .env. If browsers on other devices had an address, it will be removed:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
 		t.Errorf("the preview from an unreadable .env is\n%s\nwant\n%s", out.String(), want)
 	}
 	// A proxy shows the trust it takes from .env when none is stated, even
@@ -963,7 +963,7 @@ func TestNoOpenIsAnAccessFlag(t *testing.T) {
 // never started, which nobody uses, nothing is.
 func TestWhatTheJoinsChangeMeansIsSaidWhereItIsSo(t *testing.T) {
 	const (
-		starts   = "For the change, CYFR stops and starts again."
+		starts   = "CYFR will stop and restart to apply this change."
 		browsers = "Browsers sign in again at the new address."
 		stays    = "The CYFR app stays as it is."
 		needs    = "A CYFR app that uses the old address needs the new one."

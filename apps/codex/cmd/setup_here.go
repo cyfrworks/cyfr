@@ -90,7 +90,7 @@ func setupInBrowser(out io.Writer, head access.Head, words access.Words, to stri
 	if words.Browser == "" {
 		return openHere(out, words, to)
 	}
-	return openThere(out, head, words, to) + "\n\nUntil your CYFR opens there, use this instead:\n" + openHere(out, words, to)
+	return openThere(out, head, words, to) + "\n\nUntil that address works, use this instead:\n" + openHere(out, words, to)
 }
 
 // openThere is what opens the setup link this run holds at words' browser address.
