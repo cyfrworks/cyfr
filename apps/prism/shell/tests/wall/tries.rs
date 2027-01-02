@@ -267,6 +267,9 @@ pub fn main() {
         run(*tries);
     }
     make_hand();
+    if std::env::var_os("HANDONLY").is_some() {
+        exit(0);
+    }
     let this = std::env::current_exe().expect("this program");
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
@@ -1673,13 +1676,20 @@ fn here_without_the_page(app: &AppHandle) {
 #[cfg(windows)]
 fn goes_for_another_alone(app: &AppHandle) {
     open(app, MAIN);
+    press(app, MAIN);
+    sleep(NEVER / 4);
     open(app, SYSTEM);
     asks_in_front(app);
     let key = "const key = document.createElement('button');
          key.textContent = 'Allow once';
          key.addEventListener('click', () => heard.push('click'));
          document.body.replaceChildren(key)";
-    says(app, SYSTEM, key);
+    let key = match std::env::var("PLANT").as_deref() {
+        Ok("none") => key.replace("heard.push('click')", "0"),
+        Ok("twice") => key.replace("heard.push('click')", "heard.push('click', 'click')"),
+        _ => key.to_owned(),
+    };
+    says(app, SYSTEM, &key);
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
     let window = asking.hwnd().expect("it has one");
     let said = Arc::new(Mutex::new(Vec::new()));
