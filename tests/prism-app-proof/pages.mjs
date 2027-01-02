@@ -86,7 +86,8 @@ export const SAYS = {
   /** The page that asks whether the app becomes a newer one, by its title: of whichever version, and of one. */
   update: /^heading: CYFR \S+ is ready$/m,
   updateTo: (version) => `CYFR ${version} is ready`,
-  notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
+  notUpdated: "CYFR wasn’t updated",
+  notTaken: "Couldn’t verify the download, so it wasn’t installed. Try again later.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
 };
@@ -258,7 +259,8 @@ export function pages(desk) {
     quits: () => presses("Quit"),
     startsNewer: () => presses("Start"),
 
-    updates: () => presses("Update"),
+    /** The app becomes the newer one: the first time, or `again` once it did not. */
+    updates: (again = false) => presses(again ? "Try again" : "Update"),
     /** Reads that the app is of `version` now, which it says once, and puts that away. */
     async isUpdated(version) {
       await desk.sees(SAYS.updated(version));

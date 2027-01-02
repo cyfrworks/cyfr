@@ -77,7 +77,8 @@ test("the way on has the focus on a page that gives nothing away by it, each of 
     // Opens the account's page in the browser, where a passkey is asked for.
     ["signin.ts", '"Sign in"', "true"],
     ["signin.ts", '"Try again"', "true"],
-    // Fetches a newer app, which its own signature is held to before anything is put in its place. Where something is not sent it goes with that, and the key that stays has the focus.
+    // Fetches a newer app, which its own signature is held to before anything is put in its place. Where something is not sent it goes with that, and the key that stays has the focus. It is the same once it did not become it.
+    ["surface.ts", '"Try again"', "page.unsent.length === 0"],
     ["surface.ts", '"Update"', "page.unsent.length === 0"],
     // Puts on the clipboard the command that the page shows.
     ["surface.ts", '"Copy"', "true"],

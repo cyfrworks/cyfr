@@ -317,15 +317,16 @@ pub enum NotUpdated {
 }
 
 impl NotUpdated {
+    /// What its person reads under the title that says that it wasn’t updated.
     pub fn why(&self) -> String {
         match self {
-            Self::NotFetched => "Couldn’t download it. Nothing was changed.".to_owned(),
-            Self::NotOurs => "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.".to_owned(),
-            Self::NotHere => "CYFR can’t be updated where it is now. Quit it, copy it to a folder of your own, such as Applications in your home folder, then open and update it there. Nothing was changed.".to_owned(),
-            Self::NoRoom => "Not enough room on this disk. Nothing was changed.".to_owned(),
-            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac didn’t allow the update. Open CYFR from Applications and allow it if asked. Nothing was changed.".to_owned(),
-            Self::NotInstalled if cfg!(target_os = "linux") => "Couldn’t save the download. Nothing was changed.".to_owned(),
-            Self::NotInstalled => "Windows didn’t start the installer. Nothing was changed.".to_owned(),
+            Self::NotFetched => "Couldn’t download it. Check that this computer is online, then try again.".to_owned(),
+            Self::NotOurs => "Couldn’t verify the download, so it wasn’t installed. Try again later.".to_owned(),
+            Self::NotHere => "CYFR can’t be updated where it is now. Quit it, copy it to a folder of your own, such as Applications in your home folder, then open and update it there.".to_owned(),
+            Self::NoRoom => "Not enough room on this disk. Free some space, then try again.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac didn’t allow the update. Open CYFR from Applications and allow it if asked.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "linux") => "Couldn’t save the download. Try again later.".to_owned(),
+            Self::NotInstalled => "Windows didn’t start the installer. Try again later.".to_owned(),
         }
     }
 }
