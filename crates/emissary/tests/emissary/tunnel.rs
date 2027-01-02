@@ -12,10 +12,12 @@ use prima::device::whose::{Answer, NotIts, Question};
 use prima::device::wire::{Admission, Close};
 use prima::identity::grammar::Home;
 use prima::link::{CONTROL_HOST, FromEndpoint, FromService, Path, PeerKey, PlainLink};
+use prima::secret::Secret;
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
-use sanctum::Greeted;
-use sanctum::testing::{FakeCustody, alice, carol, is_shown, nonce};
+use sanctum::ops::{SessionHandlers, SessionList};
+use sanctum::testing::{FakeCustody, alice, bob, carol, is_shown, nonce};
+use sanctum::{Greeted, RawCall, Reach};
 use serde_json::json;
 
 use ::emissary::routes::{Admission as Reaches, ROUTES};
@@ -413,6 +415,61 @@ async fn each_installation_is_counted_by_itself_and_none_with_whoever_is_at_home
     assert_eq!(asks(peer(2)).await.status, 200);
     let at_home = house.page(Ask::post("/auth/sign-in", &json!({}))).await;
     assert_eq!(at_home.status, 200);
+}
+
+/// An installation says how far whoever comes by it reaches, and nothing of who they are.
+/// Somebody else who signs in at a browser there is who they are by their own session: it
+/// stays its person's, neither is shown anything of the other's, and it goes as her
+/// device does, whoever is signed in.
+#[tokio::test]
+async fn whoever_signs_in_at_a_browser_over_anothers_installation_has_nothing_of_theirs() {
+    let house = House::new();
+    let hers = house.set_up_through(peer(1)).await;
+    let link = house.sanctum.link();
+    let stands = link.reach(&peer(1)).await.unwrap();
+    assert!(matches!(stands, Reach::Standing(_)));
+    let code = house.invites_as(&hers).await;
+    let at = |ask: Ask| house.linked(peer(1), ask.header("origin", &AT_LINK));
+    let asked = at(Ask::post("/auth/invite", &json!({}))).await;
+    let asked = asked.json()["request"].as_str().unwrap().to_owned();
+    let signed = json!({ "signed": bob().passkey_signs(&asked), "code": code });
+    let opened = at(Ask::post("/auth/invite", &signed)).await;
+    assert_eq!(opened.status, 200);
+    let his = opened.header("set-cookie").unwrap();
+    let his = his.split(';').next().unwrap().to_owned();
+    assert_eq!(link.reach(&peer(1)).await.unwrap(), stands);
+
+    // Each is listed where they are signed in themselves, with the devices of their own.
+    let lists = async |cookie: &str| {
+        let token = Secret::new(cookie.split_once('=').unwrap().1.to_owned());
+        let people = house.sanctum.people();
+        let caller = people.session(&token, &AT_LINK, Ingress::Tunnel).await;
+        let caller = caller.unwrap().into();
+        let (gate, home) = (house.sanctum.gate(), house.sanctum.clone());
+        let args = serde_json::value::to_raw_value(&json!({})).unwrap();
+        let said = gate.answer::<SessionList>(
+            &caller,
+            RawCall::new(args.into()),
+            move |call| Box::pin(async move { SessionHandlers::list(&*home, call).await }),
+            sanctum::unrepeatable,
+        );
+        let said = said.await.unwrap().answer;
+        let said: serde_json::Value = serde_json::from_str(said.get()).unwrap();
+        let many = |of: &str| said["listed"][of].as_array().unwrap().len();
+        (many("sessions"), many("devices"))
+    };
+    assert_eq!((lists(&hers).await, lists(&his).await), ((1, 1), (1, 0)));
+
+    // It is hers to end, and nothing that he has keeps it.
+    let Reach::Standing(person) = stands else {
+        unreachable!("it stands")
+    };
+    let sanctum = house.sanctum.clone();
+    let departs = move |tx: &arca::WriteTx<'_>| sanctum::testing::departs(&sanctum, tx, person);
+    let store = house.sanctum.store();
+    store.write(arca::Lane::Control, departs).await.unwrap();
+    let gone = at(Ask::get("/").header("cookie", &his)).await;
+    assert_eq!(gone.why(), refused("forbidden", "link_refused"));
 }
 
 #[tokio::test]
