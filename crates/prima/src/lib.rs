@@ -23,7 +23,6 @@ pub mod device;
 pub mod digest;
 pub mod entry;
 pub mod flow;
-pub mod form;
 pub mod id;
 pub mod identity;
 pub mod ingress;

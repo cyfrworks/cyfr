@@ -30,7 +30,7 @@
       "tiles_stream": ["crates/aqua"],
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
-      "json_form": ["crates/compendium", "crates/prima", "web/prism/app"],
+      "json_form": ["crates/compendium", "web/prism/app"],
       "model_chat": ["crates/aqua-core", "crates/prima", "web/prism/app"],
       "prose_links": ["crates/aqua-core"],
       "reagent_features": ["crates/compendium"]
@@ -77,7 +77,6 @@
     "oauth_return.json",
     "place_wire.json",
     "placements.json",
-    "reagent_functions.json",
     "rejection.json",
     "replica_wire.json",
     "sync_wire.json",
