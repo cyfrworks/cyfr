@@ -201,6 +201,8 @@ mod tests {
             let entry = format!("  {why}: {{ says: () => \"{says}\"");
             assert!(prism.contains(&entry), "{entry}");
         }
+        let tells = prism.split_once("(administrator ? ").unwrap().1;
+        let tell = tells.split('"').nth(3).unwrap();
         let mut own = Vec::new();
         for why in reasons.into_iter().skip(waits.len()) {
             let says = says(why).unwrap_or_else(|| panic!("{why} is said nowhere"));
@@ -211,6 +213,13 @@ mod tests {
             // A page is in CYFR, and has a button that leads to the files.
             let there = says.replace(" in CYFR, under ", " under ");
             let there = there.replace(" under Files in CYFR", "");
+            // What Prism says to whoever can't mend it themselves is the chat's: it
+            // doesn't know who of its people could.
+            if let Some((_, guest)) = entry.split_once(", guest: `") {
+                let guest = guest.replace("${toldTo(false)}", tell);
+                assert!(guest.starts_with(&format!("{there}`")), "{why}: {says}");
+                continue;
+            }
             // One sentence for whoever reads it is the chat's too. What Prism
             // says by who reads it, or of who would have answered, is not.
             if let Some(said) = said
