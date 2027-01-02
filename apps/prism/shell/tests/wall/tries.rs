@@ -273,7 +273,7 @@ pub fn main() {
     let mut failed = u32::from(!says_how(FIRST, ended == Some(0)));
     for (name, _) in TRIES {
         let its = Command::new(&this).env(TRY, name).spawn();
-        let ended = ends(its.expect("it starts"), COMES * 4);
+        let ended = ends(its.expect("it starts"), COMES * 12);
         failed += u32::from(!says_how(name, ended == Some(0)));
     }
     #[cfg(not(target_os = "linux"))]
@@ -1747,6 +1747,50 @@ fn goes_for_another_alone(app: &AppHandle) {
             given.elapsed()
         );
         said();
+    }
+    // The thread is through with the other's coming, and then at something else.
+    for nth in 0..6 {
+        for how in ["old", "takes"] {
+            said();
+            let its = Command::new(HAND)
+                .args([how, "1500"])
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("it was made");
+            until("that it went", || !said().is_empty());
+            sleep(Duration::from_millis(300));
+            windows::then(app, |_| sleep(NEVER * 3));
+            let began = Instant::now();
+            let done = its.wait_with_output().expect("it is this one's");
+            let ended = began.elapsed();
+            let mut asleep = Vec::new();
+            while began.elapsed() < NEVER * 3 - Duration::from_millis(200) {
+                let now = if prism_platform::is_in_front(window) {
+                    "card".to_owned()
+                } else {
+                    hand(&["front"]).trim().to_owned()
+                };
+                if asleep.last() != Some(&now) {
+                    asleep.push(now);
+                }
+                sleep(Duration::from_millis(100));
+            }
+            there(app, |_| ());
+            let awake = Instant::now();
+            let at_once = prism_platform::is_in_front(window);
+            let mut came = at_once;
+            while !came && awake.elapsed() < COMES / 4 {
+                sleep(Duration::from_millis(1));
+                came = prism_platform::is_in_front(window);
+            }
+            eprintln!(
+                "PLANT {nth} {how}: hand {:?} at {ended:?}; asleep {asleep:?}; at once {at_once}, came {came} after {:?}; {}",
+                done.status.code(),
+                awake.elapsed(),
+                String::from_utf8_lossy(&done.stderr).replace("\r\n", " | ")
+            );
+            assert!(came, "in front is {}", hand(&["front"]));
+        }
     }
 }
 

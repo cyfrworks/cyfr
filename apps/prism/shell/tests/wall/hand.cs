@@ -104,9 +104,12 @@ static class Hand {
   /// until the window's own thread is through with something else: that is enough
   /// where it is `let` alone.
   static bool Fronts(IntPtr window, bool let) {
+    var was = new IntPtr(-1);
     for (var until = Environment.TickCount + 2000; ; Thread.Sleep(1)) {
-      SetForegroundWindow(window);
+      var answer = SetForegroundWindow(window);
       var front = GetForegroundWindow();
+      if (front != was) Console.Error.WriteLine("PLANT hand: answered {0}, in front {1} after {2} ms", answer, front == IntPtr.Zero ? "none" : Whose(front), Environment.TickCount - until + 2000);
+      was = front;
       if (front == window || (let && front == IntPtr.Zero)) return true;
       if (Environment.TickCount <= until) continue;
       Console.Error.WriteLine("{0} was not let to the front, which is {1}", Whose(window), Whose(front));
@@ -172,6 +175,13 @@ static class Hand {
         if (!Fronts(takes, false)) return 1;
         Thread.Sleep(int.Parse(said[1]));
         return Fronts(had, true) ? 0 : 1;
+      case "old":
+        // As before: until Windows has it so.
+        var had0 = GetForegroundWindow();
+        var takes0 = CreateWindowEx(8, "STATIC", "another program", 0x90000000, 20, 20, 240, 120, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (!Fronts(takes0, false)) return 1;
+        Thread.Sleep(int.Parse(said[1]));
+        return Fronts(had0, false) ? 0 : 1;
       case "drops":
         // For so many milliseconds the page in front lets go of the keyboard again
         // and again, and its window keeps it, as where a screen reader presses.
