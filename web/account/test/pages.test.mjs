@@ -994,6 +994,42 @@ describe("/account/app and /account/passkeys", () => {
     }
   })
 
+  test("opened with what is no request of the app's, as the contract lists them, each page that takes one asks nobody for anything", async () => {
+    const prompt = async () => assert.fail("a passkey was asked for")
+    for (const {why, request} of nativeSignIn.request_refusals) {
+      for (const [page, run, before] of [["app", appRun, ""], ["new", createdRun, "app="], ["recover", recoveryRun, "app="]]) {
+        const net = world()
+        const doc = documentFor(page)
+        const fetch = () => assert.fail("the account service was asked")
+        await run(doc, {...environment({assert: prompt, create: prompt}, {...net, fetch}), location: {hash: `#${before}${fragment(request)}`}, navigate: () => assert.fail("navigated")})
+        const shown = doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+        assert.deepEqual([shown, doc.getElementById("refused-text").textContent], [["refused"], "This link does not work here."], `${page}: ${why}`)
+      }
+    }
+  })
+
+  test("of the links that come back while a computer waits to be let in, its page leads back by the one that ends the question, and by no other", async () => {
+    const {request, returns} = nativeSignIn.let_in
+    const ends = returns.filter((one) => one.ends).map(({link}) => link)
+    assert.ok(ends.length === 1 && returns.length > 1)
+    for (const [page, run, before] of [["sign", run_sign, ""], ["new", createdRun, "request="]]) {
+      const doc = documentFor(page)
+      const at = (id) => doc.getElementById(id)
+      const went = []
+      const env = environment(await authenticator(identity.keys.passkey_1, null), world({policy: null}), {now: request.expires_at - 1})
+      await run(doc, {...env, location: {hash: `#${before}${fragment(request)}`}, navigate: (url) => went.push(url)})
+      env.clock.now++
+      if (page === "new") {
+        at("name").value = "alice"
+        at("name").handlers.input()
+        await at("create").click()
+        await at("saved").click()
+      } else await at("use-passkey").click()
+      await at("return").click()
+      assert.deepEqual(went, ends, page)
+    }
+  })
+
   // Who somebody is, is what their passkey proves (`namedByPasskey`): each page
   // says why one that proves nothing is refused,
   // shows none of the account and changes nothing of it.
