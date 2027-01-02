@@ -377,8 +377,13 @@ $defs:
   Last:
     type: object
     additionalProperties: false
-    required: [at]
+    required: [at, came_to]
     properties:
       at: { $ref: "#/$defs/Time" }
       # The run it started, where it starts a reagent.
       run: { $ref: "#/$defs/RunId" }
+      came_to: { $ref: "#/$defs/CameTo" }
+  # `done` is that its run ended well, or its note was said, `lapsed` that the
+  # run asked its person and had no answer, `unstarted` that nothing could begin,
+  # and `gone` that its run is kept no more, so that how it ended is not known.
+  CameTo: { type: string, enum: [running, done, failed, stopped, lapsed, uncertain, unstarted, gone] }

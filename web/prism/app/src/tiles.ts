@@ -297,7 +297,11 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, 
   const shared = isShared(tiles.thread);
   const head = el("div", { class: "tile-head" });
   const by = el("div", { class: "by" });
-  const named = () => void (by.textContent = shown ? aqua(shown.by) : (placed?.by() ?? ""));
+  /** Everybody who reads a shared one may have written what it says by now: there it is said who made it. */
+  const named = () => {
+    const who = shown ? aqua(shown.by) : placed?.by();
+    by.textContent = who && shared ? `Created by ${who.replace(/^Your /, "your ")}` : (who ?? "");
+  };
   const form = el("div", { class: "tile-form", hidden: "" });
   const said = el("p", { class: "tile-said quiet", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });

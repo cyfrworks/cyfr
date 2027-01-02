@@ -184,7 +184,7 @@ pub mod memory {
             args.thread.map(::prima::ThreadRef::Shared)
         }
     }
-    /// Find what you and your Aqua remember, by what it is about.
+    /// Find what you and your Aqua remember, by what it is about. In Chinese or Japanese, a word inside a longer phrase isn't found.
     pub struct MemoryRecall;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -245,7 +245,7 @@ pub mod memory {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Find what you and your Aqua remember, by what it is about.",
+            summary: "Find what you and your Aqua remember, by what it is about. In Chinese or Japanese, a word inside a longer phrase isn't found.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"about\":{\"description\":\"About\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"limit\":{\"description\":\"At most\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"about\"],\"type\":\"object\"}",
             ),
@@ -322,7 +322,7 @@ pub mod memory {
             &self,
             call: ::sanctum::Admitted<MemoryList>,
         ) -> ::prima::task::BoxFuture<'_, Result<MemoryListAnswer, ::prima::Refusal>>;
-        /// Find what you and your Aqua remember, by what it is about.
+        /// Find what you and your Aqua remember, by what it is about. In Chinese or Japanese, a word inside a longer phrase isn't found.
         fn recall(
             &self,
             call: ::sanctum::Admitted<MemoryRecall>,

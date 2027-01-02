@@ -551,6 +551,35 @@ pub mod schedule {
         }
     }
     impl ::prima::op::Keyed for ScheduleSet {}
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum CameTo {
+        #[serde(rename = "running")]
+        Running,
+        #[serde(rename = "done")]
+        Done,
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "stopped")]
+        Stopped,
+        #[serde(rename = "lapsed")]
+        Lapsed,
+        #[serde(rename = "uncertain")]
+        Uncertain,
+        #[serde(rename = "unstarted")]
+        Unstarted,
+        #[serde(rename = "gone")]
+        Gone,
+    }
+    ::prima::name_only!(CameTo);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Cron {
@@ -574,6 +603,7 @@ pub mod schedule {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Last {
         pub at: u64,
+        pub came_to: CameTo,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
