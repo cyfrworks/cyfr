@@ -16,12 +16,12 @@ jobs:
           set +e
           W=${{ matrix.way }}; [ $W = next ] && sed -i '' 's/"=0.58.2"/"=0.58.3"/' Cargo.toml
           cargo build --release 2>&1 | grep -E '^(error|warning: unused)|Finished' -A9 | head -60; grep -A1 'name = "wry"' Cargo.lock; sw_vers
-          B=target/release/macclose; R=~/Library/Logs/DiagnosticReports; n=0; bad=0; end=$((SECONDS+480))
+          B=target/release/macclose; R=~/Library/Logs/DiagnosticReports; n=0; bad=0; w=0; end=$((SECONDS+240))
           while [ $SECONDS -lt $end ]; do
-            ./$B $W 240 >out 2>err; c=$?; k=$(grep -c '^[0-9]' out); n=$((n+k)); [ $c = 0 ] || { bad=$((bad+1)); echo "== ended with $c after $k: $(tail -2 err | tr '\n' ' ')"; }
+            ./$B $W 12 >out 2>err; c=$?; w=$((w+$(grep -c "told of a colour after its window" out))); k=$(grep -c '^[0-9]' out); n=$((n+k)); [ $c = 0 ] || { bad=$((bad+1)); [ $bad -gt 6 ] || echo "== ended with $c after $k: $(tail -2 err | tr '\n' ' ')"; }
             [ $k = 0 ] && { head -20 err; break; }
           done
-          echo "== $W: $n closed, $bad crashed"
+          echo "== $W: $n closed, $w of them told within a commit after it, $bad crashed"
           sleep 20
           for f in $(ls -t $R/macclose-* 2>/dev/null | head -40); do python3 - "$f" <<'P'
           import json,sys
@@ -30,31 +30,3 @@ jobs:
           w=[x for x in im if x.get('name')=='WebKit']; print('==   WebKit',w and (w[0].get('CFBundleVersion'),w[0].get('path')))
           P
           done 2>&1 | sort | uniq -c
-      - name: Who lets the view go, and where
-        if: matrix.way != 'hide'
-        working-directory: macclose
-        run: |
-          set +e
-          cat >cmds <<'L'
-          breakpoint set -n "-[WKWebView dealloc]"
-          breakpoint command add 1
-          bt 40
-          continue
-          DONE
-          run
-          bt 30
-          quit
-          L
-          sed -i '' 's/^          //' cmds
-          ( lldb -b -s cmds -- target/release/macclose ${{ matrix.way }} 200 >lldb.out 2>&1 & P=$!; for i in $(seq 1 300); do kill -0 $P 2>/dev/null || break; sleep 1; done; kill $P 2>/dev/null ); pkill macclose
-          python3 - <<'P'
-          import re,collections
-          t=open('lldb.out',errors='replace').read(); c=collections.Counter(); first={}
-          for s in re.split(r'\(lldb\)  bt 40',t)[1:]:
-              s=s.split('(lldb)')[0]; f=[re.sub(r'^.*?`','',l)[:110] for l in s.splitlines() if 'frame #' in l]
-              kind='within a commit' if any('commitLayerTree' in x for x in f) else ('a worker thread' if 'com.apple.main-thread' not in s and "name = 'main'" not in s else 'the main thread, no commit')
-              c[kind]+=1; first.setdefault(kind,f)
-          print('== let go:',dict(c))
-          for k,f in first.items(): print('==  ',k); [print('==      ',x) for x in f[:26]]
-          P
-          tail -c 1500 lldb.out | sed 's/^/   /'
