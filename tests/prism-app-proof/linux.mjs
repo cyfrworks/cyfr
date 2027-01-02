@@ -165,7 +165,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     done = comes.catch(() => {});
     return noted(byHand(does), HAND_MS, comes);
   }
-  const isRunning = async () => (await process()) !== "";
+  const isRunning = async () => (await running()) !== "";
   const tabs = new Set();
   let pictured = 0;
 
@@ -199,15 +199,15 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     presses: async () => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Press", "s", await screen.press()),
     chooses: async (line) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Choose", "ss", line, await screen.press()),
   };
-  const process = () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
+  const running = () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
   /** By which unit the app is started. One that runs has its own, in which whatever it starts in its place goes on, as in a desktop's scope. */
-  const unit = async () => [`--unit=${(await process()) === "" ? "prism" : "again"}`, "--property=KillMode=process"];
+  const unit = async () => [`--unit=${(await running()) === "" ? "prism" : "again"}`, "--property=KillMode=process"];
   const screen = await screens[kind]({ name, root, ada, text, hand, unit, locker: system.locker });
   const notices = await shown({ root, ada, text });
   desk = {
     releases,
     panel,
-    process,
+    process: running,
     /** The system puts a newer app where the one is that runs. */
     replaces: () => root("cp /usr/bin/prism /usr/bin/prism.newer && mv /usr/bin/prism.newer /usr/bin/prism"),
     /** The desktop hands the app a link of its own, as it does for any program. */
