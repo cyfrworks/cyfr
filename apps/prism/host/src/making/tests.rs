@@ -519,11 +519,13 @@ fn runs(world: &mut World, what: &dyn std::fmt::Debug) {
 /// than they were told, which are two at the most.
 #[test]
 fn an_account_is_made_whole_in_every_order_of_what_fails() {
-    // From the first thing on that is asked, and from the last before the name.
-    for (well, many) in [(0, 3), (3, 4)] {
+    // From the first thing on that is asked, from the last before the name, and from what
+    // their passkey signs after a stop.
+    let stops = [after(3, &[Fate::EndsAfter]), after(3, &[])].concat();
+    for (well, many) in [(after(0, &[]), 3), (after(3, &[]), 4), (stops, 3)] {
         for fates in orders(&FATES, many) {
-            let mut world = World::new(&after(well, &fates), &[]);
-            runs(&mut world, &(well, &fates));
+            let mut world = World::new(&[&well[..], &fates].concat(), &[]);
+            runs(&mut world, &(&well, &fates));
             let accounts = world.service.names.len();
             assert_eq!((accounts, world.service.log.len()), (1, 2), "{fates:?}");
             assert!(world.kept.is_none(), "{fates:?}");
