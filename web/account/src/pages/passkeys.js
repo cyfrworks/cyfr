@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// /account/devices#: the keys of the account the person's passkey names
-// (plan §7), listed by maker or short code and when each was added. Each
+// /account/passkeys#: the passkeys of the account the person's passkey names,
+// listed by maker and when each was added. Of their computers it says where they
+// are, which is in each CYFR: an account knows none. Each
 // change is an entry signed by a second assertion, restricted to that
 // passkey, over the entry: a new passkey added (`add_key`, made as the
-// recovery page makes one) or another key removed (`remove_key`). A key
+// recovery page makes one) or another one removed (`remove_key`). One
 // never removes itself, so the passkey in use is listed without a Remove
 // button: another passkey or the recovery code removes it.
 //
@@ -29,7 +30,7 @@
 import {refuse} from "../encoding.js"
 import {next} from "../identity.js"
 import {appendOnce, here, listedPasskeys, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey, stillListed} from "./common.js"
-import {remembered} from "../remembered.js"
+import {codeAsked} from "../code_asked.js"
 import {$, attempt, focusOn, keyRow, only, say, showRows, tell, words} from "../view.js"
 
 /** How old a recovery code is before it is asked after: whoever just saved it knows where it is. */
@@ -113,10 +114,10 @@ export async function run(doc, env) {
     only(doc, "list")
   }
 
-  const memory = remembered(env.storage)
+  const memory = codeAsked(env.storage)
   for (const [id, says] of [["code-yes", "code-kept"], ["code-no", "code-lost"]]) {
     $(doc, id).addEventListener("click", () => {
-      memory.answers({identifier: session.identifier, key: session.passkey}, codeMade(session.entries))
+      memory.answers(session.identifier, codeMade(session.entries))
       $(doc, "code-question").hidden = true
       $(doc, says).hidden = false
       focusOn($(doc, says))

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
 Copyright 2026 CYFR Works Inc.
-Built from web/account/src by web/account/build.mjs: cdc58a8911d00356 */
+Built from web/account/src by web/account/build.mjs: 2975ec07ef0b0192 */
 /* ../../prism/kernel/src/tokens.css */
 :root {
   --font-sans:
@@ -317,13 +317,6 @@ a.button.primary {
 }
 button.wide {
   width: 100%;
-}
-button.text {
-  padding: 0;
-  background: none;
-  border: 0;
-  border-radius: 0;
-  text-decoration: underline var(--border-strong);
 }
 button.danger {
   border-color: var(--status-bad);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: cdc58a8911d00356
+// Built from web/account/src by web/account/build.mjs: 2975ec07ef0b0192
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "cdc58a8911d00356";
+  var BUILD = "2975ec07ef0b0192";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -254,11 +254,8 @@
   function identifierForUserId(bytes2) {
     return bytes2 instanceof Uint8Array && bytes2.length === 32 ? "per_" + hex(bytes2) : null;
   }
-  async function keyOf({ pub, credentialId }) {
-    return credentialId ? { kid: await kid(pub), alg: "es256", kind: "passkey", pub: b64(pub), credential_id: b64(credentialId) } : { kid: await kid(pub), alg: "ed25519", kind: "device", pub: b64(pub) };
-  }
   async function passkeyAdded({ pub, credentialId, aaguid }) {
-    const key = await keyOf({ pub, credentialId });
+    const key = { kid: await kid(pub), alg: "es256", kind: "passkey", pub: b64(pub), credential_id: b64(credentialId) };
     return aaguid ? { key, aaguid } : { key };
   }
   function genesis({ directory: directory2, recovery: recovery2, at, signer }) {
@@ -286,26 +283,17 @@
     return "per_" + hex(await sha256(utf8(jcs(genesisEntry))));
   }
   async function walk(entries) {
-    const { error, state, spoiled } = await follow(entries);
-    if (error) return { error };
-    return spoiled === void 0 ? { state } : { error: { index: spoiled, reason: "wrong_signer" } };
-  }
-  async function follow(entries) {
     if (!Array.isArray(entries) || entries.length === 0) return { error: { index: 0, reason: "empty" } };
     let state;
-    let spoiled;
     for (const [index, entry] of entries.entries()) {
       try {
-        const by = index > 0 && listed(state, entry?.signer)?.kind;
         state = index === 0 ? await begin(entry) : await extend(state, entry);
-        if (entry.kind === "recover") spoiled = void 0;
-        else if (by === "device") spoiled = index;
       } catch (error) {
         if (error instanceof Refusal) return { error: { index, ...error.toJSON() } };
         throw error;
       }
     }
-    return { state, spoiled };
+    return { state };
   }
   async function extend(state, map) {
     const entry = await read(map);
@@ -356,8 +344,7 @@
     const sig = entry.sig;
     let ok = false;
     if (signer?.recovery && sig instanceof Uint8Array) ok = await ed25519(entry.map, sig, signer.recovery);
-    else if (signer?.key?.alg === "ed25519" && sig instanceof Uint8Array) ok = await ed25519(entry.map, sig, unb64(signer.key.pub, KEY_BYTES));
-    else if (signer?.key?.alg === "es256" && sig && !(sig instanceof Uint8Array)) {
+    else if (signer?.key && sig && !(sig instanceof Uint8Array)) {
       const { origin, host } = directoryOrigin(directory2);
       ok = await verifyAssertion(sig, unb64(signer.key.pub, POINT_BYTES), await challenge(entry.map), origin, host) === "ok";
     }
@@ -406,7 +393,7 @@
       recovery(map);
     } else if (kind === "add_key") {
       if (!await decodeKey(map.key)) invalid("key");
-      if (Object.hasOwn(map, "aaguid") && !(map.key.kind === "passkey" && typeof map.aaguid === "string" && AAGUID.test(map.aaguid))) invalid("aaguid");
+      if (Object.hasOwn(map, "aaguid") && !(typeof map.aaguid === "string" && AAGUID.test(map.aaguid))) invalid("aaguid");
     } else if (kind === "remove_key") {
       check(map, "kid", isDigest);
     } else if (kind === "recover") {
@@ -428,23 +415,15 @@
     for (const key of list) if (!await decodeKey(key)) invalid("keys");
   }
   async function decodeKey(map) {
-    if (!isObject(map)) return false;
+    if (!isObject(map) || map.alg !== "es256" || map.kind !== "passkey") return false;
     try {
-      if (map.alg === "ed25519" && map.kind === "device") {
-        fields(map, ["kid", "alg", "kind", "pub"]);
-        const pub = unb64(map.pub, KEY_BYTES);
-        return pub !== null && map.kid === await kid(pub);
-      }
-      if (map.alg === "es256" && map.kind === "passkey") {
-        fields(map, ["kid", "alg", "kind", "pub", "credential_id"]);
-        const pub = unb64(map.pub, POINT_BYTES);
-        return pub !== null && pub[0] === 4 && unb64(map.credential_id, 1, MAX_CREDENTIAL_ID_BYTES) !== null && map.kid === await kid(pub);
-      }
+      fields(map, ["kid", "alg", "kind", "pub", "credential_id"]);
     } catch (error) {
       if (error instanceof Refusal) return false;
       throw error;
     }
-    return false;
+    const pub = unb64(map.pub, POINT_BYTES);
+    return pub !== null && pub[0] === 4 && unb64(map.credential_id, 1, MAX_CREDENTIAL_ID_BYTES) !== null && map.kid === await kid(pub);
   }
   function signature(sig) {
     if (typeof sig === "string") return unb64(sig, SIGNATURE_BYTES) ?? invalid("sig");
@@ -583,15 +562,12 @@
     };
   }
 
-  // pages/device.js
-  var device_exports = {};
-  __export(device_exports, {
-    goToDevice: () => goToDevice,
-    isOver: () => isOver,
-    readDevice: () => readDevice,
+  // pages/app.js
+  var app_exports = {};
+  __export(app_exports, {
+    readApp: () => readApp,
     run: () => run,
-    showWayToApp: () => showWayToApp,
-    signedFor: () => signedFor
+    saysWho: () => saysWho
   });
 
   // sign_in.js
@@ -599,7 +575,7 @@
   var CHALLENGE_BYTES = 32;
   var MAX_FRAGMENT_BYTES = 32768;
   var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at"];
-  var BY_PURPOSE = { sign_in: ["return"], confirm: ["return", "subject"], let_in: ["kid"] };
+  var BY_PURPOSE = { sign_in: ["return"], confirm: ["return", "subject"], let_in: ["kid", "attempt"] };
   var OPTIONAL = { sign_in: [], confirm: ["record", "title"], let_in: ["removed"] };
   var MAX_TITLE_BYTES = 255;
   function readRequest(map) {
@@ -613,6 +589,7 @@
     check(map, "expires_at", isMs);
     if (map.purpose === "let_in") {
       check(map, "kid", isDigest);
+      binary(map, "attempt", CHALLENGE_BYTES);
       if (Object.hasOwn(map, "removed")) check(map, "removed", (value) => value === true);
       return map;
     }
@@ -680,99 +657,27 @@
   var native_sign_in_default = { limits: { attempt_ms: 6e5, clock_ms: 3e5, kept_ms: 864e5, attempt_bytes: 32 }, scheme: "works.cyfr.prism" };
 
   // native_sign_in.js
-  var PROTOCOL3 = "cyfr-native-sign-in/v2";
-  var VERSION = 2;
-  var ATTEMPT_BYTES = 32;
-  var KEY_BYTES2 = 32;
-  var FIELDS = ["v", "attempt", "key", "expires_at"];
+  var PROTOCOL3 = "cyfr-native-sign-in/v3";
+  var VERSION = 3;
+  var FIELDS = ["v", "attempt", "expires_at"];
   var LONGEST_MS = native_sign_in_default.limits.attempt_ms + native_sign_in_default.limits.clock_ms;
   function endsInTime(expiresAt, now) {
     if (!(expiresAt - now <= LONGEST_MS)) refuse("ends_too_late");
   }
-  async function readRequest2(map, now) {
+  function readRequest2(map, now) {
     if (!isObject(map)) invalid("request");
-    fields(map, FIELDS, ["known"]);
+    fields(map, FIELDS);
     check(map, "v", (v) => v === VERSION);
-    binary(map, "attempt", ATTEMPT_BYTES);
-    const device = await keyOf({ pub: binary(map, "key", KEY_BYTES2) });
+    binary(map, "attempt", native_sign_in_default.limits.attempt_bytes);
     check(map, "expires_at", isMs);
-    if (Object.hasOwn(map, "known")) check(map, "known", isDigest);
     endsInTime(map.expires_at, now);
-    return { attempt: map.attempt, device, expiresAt: map.expires_at, known: map.known };
+    return { attempt: map.attempt, expiresAt: map.expires_at };
   }
-  var asked = ({ attempt: attempt2, device: { kid: kid2 } }) => sha256(utf8(jcs({ protocol: PROTOCOL3, attempt: attempt2, kid: kid2 })));
+  var asked = ({ attempt: attempt2 }) => sha256(utf8(jcs({ protocol: PROTOCOL3, attempt: attempt2 })));
   var back = (place) => `${native_sign_in_default.scheme}:/account/${place}`;
-  var doneLink = ({ attempt: attempt2 }, signed3) => back(`done?attempt=${attempt2}&signed=${fragment(signed3)}`);
+  var doneLink = (answer2) => back(`done?answer=${fragment(answer2)}`);
+  var letInLink = (answer2) => back(`let-in?answer=${fragment(answer2)}`);
   var noneLink = ({ attempt: attempt2 }) => back(`none?attempt=${attempt2}`);
-
-  // remembered.js
-  var KEY = "cyfr-account";
-  function remembered(storage2) {
-    const read2 = () => {
-      try {
-        return JSON.parse(storage2.getItem(KEY)) ?? {};
-      } catch (_error) {
-        return {};
-      }
-    };
-    const writes = ({ identifier: identifier2, key: { credential_id } }, more = {}) => {
-      try {
-        storage2.setItem(KEY, JSON.stringify({ identifier: identifier2, key: { credential_id }, ...more }));
-      } catch (_error) {
-      }
-    };
-    const drop = () => {
-      try {
-        storage2.removeItem(KEY);
-      } catch (_error) {
-      }
-    };
-    return {
-      /** The account `identifier` was signed in to with its passkey `key`. */
-      keep(account) {
-        const { identifier: identifier2, asked: asked2 } = read2();
-        writes(account, identifier2 === account.identifier && asked2 !== void 0 ? { asked: asked2 } : {});
-      },
-      /** Whoever is of `account`, signed in with its passkey, answered for the recovery code that was made at `at`. */
-      answers: (account, at) => writes(account, { asked: at }),
-      /** Whether who is of the account `identifier` answered here for the recovery code that was made at `at`. */
-      answered(identifier2, at) {
-        const held = read2();
-        return held.identifier === identifier2 && held.asked === at;
-      },
-      /** The next page to ask is to ask for `key` of the account `identifier`, in place of whoever was here: but for one of that account that was used here. */
-      expects(account) {
-        const { identifier: identifier2, expected } = read2();
-        if (identifier2 !== account.identifier || expected) writes(account, { expected: true });
-      },
-      /** `{identifier, key: {credential_id}}`, or null. One that is only expected is answered once. */
-      account() {
-        try {
-          const { identifier: identifier2, key: { credential_id }, expected } = JSON.parse(storage2.getItem(KEY));
-          if (expected) storage2.removeItem(KEY);
-          return isIdentifier(identifier2) && unb64(credential_id, 1, 1023) ? { identifier: identifier2, key: { credential_id } } : null;
-        } catch (_error) {
-          return null;
-        }
-      },
-      /** The account `identifier` lists `keys` by now, and `added` is the one of them that was added here, or null: where nobody is remembered any more that is the one to ask for. */
-      follows(identifier2, keys2, added) {
-        const { identifier: whose, key } = read2();
-        const isListed = key?.credential_id !== void 0 && keys2.some(({ credential_id }) => credential_id === key.credential_id);
-        if (whose === identifier2 && !isListed) drop();
-        if (added && read2().identifier === void 0) writes({ identifier: identifier2, key: added });
-      },
-      /** The passkey `key` of the account `identifier` is asked for no more. Whatever else is here by now stays. */
-      forget({ identifier: identifier2, key }) {
-        const held = read2();
-        if (held.identifier === identifier2 && held.key?.credential_id === key.credential_id) drop();
-      },
-      /** Whoever is here now is of the account `identifier`: what is remembered of another goes. */
-      leaves(identifier2) {
-        if (read2().identifier !== identifier2) drop();
-      }
-    };
-  }
 
   // registry.js
   var PROTOCOL4 = "cyfr-registry-request/v2";
@@ -1073,12 +978,10 @@
       /**
        * The account's log read from its genesis, page by page, and walked:
        * `{state, entries}`. Throws `gone` for a tombstoned account,
-       * `not_found` for one the directory does not hold, `spoiled` for one that
-       * a device's key changed, which who is `mending` it is given with
-       * `spoiled`, and the walk's refusal for a log that does not verify or does
-       * not reach its head.
+       * `not_found` for one the directory does not hold, and the walk's refusal for
+       * a log that does not verify or does not reach its head.
        */
-      async read(identifier2, { mending = false } = {}) {
+      async read(identifier2) {
         const entries = [];
         let after = -1;
         for (let pages = 0; pages < MAX_PAGES; pages++) {
@@ -1089,11 +992,10 @@
           if (status !== 200 || !isObject(json) || json.identifier !== identifier2 || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page");
           entries.push(...json.entries);
           if (json.next === null) {
-            const { error, state, spoiled } = await follow(entries);
+            const { error, state } = await walk(entries);
             if (error) refuse("unverified", error);
-            if (spoiled !== void 0 && !mending) refuse("spoiled");
             if (state.identifier !== identifier2 || state.head !== json.head || state.seq + 1 !== json.length) refuse("invalid_page");
-            return { state, entries, spoiled: spoiled !== void 0 };
+            return { state, entries };
           }
           if (json.next !== after + json.entries.length || json.entries.length === 0) refuse("invalid_page");
           after = json.next;
@@ -1161,7 +1063,7 @@
     too_large: "This link does not work here.",
     invalid_fragment: "This link does not work here.",
     bad_link: "This link does not work here.",
-    sign_in_over: "This sign-in timed out. Start it again in the CYFR app.",
+    over_in_app: "This timed out. Start again in the CYFR app.",
     ends_too_late: "The CYFR app did not just make this link. Start again in the app. If you did not start there, close this page.",
     no_request: "The CYFR app opens this page when you sign in there.",
     bad_config: "This page is not set up correctly. Try again later.",
@@ -1171,7 +1073,6 @@
     code_of_none: "No account was found for this recovery code. If you already pressed \u201CI saved it\u201D while getting your @name, go back to \u201CGet your @name\u201D in that browser to finish; otherwise start again.",
     no_account: "That passkey does not belong to an account here.",
     unverified: "This account cannot be used here: its list of keys does not check out.",
-    spoiled: "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
     unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
     not_proven: "That passkey could not be checked. Try again.",
     name_taken: "That name is taken. Choose another.",
@@ -1211,7 +1112,6 @@
     if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN;
     if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait);
     if (error instanceof Refusal && MALFORMED.includes(error.reason)) return WORDS.bad_link;
-    if (error instanceof Refusal && error.reason === "passkey_gone") return `The passkey this browser knew for ${error.detail.name} is no longer on that account. Press \u201CUse your passkey\u201D again, and choose the one you use now.`;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
     if (error?.name === "InvalidStateError") return WORDS.already_held;
@@ -1310,7 +1210,7 @@
     element2.tabIndex = -1;
     element2.focus();
   }
-  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.` }) {
+  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every computer it let in. On those of your own, sign in again with another passkey.` }) {
     const made = (word, press) => {
       const button = doc.createElement("button");
       button.type = "button";
@@ -1454,7 +1354,7 @@
     const { state, entries } = await dir.read(picked.identifier).catch((error) => {
       throw error.reason === "not_found" && !own ? new Refusal("no_such_account") : error;
     });
-    const passkey = state.keys.find((key) => key.kind === "passkey" && key.credential_id === b64(picked.credentialId));
+    const passkey = state.keys.find(({ credential_id }) => credential_id === b64(picked.credentialId));
     if (!passkey) refuse("unknown_passkey");
     const { origin, host } = directoryOrigin(dir.url);
     if (await verifyAssertion(proofOf(picked), unb64(passkey.pub, 65), asked2, origin, host) !== "ok") refuse("not_proven");
@@ -1462,19 +1362,19 @@
   }
   function untilOver(doc, env2, expiresAt, ends) {
     let over = false;
-    const isOver2 = () => {
+    const isOver = () => {
       if (!over && env2.now() >= expiresAt) {
         over = true;
         ends();
       }
       return over;
     };
-    const waits = () => isOver2() || env2.after(Math.min(expiresAt - env2.now(), LONGEST_TIMER_MS), waits);
-    doc.addEventListener("visibilitychange", isOver2);
+    const waits = () => isOver() || env2.after(Math.min(expiresAt - env2.now(), LONGEST_TIMER_MS), waits);
+    doc.addEventListener("visibilitychange", isOver);
     waits();
-    return isOver2;
+    return isOver;
   }
-  function endsForApp(doc, env2, own, { expiresAt, none }) {
+  function endsForApp(doc, env2, own, { expiresAt, none, over = "over" }) {
     const back2 = $(doc, "return");
     let link2;
     const ends = (section, leads) => {
@@ -1485,15 +1385,15 @@
       back2.disabled = false;
       only(doc, section);
     };
-    const isOver2 = untilOver(doc, env2, expiresAt, () => ends(link2 === void 0 ? "over" : "handed", none));
+    const isOver = untilOver(doc, env2, expiresAt, () => ends(link2 === void 0 ? over : "handed", none));
     back2.addEventListener("click", () => {
-      isOver2();
+      isOver();
       env2.navigate(link2);
     });
     return {
-      isOver: isOver2,
+      isOver,
       hands(signed3) {
-        if (isOver2()) return;
+        if (isOver()) return;
         ends("signed", signed3);
         env2.navigate(signed3);
       }
@@ -1518,7 +1418,6 @@
     if (env2.now() >= request.expires_at) refuse("timed_out");
     return sent({ ...request, sig: Object.fromEntries(Object.entries(proofOf(made)).map(([part, bytes2]) => [part, b64(bytes2)])) });
   }
-  var deviceAdded = (env2, session, device) => signedByPasskey(env2, session, next(session.state, "add_key", { key: device }, { at: env2.now(), signer: session.passkey.kid }));
   async function shownName(place, identifier2) {
     const found = await place.registry.nameOf(identifier2);
     if (found.answer) return `@${found.answer.handle}`;
@@ -1533,7 +1432,7 @@
   async function newPasskey(env2, identifier2, name, exclude = []) {
     return passkeyAdded(await env2.passkeys.create({ userId: userId(identifier2), name, challenge: env2.random(32), exclude }));
   }
-  var listedPasskeys = ({ keys: keys2 }) => keys2.filter(({ kind }) => kind === "passkey").map(({ credential_id }) => unb64(credential_id, 1, 1023));
+  var listedPasskeys = ({ keys: keys2 }) => keys2.map(({ credential_id }) => unb64(credential_id, 1, 1023));
   async function appendOnce(dir, identifier2, entry, retry, refused2 = () => {
   }) {
     if (retry) {
@@ -1579,72 +1478,35 @@
   }
   function listing({ state, entries }, current2 = null) {
     const added = addedAt(entries);
-    const keys2 = state.keys.map(({ kid: kid2, kind }) => {
-      const key = { kid: kid2, kind, ...added.get(kid2), current: kid2 === current2 };
+    const keys2 = state.keys.map(({ kid: kid2 }) => {
+      const key = { kid: kid2, ...added.get(kid2), current: kid2 === current2 };
       return { ...key, label: keyLabel(key) };
     });
     const labels = toldApart(keys2, ({ label }) => label, ({ kid: kid2 }) => shortCode(kid2));
     return keys2.map((key, at) => ({ ...key, label: labels[at] }));
   }
-  function keyLabel({ kid: kid2, kind, maker, at, current: current2 }, locale = void 0) {
-    const what = kind === "device" ? `Device ${shortCode(kid2)}` : maker ? `${maker} passkey` : "Passkey";
-    return `${what}${current2 ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`;
+  function keyLabel({ maker, at, current: current2 }, locale = void 0) {
+    return `${maker ? `${maker} passkey` : "Passkey"}${current2 ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`;
   }
 
-  // pages/device.js
-  var NAME_MS = 1e3;
-  var FIRST = "First: who you are.";
-  var second = (whose) => `Once more: this lets the CYFR app into the account ${whose}.`;
-  async function readDevice(text, now) {
+  // pages/app.js
+  function readApp(text, now) {
     if (text === "") refuse("no_request");
     try {
-      return await readRequest2(parseFragment(text), now);
+      return readRequest2(parseFragment(text), now);
     } catch (error) {
       return refuse(error.reason === "ends_too_late" ? "ends_too_late" : "bad_link");
     }
   }
-  var goToDevice = (env2, text) => env2.navigate(`device#${text}`);
-  function showWayToApp(doc, request) {
-    const again = $(doc, "start-again");
-    again.textContent = "Return to the CYFR app";
-    again.setAttribute("href", noneLink(request));
-    again.hidden = false;
-  }
-  var isOver = (request, now) => now >= request.expiresAt;
-  async function sessionOf(place, { identifier: identifier2, key }) {
-    const { state } = await place.directory.read(identifier2);
-    const passkey = state.keys.find((listed3) => listed3.kind === "passkey" && listed3.credential_id === key.credential_id);
-    return passkey ? { identifier: identifier2, state, passkey } : refuse("unknown_passkey");
-  }
-  async function signedFor(env2, place, request, own, { asks: asks2 = () => {
-  }, named: named2 = ({ identifier: identifier2 }) => identifier2 } = {}) {
-    const inTime = () => {
-      if (isOver(request, env2.now())) refuse("sign_in_over");
-    };
-    const lists = ({ state }) => state.keys.some(({ kind, kid: kid2 }) => kind === "device" && [request.device.kid, request.known].includes(kid2));
-    inTime();
-    let session = own && await sessionOf(place, own);
-    if (session === null || lists(session)) {
-      if (session === null) asks2(FIRST);
-      session = await namedByPasskey(env2, place.directory, own, await asked(request));
-      const { identifier: identifier2 } = session;
-      inTime();
-      const whose = await named2({ identifier: identifier2, key: session.passkey });
-      inTime();
-      if (lists(session)) return { proof: answer({ challenge: request.attempt }, session.answer) };
-      asks2(second(whose));
-    }
-    const entry = await deviceAdded(env2, session, request.device);
-    inTime();
-    return { account: session.identifier, entry };
-  }
+  var saysWho = (request, made) => doneLink(answer({ challenge: request.attempt }, made));
   async function run(doc, env2) {
+    const text = env2.location.hash.slice(1);
     let request;
     let place;
     let app = null;
     try {
-      request = await readDevice(env2.location.hash.slice(1), env2.now());
-      app = endsForApp(doc, env2, "device", { expiresAt: request.expiresAt, none: noneLink(request) });
+      request = readApp(text, env2.now());
+      app = endsForApp(doc, env2, "app", { expiresAt: request.expiresAt, none: noneLink(request) });
       place = await here(env2);
     } catch (error) {
       if (app?.isOver()) return;
@@ -1652,171 +1514,23 @@
       only(doc, "refused");
       return;
     }
-    for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env2.location.hash.slice(1)}`);
-    const memory = remembered(env2.storage);
-    let own = memory.account();
-    const shows = async () => {
-      if (own) {
-        const { identifier: identifier2 } = own;
-        const says = (called2) => own?.identifier === identifier2 && ($(doc, "who-name").textContent = accountSaid({ identifier: identifier2, called: called2 }));
-        const name = shownName(place, identifier2).catch(() => identifier2);
-        says(await Promise.race([name, new Promise((over) => setTimeout(over, NAME_MS, identifier2))]));
-        name.then(says);
-      }
-      for (const id of ["who", "other-way"]) $(doc, id).hidden = own === null;
-      $(doc, "new-way").hidden = own !== null;
-      $(doc, "phone-way").hidden = own !== null;
-    };
-    const forgets = () => {
-      if (own) memory.forget(own);
-      own = null;
-      return shows();
-    };
-    await shows();
     if (app.isOver()) return;
+    for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#app=${text}`);
     only(doc, "ask");
-    $(doc, "other").addEventListener("click", async () => {
-      say(doc, "ask-error", "");
-      await forgets();
-      focusOn($(doc, "ask-title"));
-    });
     const use = $(doc, "use-passkey");
     use.addEventListener(
       "click",
       () => attempt(doc, use, "ask-error", async () => {
+        if (app.isOver()) return;
         try {
-          const signed3 = await signedFor(env2, place, request, own, {
-            asks: (what) => say(doc, "touch", what),
-            async named(account) {
-              own = account;
-              memory.keep(account);
-              await shows();
-              return $(doc, "who-name").textContent;
-            }
-          });
-          memory.keep(own);
-          app.hands(doneLink(request, signed3));
-        } catch (error) {
+          const { identifier: identifier2, answer: made } = await namedByPasskey(env2, place.directory, null, await asked(request));
+          app.hands(saysWho(request, made));
           if (app.isOver()) return;
-          if (own && error.reason === "unknown_passkey") {
-            const name = $(doc, "who-name").textContent;
-            await forgets();
-            refuse("passkey_gone", { name });
-          }
-          await shows();
-          throw saidOnWays(doc, error);
-        } finally {
-          say(doc, "touch", "");
-        }
-      })
-    );
-  }
-
-  // pages/devices.js
-  var devices_exports = {};
-  __export(devices_exports, {
-    CODE_ASKED_MS: () => CODE_ASKED_MS,
-    addition: () => addition,
-    run: () => run2
-  });
-  var CODE_ASKED_MS = 7 * 24 * 60 * 60 * 1e3;
-  var codeMade = (entries) => entries.findLast(({ kind }) => ["genesis", "recover", "add_recovery"].includes(kind)).at;
-  async function addition(env2, session, name, made = () => {
-  }) {
-    const own = await newPasskey(env2, session.identifier, name, listedPasskeys(session.state));
-    const entry = next(session.state, "add_key", own, { at: env2.now(), signer: session.passkey.kid });
-    made();
-    try {
-      return await signedByPasskey(env2, session, entry);
-    } catch (_error) {
-      return refuse("made_not_added");
-    }
-  }
-  async function run2(doc, env2) {
-    let place;
-    try {
-      place = await here(env2);
-    } catch (error) {
-      say(doc, "refused-text", words(error));
-      only(doc, "refused");
-      return;
-    }
-    only(doc, "ask");
-    let session = null;
-    let kept = null;
-    const removals = /* @__PURE__ */ new Map();
-    const note = () => say(doc, "add-note", kept ? "Press Add a passkey again to add the one you made." : "");
-    const act = (button, action) => attempt(doc, button, "list-error", async () => {
-      try {
-        await action();
-      } catch (error) {
-        if (error.reason !== "unknown_passkey") throw error;
-        session = null;
-        kept = null;
-        removals.clear();
-        for (const id of ["code-kept", "code-lost"]) $(doc, id).hidden = true;
-        only(doc, "ask");
-        tell(doc, "ask-error", error);
-      }
-    }).then(note);
-    const remove = (button, kid2) => act(button, async () => {
-      if (!removals.has(kid2)) removals.set(kid2, removing(env2, place, session, kid2));
-      session = { ...session, ...await removals.get(kid2)() };
-      draw();
-      say(doc, "removed-note", "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account. If you have it too, use it and press Replace everything.");
-      $(doc, "removed-way").hidden = false;
-    });
-    const draw = () => {
-      const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)));
-      showRows(doc, rows);
-      const at = codeMade(session.entries);
-      $(doc, "code-question").hidden = env2.now() - at < CODE_ASKED_MS || memory.answered(session.identifier, at);
-      say(doc, "removed-note", "");
-      $(doc, "removed-way").hidden = true;
-      only(doc, "list");
-    };
-    const memory = remembered(env2.storage);
-    for (const [id, says] of [["code-yes", "code-kept"], ["code-no", "code-lost"]]) {
-      $(doc, id).addEventListener("click", () => {
-        memory.answers({ identifier: session.identifier, key: session.passkey }, codeMade(session.entries));
-        $(doc, "code-question").hidden = true;
-        $(doc, says).hidden = false;
-        focusOn($(doc, says));
-      });
-    }
-    const add = $(doc, "add-passkey");
-    add.addEventListener(
-      "click",
-      () => act(add, async () => {
-        const retry = kept !== null;
-        if (!retry) {
-          session = { ...session, ...await stillListed(place, session) };
-          const confirms = () => say(doc, "add-note", "Now confirm with the passkey in use.");
-          const name = await shownName(place, session.identifier).catch(() => session.identifier);
-          kept = await addition(env2, session, name, confirms);
-        }
-        let read2;
-        try {
-          read2 = await appendOnce(place.directory, session.identifier, kept, retry, () => kept = null);
+          const called2 = await shownName(place, identifier2).catch(() => identifier2);
+          say(doc, "whose", `You are ${accountSaid({ identifier: identifier2, called: called2 })}.`);
         } catch (error) {
-          if (kept === null) refuse("made_not_added");
-          throw error;
+          if (!app.isOver()) throw saidOnWays(doc, error);
         }
-        kept = null;
-        session = { ...session, ...read2 };
-        draw();
-      })
-    );
-    const open = $(doc, "open");
-    open.addEventListener(
-      "click",
-      () => attempt(doc, open, "ask-error", async () => {
-        session = await namedByPasskey(env2, place.directory);
-        draw();
-        const { identifier: identifier2 } = session;
-        say(doc, "whose", "");
-        shownName(place, identifier2).then((name) => session?.identifier === identifier2 && say(doc, "whose", name), () => {
-        });
       })
     );
   }
@@ -1825,7 +1539,7 @@
   var new_exports = {};
   __export(new_exports, {
     Creation: () => Creation,
-    run: () => run4
+    run: () => run3
   });
 
   // recovery_code.js
@@ -1924,33 +1638,28 @@
     return { identifier: read2.identifier, key: await recoveryKey(fromB64url(read2.secret)) };
   }
 
-  // pages/sign.js
-  var sign_exports = {};
-  __export(sign_exports, {
-    goBack: () => goBack,
-    readSigned: () => readSigned,
-    run: () => run3,
-    showAsked: () => showAsked,
-    sign: () => sign
-  });
-
   // pages/let_in.js
   var BY_LINK = /^http:\/\/h-[a-z2-7]{22}([a-z2-7]{4})\.localhost(?::\d+)?$/;
-  var letInLink = (signed3) => back(`let-in?answer=${fragment(signed3)}`);
   var calledHome = (audience) => {
     const [, end] = BY_LINK.exec(audience) ?? [];
     return end ? `${end}, by private link` : audience;
   };
-  async function letsIn(doc, env2, request) {
+  function showLetIn(doc, id, request) {
+    $(doc, id).textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?";
+    $(doc, `${id}-facts`).replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)));
+    $(doc, `${id}-by`).textContent = "The CYFR app shows the same code. This computer can then read and do everything as you there, until you remove it.";
+  }
+  async function letInBy(env2, request, own = null) {
+    const made = await answeredBy(env2, await digest(request), own);
+    return made.identifier ? letInLink(answer(request, made)) : refuse("no_account");
+  }
+  function letsIn(doc, env2, request) {
     endsInTime(request.expires_at, env2.now());
-    const app = endsForApp(doc, env2, "sign", { expiresAt: request.expires_at, none: noneLink({ attempt: request.challenge }) });
+    const app = endsForApp(doc, env2, "sign", { expiresAt: request.expires_at, none: noneLink(request) });
     if (app.isOver()) return;
-    $(doc, "what").textContent = request.removed ? "Let this removed computer back in?" : "Let this computer in?";
-    $(doc, "what-facts").replaceChildren(...[["CYFR", [calledHome(request.audience)]], ["Code", [shortCode(request.kid)]]].flatMap((fact) => factRow(doc, fact)));
-    $(doc, "what-by").textContent = "It can then read and do everything as you there, until you remove it.";
+    showLetIn(doc, "what", request);
     $(doc, "care").hidden = false;
-    $(doc, "recover-way").hidden = true;
-    showWays(doc, false);
+    showWays(doc, !request.removed);
     only(doc, "ask");
     const button = $(doc, "use-passkey");
     button.addEventListener(
@@ -1958,17 +1667,59 @@
       () => attempt(doc, button, "ask-error", async () => {
         if (app.isOver()) return;
         try {
-          const made = await answeredBy(env2, await digest(request));
-          if (!made.identifier) refuse("no_account");
-          app.hands(letInLink(answer(request, made)));
+          app.hands(await letInBy(env2, request));
         } catch (error) {
-          if (!app.isOver()) throw error;
+          if (!app.isOver()) throw saidOnWays(doc, error);
         }
       })
     );
   }
 
+  // pages/for_app.js
+  function forApp(params, now) {
+    const text = params.get("app");
+    if (text !== null) {
+      const request2 = readApp(text, now);
+      return {
+        page: `app#${text}`,
+        expiresAt: request2.expiresAt,
+        none: noneLink(request2),
+        shows: (doc, id) => $(doc, id).textContent = "Sign in to the CYFR app",
+        answers: async (env2, made) => saysWho(request2, await answeredBy(env2, await asked(request2), made))
+      };
+    }
+    const signs = params.get("request");
+    const request = signs && readRequest(parseFragment(signs));
+    if (request?.purpose !== "let_in") return null;
+    endsInTime(request.expires_at, now);
+    return {
+      page: `sign#${signs}`,
+      expiresAt: request.expires_at,
+      none: noneLink(request),
+      shows: (doc, id) => showLetIn(doc, id, request),
+      answers: (env2, made) => letInBy(env2, request, made)
+    };
+  }
+  function goesToApp(doc, env2, { page, expiresAt, none }, over) {
+    $(doc, "care").hidden = false;
+    return endsForApp(doc, env2, page.split("#")[0], { expiresAt, none, over });
+  }
+  function showWayToApp(doc, { none }) {
+    const again = $(doc, "start-again");
+    again.textContent = "Return to the CYFR app";
+    again.setAttribute("href", none);
+    again.hidden = false;
+  }
+
   // pages/sign.js
+  var sign_exports = {};
+  __export(sign_exports, {
+    goBack: () => goBack,
+    readSigned: () => readSigned,
+    run: () => run2,
+    showAsked: () => showAsked,
+    sign: () => sign
+  });
   function showAsked(doc, id, request, change) {
     $(doc, id).textContent = change ? change.what : `Sign in to ${request.audience}`;
     $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
@@ -1995,11 +1746,13 @@
     if (!assertion.identifier) refuse("no_account");
     return `${request.return}#${fragment(answer(request, assertion))}`;
   }
-  async function run3(doc, env2) {
+  async function run2(doc, env2) {
     let request;
     try {
-      request = readRequest(parseFragment(env2.location.hash.slice(1)));
-      if (request.purpose === "let_in") return await letsIn(doc, env2, request);
+      const text = env2.location.hash.slice(1);
+      request = readRequest(parseFragment(text));
+      for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#request=${text}`);
+      if (request.purpose === "let_in") return letsIn(doc, env2, request);
       current(request, env2.now());
       showAsked(doc, "what", request, await named(request));
     } catch (error) {
@@ -2007,11 +1760,9 @@
       only(doc, "refused");
       return;
     }
-    $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
-    $(doc, "new-link").setAttribute("href", `new#request=${env2.location.hash.slice(1)}`);
     showWays(doc, request.purpose === "sign_in");
     only(doc, "ask");
-    const isOver2 = untilOver(doc, env2, request.expires_at, () => {
+    const isOver = untilOver(doc, env2, request.expires_at, () => {
       tell(doc, "refused-text", new Refusal("expired", { request }));
       only(doc, "refused");
     });
@@ -2022,7 +1773,7 @@
         try {
           await goBack(request, env2, () => sign(request, env2));
         } catch (error) {
-          if (!isOver2()) throw saidOnWays(doc, error);
+          if (!isOver()) throw saidOnWays(doc, error);
         }
       })
     );
@@ -2328,15 +2079,14 @@
       return { bytes: await signWith2(request, this.key), expires_at: request.expires_at };
     }
   };
-  async function run4(doc, env2) {
+  async function run3(doc, env2) {
     const params = new URLSearchParams(env2.location.hash.slice(1));
-    const device = params.get("device");
     let app = null;
     let request = null;
     let creation;
     try {
-      if (device !== null) app = await readDevice(device, env2.now());
-      if (params.get("request")) request = readRequest(parseFragment(params.get("request")));
+      app = forApp(params, env2.now());
+      if (!app && params.get("request")) request = readRequest(parseFragment(params.get("request")));
       if (request && request.purpose !== "sign_in") refuse("bad_link");
       creation = await Creation.open(env2);
     } catch (error) {
@@ -2364,19 +2114,23 @@
       showAsked(doc, "return-what", request);
       $(doc, "continue").textContent = `Open ${request.audience}`;
     }
+    if (app) {
+      app.shows(doc, "return-what");
+      $(doc, "continue").textContent = "Use your passkey";
+    }
     let isReturnOver = () => false;
+    let hands;
     const finish = () => {
       const account = { ...creation.made(), called: `@${creation.attempt.name}` };
-      remembered(env2.storage).keep(account);
-      if (app && !isOver(app, env2.now())) return goToDevice(env2, device);
-      env2.readdress(request ? `sign#${params.get("request")}` : "devices");
+      env2.readdress(app ? app.page : request ? `sign#${params.get("request")}` : "passkeys");
       const ends = (section) => {
         showAccount(doc, section, account);
         only(doc, section);
       };
       if (app) {
-        showWayToApp(doc, app);
-        return ends("done-late");
+        for (const section of ["done-return", "done-late"]) showAccount(doc, section, account);
+        ({ isOver: isReturnOver, hands } = goesToApp(doc, env2, app, "done-late"));
+        return isReturnOver() || only(doc, "done-return");
       }
       if (!request) return ends("done");
       isReturnOver = untilOver(doc, env2, request.expires_at, () => {
@@ -2491,10 +2245,144 @@
       "click",
       () => attempt(doc, go, "return-error", async () => {
         try {
-          await goBack(request, env2, () => sign(request, env2, creation.made()));
+          if (app) hands(await app.answers(env2, creation.made()));
+          else await goBack(request, env2, () => sign(request, env2, creation.made()));
         } catch (error) {
           if (!isReturnOver()) throw error;
         }
+      })
+    );
+  }
+
+  // pages/passkeys.js
+  var passkeys_exports = {};
+  __export(passkeys_exports, {
+    CODE_ASKED_MS: () => CODE_ASKED_MS,
+    addition: () => addition,
+    run: () => run4
+  });
+
+  // code_asked.js
+  var KEY = "cyfr-code-asked";
+  function codeAsked(storage2) {
+    return {
+      /** Who is of the account `identifier` answered for the recovery code that was made at `at`. */
+      answers(identifier2, at) {
+        try {
+          storage2.setItem(KEY, JSON.stringify([identifier2, at]));
+        } catch (_error) {
+        }
+      },
+      /** Whether who is of the account `identifier` answered here for the recovery code that was made at `at`. */
+      answered(identifier2, at) {
+        try {
+          return storage2.getItem(KEY) === JSON.stringify([identifier2, at]);
+        } catch (_error) {
+          return false;
+        }
+      }
+    };
+  }
+
+  // pages/passkeys.js
+  var CODE_ASKED_MS = 7 * 24 * 60 * 60 * 1e3;
+  var codeMade = (entries) => entries.findLast(({ kind }) => ["genesis", "recover", "add_recovery"].includes(kind)).at;
+  async function addition(env2, session, name, made = () => {
+  }) {
+    const own = await newPasskey(env2, session.identifier, name, listedPasskeys(session.state));
+    const entry = next(session.state, "add_key", own, { at: env2.now(), signer: session.passkey.kid });
+    made();
+    try {
+      return await signedByPasskey(env2, session, entry);
+    } catch (_error) {
+      return refuse("made_not_added");
+    }
+  }
+  async function run4(doc, env2) {
+    let place;
+    try {
+      place = await here(env2);
+    } catch (error) {
+      say(doc, "refused-text", words(error));
+      only(doc, "refused");
+      return;
+    }
+    only(doc, "ask");
+    let session = null;
+    let kept = null;
+    const removals = /* @__PURE__ */ new Map();
+    const note = () => say(doc, "add-note", kept ? "Press Add a passkey again to add the one you made." : "");
+    const act = (button, action) => attempt(doc, button, "list-error", async () => {
+      try {
+        await action();
+      } catch (error) {
+        if (error.reason !== "unknown_passkey") throw error;
+        session = null;
+        kept = null;
+        removals.clear();
+        for (const id of ["code-kept", "code-lost"]) $(doc, id).hidden = true;
+        only(doc, "ask");
+        tell(doc, "ask-error", error);
+      }
+    }).then(note);
+    const remove = (button, kid2) => act(button, async () => {
+      if (!removals.has(kid2)) removals.set(kid2, removing(env2, place, session, kid2));
+      session = { ...session, ...await removals.get(kid2)() };
+      draw();
+      say(doc, "removed-note", "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account. If you have it too, use it and press Replace everything.");
+      $(doc, "removed-way").hidden = false;
+    });
+    const draw = () => {
+      const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)));
+      showRows(doc, rows);
+      const at = codeMade(session.entries);
+      $(doc, "code-question").hidden = env2.now() - at < CODE_ASKED_MS || memory.answered(session.identifier, at);
+      say(doc, "removed-note", "");
+      $(doc, "removed-way").hidden = true;
+      only(doc, "list");
+    };
+    const memory = codeAsked(env2.storage);
+    for (const [id, says] of [["code-yes", "code-kept"], ["code-no", "code-lost"]]) {
+      $(doc, id).addEventListener("click", () => {
+        memory.answers(session.identifier, codeMade(session.entries));
+        $(doc, "code-question").hidden = true;
+        $(doc, says).hidden = false;
+        focusOn($(doc, says));
+      });
+    }
+    const add = $(doc, "add-passkey");
+    add.addEventListener(
+      "click",
+      () => act(add, async () => {
+        const retry = kept !== null;
+        if (!retry) {
+          session = { ...session, ...await stillListed(place, session) };
+          const confirms = () => say(doc, "add-note", "Now confirm with the passkey in use.");
+          const name = await shownName(place, session.identifier).catch(() => session.identifier);
+          kept = await addition(env2, session, name, confirms);
+        }
+        let read2;
+        try {
+          read2 = await appendOnce(place.directory, session.identifier, kept, retry, () => kept = null);
+        } catch (error) {
+          if (kept === null) refuse("made_not_added");
+          throw error;
+        }
+        kept = null;
+        session = { ...session, ...read2 };
+        draw();
+      })
+    );
+    const open = $(doc, "open");
+    open.addEventListener(
+      "click",
+      () => attempt(doc, open, "ask-error", async () => {
+        session = await namedByPasskey(env2, place.directory);
+        draw();
+        const { identifier: identifier2 } = session;
+        say(doc, "whose", "");
+        shownName(place, identifier2).then((name) => session?.identifier === identifier2 && say(doc, "whose", name), () => {
+        });
       })
     );
   }
@@ -2656,23 +2544,23 @@
     Recovery: () => Recovery,
     run: () => run6
   });
-  var AGAIN = "Now sign in again on each computer, and confirm with it once for each CYFR. If a computer is gone for good and you have not removed it in your CYFR, do that as soon as you are in.";
+  var AGAIN = "Now use it to sign in again at each CYFR, in each browser and on each computer of yours.";
   var Recovery = class _Recovery {
     /** The account a typed code recovers; throws `not_a_code`, `typo`, `code_replaced` or, where there is none, as before its person finished getting their @name, `code_of_none`. */
     static async open(env2, place, text) {
       const { identifier: identifier2, key } = await readCode(text);
       const recovery2 = new _Recovery(env2, place, identifier2, key);
-      await recovery2.reread({ mending: true }).catch((error) => {
+      await recovery2.reread().catch((error) => {
         throw error.reason === "not_found" ? new Refusal("code_of_none") : error;
       });
       return recovery2;
     }
     constructor(env2, place, identifier2, key) {
-      Object.assign(this, { env: env2, place, identifier: identifier2, key, state: null, entries: null, spoiled: false, pending: null, landed: null, called: null });
+      Object.assign(this, { env: env2, place, identifier: identifier2, key, state: null, entries: null, pending: null, landed: null, called: null });
     }
-    /** The log as it is now, which must still list this code's key: throws `code_replaced`, and `spoiled` unless it is read to be mended. */
-    async reread(mending) {
-      const read2 = await this.place.directory.read(this.identifier, mending);
+    /** The log as it is now, which must still list this code's key: throws `code_replaced`. */
+    async reread() {
+      const read2 = await this.place.directory.read(this.identifier);
       if (!read2.state.recovery.includes(this.key.pubText)) refuse("code_replaced");
       Object.assign(this, read2);
     }
@@ -2681,7 +2569,7 @@
       const last = this.entries.map(({ kind }) => kind).lastIndexOf("recover");
       if (last < 0) return null;
       const [{ keys: keys2 }, ...after] = this.entries.slice(last);
-      return [...keys2, ...after.flatMap(({ kind, key }) => kind === "add_key" ? [key] : [])].filter(({ kind }) => kind === "passkey").length;
+      return keys2.length + after.filter(({ kind }) => kind === "add_key").length;
     }
     /** What a person calls the account (`shownName`), asked until the registry says it: it is its identifier meanwhile, which keeps nobody from their account. */
     async name() {
@@ -2734,7 +2622,7 @@
     }
     /** Every key removed and the new code's `key` the only one: the account starts again from that code. */
     async replace(key) {
-      await this.reread({ mending: true });
+      await this.reread();
       return this.submit(await this.sign("recover", { keys: [], recovery: [key.pubText] }), key);
     }
     sign(kind, own) {
@@ -2761,16 +2649,13 @@
     let request = null;
     let change = null;
     const params = new URLSearchParams(env2.location.hash.slice(1));
-    const device = params.get("device");
     try {
-      if (device !== null) {
-        app = await readDevice(device, env2.now());
-        if (isOver(app, env2.now())) {
-          showWayToApp(doc, app);
-          refuse("sign_in_over");
-        }
+      app = forApp(params, env2.now());
+      if (app && env2.now() >= app.expiresAt) {
+        showWayToApp(doc, app);
+        refuse("over_in_app");
       }
-      if (params.has("request")) {
+      if (!app && params.has("request")) {
         request = readSigned(params.get("request"), env2.now());
         change = await named(request);
       }
@@ -2787,14 +2672,16 @@
       only(doc, "added-late");
       $(doc, "start-again").className = "button primary";
     };
+    let hands;
     const isLate = (app || request) && untilOver(doc, env2, app ? app.expiresAt : request.expires_at, () => {
+      if (hands) return;
       const isLeft = doc.activeElement === $(doc, "have-link");
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true;
       if (app) showWayToApp(doc, app);
       else showWayBack(doc, request);
       if (change) $(doc, "late-says").textContent = "This request timed out. Go back and try again:";
       if (isAdded) return addedLate();
-      const [what, then] = app ? ["The sign-in in the CYFR app", "start again in the app"] : change ? ["This request", "go back and try again"] : ["The sign-in", "go back and sign in again"];
+      const [what, then] = app ? ["What you began in the CYFR app", "start again there"] : change ? ["This request", "go back and try again"] : ["The sign-in", "go back and sign in again"];
       say(doc, "over-note", `${what} timed out. You can still add a passkey here, then ${then}.`);
       $(doc, "start-again").className = "button";
       if (isLeft) focusOn($(doc, "over-note"));
@@ -2807,13 +2694,7 @@
       $(doc, "replace").hidden = is;
       $(doc, "replacing").hidden = !is;
     };
-    const added = () => {
-      const { landed, state } = recovery2;
-      return landed?.kind === "add_key" && state.keys.some(({ kid: kid2 }) => kid2 === landed.key.kid) ? landed.key : null;
-    };
-    const remembers = () => remembered(env2.storage).follows(recovery2.identifier, recovery2.state.keys, added());
     const draw = () => {
-      remembers();
       const rows = listing(recovery2).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "no-keys").hidden = rows.length > 0;
       showRows(doc, rows);
@@ -2823,11 +2704,9 @@
       const says = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
       say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? says : "");
       asksToReplace(false);
-      for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
-      say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");
       only(doc, "account");
     };
-    const goAhead = () => (request || device !== null) && !recovery2.spoiled ? welcome() : draw();
+    const goAhead = () => request || app ? welcome() : draw();
     const retryFirst = () => {
       if (retry.hidden) return false;
       if (!stillWaits(doc, retry, "account-error")) say(doc, "account-error", "Press Try again first.");
@@ -2842,7 +2721,7 @@
         try {
           await action();
         } catch (error) {
-          if (error.reason === "stale_head") await recovery2.reread({ mending: true }).then(draw, () => {
+          if (error.reason === "stale_head") await recovery2.reread().then(draw, () => {
           });
           const unsent = unfinished && (error instanceof Unreachable || error.reason === "rate_limited");
           retry.hidden = !recovery2.pending && !unsent;
@@ -2859,34 +2738,28 @@
       () => retry.hidden ? [button] : [retry, button]
     );
     const act = (button, action) => retryFirst() ? void 0 : submits(button, action);
-    const forgetsOthers = () => app && remembered(env2.storage).leaves(recovery2.identifier);
     const enter = $(doc, "enter-code");
     enter.addEventListener(
       "click",
       () => attempt(doc, enter, "enter-error", async () => {
         recovery2 = await Recovery.open(env2, place, $(doc, "code-input").value);
-        forgetsOthers();
         await goAhead();
         $(doc, "code-input").value = "";
       })
     );
     const welcome = async () => {
-      remembers();
       $(doc, "make-name").textContent = await recovery2.name();
-      if (device !== null) $(doc, "make-what").textContent = "Sign in to the CYFR app";
+      if (app) for (const id of ["make-what", "added-what"]) app.shows(doc, id);
       else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change);
-      $(doc, "have-link").setAttribute("href", request ? `sign#${params.get("request")}` : `device#${device}`);
+      $(doc, "have-link").setAttribute("href", app ? app.page : `sign#${params.get("request")}`);
       only(doc, "make");
     };
-    $(doc, "have-link").addEventListener("click", () => {
-      forgetsOthers();
-      const passkeys2 = recovery2.state.keys.filter(({ kind }) => kind === "passkey");
-      if (app && passkeys2.length === 1) remembered(env2.storage).expects({ identifier: recovery2.identifier, key: passkeys2[0] });
-    });
     const go = $(doc, "continue");
     const goOn = () => attempt(doc, go, "return-error", async () => {
       try {
-        await goBack(request, env2, () => sign(request, env2, { identifier: recovery2.identifier, key: recovery2.landed.key }));
+        const made = { identifier: recovery2.identifier, key: recovery2.landed.key };
+        if (app) hands(await app.answers(env2, made));
+        else await goBack(request, env2, () => sign(request, env2, made));
       } catch (error) {
         if (!isLate()) throw error;
       }
@@ -2896,10 +2769,12 @@
     make.addEventListener("click", async () => {
       await attempt(doc, make, "make-error", () => recovery2.pending ? recovery2.submit() : recovery2.addPasskey());
       if (recovery2.landed?.kind !== "add_key") return;
-      if (app && added()) remembered(env2.storage).keep({ identifier: recovery2.identifier, key: added() });
-      else remembers();
       if (isLate()) return addedLate();
-      if (app) return goToDevice(env2, device);
+      if (app) {
+        env2.readdress(app.page);
+        ({ hands } = goesToApp(doc, env2, app, "added-late"));
+        return isLate() || only(doc, "added");
+      }
       isAdded = true;
       only(doc, "added");
       if (request.purpose === "sign_in") await goOn();
@@ -2949,7 +2824,7 @@
   }
 
   // main.js
-  var PAGES = { new: new_exports, sign: sign_exports, device: device_exports, recover: recover_exports, devices: devices_exports, publishing: publishing_exports };
+  var PAGES = { new: new_exports, sign: sign_exports, app: app_exports, recover: recover_exports, passkeys: passkeys_exports, publishing: publishing_exports };
   function storage() {
     try {
       return window.localStorage;

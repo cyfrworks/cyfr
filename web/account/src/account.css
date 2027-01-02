@@ -307,15 +307,6 @@ button.wide {
   width: 100%;
 }
 
-/* A small way beside the page's own. */
-button.text {
-  padding: 0;
-  background: none;
-  border: 0;
-  border-radius: 0;
-  text-decoration: underline var(--border-strong);
-}
-
 button.danger {
   border-color: var(--status-bad);
   color: var(--status-bad);
