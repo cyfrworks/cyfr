@@ -78,7 +78,12 @@ export function workspace(transport: Transport): void {
   keepsFocus();
   /** Empty, and there to be heard, for as long as nothing holds it up. */
   const heldUp = el("p", { class: "held-up", role: "status" });
-  const asking = el("div", { class: "asking", role: "status", hidden: "" });
+  /** That CYFR has something open over this page, for whoever does not see it: said once as it comes, and not seen. */
+  const asking = el("div", { class: "asking unseen", role: "status" });
+  /** What dims the page meanwhile, as under any dialog, where the host asks in a window of its own: one that has a bar lays its own over the page. It takes no press, and the page is as locked as its host has it. */
+  const dimmed = el("div", { class: "asked", hidden: "" });
+  let isAsked = false;
+  const dims = () => void (dimmed.hidden = !isAsked || hasBar);
   /** The CYFR that is open, by its tile and its name. */
   const homeTile = el("span", { class: "home-tile", "aria-hidden": "true" });
   const homeName = el("strong", { class: "home-name" }, "CYFR");
@@ -114,6 +119,7 @@ export function workspace(transport: Transport): void {
         hasBar = bar;
         heads();
         ways();
+        dims();
       }
       if (draft) drafts.restore(draft);
       // A call that nobody took up is of the session it was handed back in, and goes with it.
@@ -191,13 +197,15 @@ export function workspace(transport: Transport): void {
       }
     },
     sysState(isOpen, waiting) {
-      const isDone = !isOpen && !asking.hidden;
-      asking.hidden = !isOpen;
+      const isDone = !isOpen && isAsked;
+      isAsked = isOpen;
+      dims();
       cardsWait = waiting;
       ways();
       if (isDone) returns();
-      const notice = waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from this CYFR is open.";
-      asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
+      // What it is, and not how many wait: that is counted where the way to the cards is. It is said as it becomes so, and no second time while it stands.
+      const says = !isOpen ? "" : waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from this CYFR is open.";
+      if (asking.textContent !== says) asking.textContent = says;
     },
   });
   /** Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
@@ -250,7 +258,7 @@ export function workspace(transport: Transport): void {
     elsewhere: () => (hasBar || !isBrowsed(origin) ? undefined : () => ground.asks.open(origin)),
   };
   const threads = new Threads(ground, known);
-  const around = walkthrough(ground, { at: () => at, isCovered: () => isOut || !asking.hidden });
+  const around = walkthrough(ground, { at: () => at, isCovered: () => isOut || isAsked });
   const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {
     class: "drawer",
     "aria-controls": "thread-list",
@@ -611,7 +619,7 @@ export function workspace(transport: Transport): void {
 
   turns();
   for (const part of pressable) part.inert = true;
-  globalThis.document.body.append(around.element, strip, outside, el("div", { class: "notes" }, heldUp, asking, trouble), main);
+  globalThis.document.body.append(around.element, strip, outside, el("div", { class: "notes" }, heldUp, asking, trouble), main, dimmed);
   void begin();
 }
 

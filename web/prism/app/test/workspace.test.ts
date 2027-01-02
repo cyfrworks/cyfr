@@ -1015,18 +1015,33 @@ test("a day nothing was said on yet begins with nothing to learn again", async (
   assert.deepEqual([mark.hidden, mark.tagged("p")[0]?.textContent], [false, "Today is your thread with your Aqua, a new one each day. Write to it below."]);
 });
 
-test("that a card is open is said, with how many wait, and nothing of what it says", async () => {
-  const { body, tells } = await opened();
-  const asking = body.classed("asking")[0] as Page;
-  assert.equal(asking.hidden, true);
-  tells({ t: "sys_state", open: true, waiting: 0 });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "CYFR has something open. Close it to continue here."]);
-  tells({ t: "sys_state", open: true, waiting: 1, title: "Send your key?" });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "A card from this CYFR is open."]);
-  tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "A card from this CYFR is open. 2 cards waiting."]);
-  tells({ t: "sys_state", open: false, waiting: 0 });
-  assert.equal(asking.hidden, true);
+test("while CYFR has something open the page is dimmed where the host asks in a window of its own, and that is said once and not seen, with nothing of what it says", async () => {
+  for (const [first, isDimmed] of [[{ bar: null }, true], [{}, false]] as const) {
+    const { body, tells } = await opened(1200, {}, undefined, undefined, first);
+    const asking = body.classed("asking")[0] as Page;
+    const dimmed = body.classed("asked")[0] as Page;
+    // What is said is for whoever does not see the page: no strip stands over it, in the colour of something that waits.
+    assert.deepEqual([asking.getAttribute("role"), asking.classList.contains("unseen"), asking.textContent, dimmed.hidden], ["status", true, "", true]);
+    // It is said once as it becomes so: a word that is written again is read again.
+    const said: string[] = [];
+    let words = "";
+    Object.defineProperty(asking, "textContent", { get: () => words, set: (now: string) => void said.push((words = now)) });
+    tells({ t: "sys_state", open: true, waiting: 0 });
+    // A host that has a bar lays its own dialog over the page, and dims it with that.
+    assert.deepEqual([dimmed.hidden, words], [!isDimmed, "CYFR has something open. Close it to continue here."]);
+    tells({ t: "sys_state", open: true, waiting: 0 });
+    tells({ t: "sys_state", open: true, waiting: 1, title: "Send your key?" });
+    assert.deepEqual([dimmed.hidden, words], [!isDimmed, "A card from this CYFR is open."]);
+    // How many wait is counted at the way to the cards, and is no word of this: another that comes says nothing again.
+    tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
+    tells({ t: "sys_state", open: true, waiting: 3, title: "Send your key?" });
+    assert.deepEqual([dimmed.hidden, words], [!isDimmed, "A card from this CYFR is open."]);
+    tells({ t: "sys_state", open: false, waiting: 0 });
+    assert.deepEqual([dimmed.hidden, words], [true, ""]);
+    assert.deepEqual(said, ["CYFR has something open. Close it to continue here.", "A card from this CYFR is open.", ""]);
+    // The dimming takes no press: the page is as locked as its host has it, and no more by this.
+    assert.equal(dimmed.children.length, 0);
+  }
 });
 
 test("the declarative canvas goes read-only when the host says the home is lost and recovers when it is live", async () => {
