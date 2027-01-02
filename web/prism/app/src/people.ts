@@ -212,7 +212,7 @@ export class People {
     if (!author || "person" in author) return author ? this.name(author.person) : "You";
     if ("home" in author) return "This CYFR";
     if (author.aqua !== this.me?.person) return `${this.name(author.aqua)}’s Aqua`;
-    return by ? (by.as_aqua ? `${by.title} · Aqua` : by.title) : "Your Aqua";
+    return by?.title ?? "Your Aqua";
   }
 
   /** Whose face stands beside what `by` says who said: that of the one of this person's crew who said it, or the Aqua's own where nobody is named. No person has one, nor has the CYFR. */

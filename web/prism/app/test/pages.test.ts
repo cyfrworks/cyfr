@@ -3261,7 +3261,7 @@ test("one whose sign-in nobody can confirm is ready on every page once their Aqu
   const more = { "crew.list": crew, "program.session": ({ act }: Json) => ((answered = {}), "open" in act ? { opened: { session: "s1", revision: 3 } } : { closed: act.close }) };
   const aqua = await aquaPage({ programs: [antigravity], is: { antigravity: { is: "available", account: { is: "unknown" } } }, brain: { program: { name: "antigravity" } }, more });
   // When it was is said nowhere: a clock that was set back says a time to come.
-  assert.deepEqual([aqua.ready(), aqua.made.button("Ask Aqua").disabled, aqua.rows(), rowOf(aqua.crewPart(), "Tom Hagen").textContent], ["Ready", false, [["Tom Hagen", ["Aqua", "Ready"], "Antigravity · Opus", ["Change Tom Hagen’s avatar", "Change"]]], "Tom HagenAquaAntigravity · OpusReadyChange"]);
+  assert.deepEqual([aqua.ready(), aqua.made.button("Ask Aqua").disabled, aqua.rows(), rowOf(aqua.crewPart(), "Tom Hagen").textContent], ["Ready", false, [["Tom Hagen", ["Aqua", "Ready"], "Antigravity · Opus", ["Change Tom Hagen’s avatar", "Change"]]], "Tom HagenAntigravity · OpusReadyChange"]);
   aqua.view.end?.();
   const { made, view } = await standing([antigravity], stood({ is: "available", account: { is: "unknown" } }), { "crew.inspect": { crew: { crew: { ...member("tom", "Tom Hagen", { program: { name: "antigravity" } }), offered: false, release: { revision: 1 } } } }, ...more });
   await turnsOf();
@@ -3698,7 +3698,7 @@ async function aquaPage({ programs = [], is = {}, brain, crew = [], keys = [], o
   const part = (id: string) => made.all.find((one) => one.getAttribute("id") === id) as Page;
   /** The part of the page that is the crew, and what each row of it says: who, the marks beside them, what they use, and the keys of the row by name. */
   const crewPart = () => made.tagged("section").find((one) => one.tagged("h2")[0]?.textContent === "Crew") as Page;
-  const rows = () => crewPart().classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("pill").map(({ textContent }) => textContent), row.classed("setting-meta")[0]?.tagged("div")[0]?.textContent, row.tagged("button").filter(({ hidden }) => !hidden).map((one) => one.textContent || one.getAttribute("title"))]);
+  const rows = () => crewPart().classed("row").map((row) => [row.tagged("strong")[0]?.textContent, [...row.classed("aqua-mark").map((mark) => mark.getAttribute("aria-label")), ...row.classed("pill").map(({ textContent }) => textContent)], row.classed("setting-meta")[0]?.tagged("div")[0]?.textContent, row.tagged("button").filter(({ hidden }) => !hidden).map((one) => one.textContent || one.getAttribute("title"))]);
   return { made, kernel, gone, view, held, down, ready, part, crewPart, rows };
 }
 /** What a person can choose between where it says what one of the crew uses, and which of that is chosen. */
@@ -6230,7 +6230,7 @@ test("each answer has the face of whoever gave it, and so has who is at work, wi
   assert.deepEqual(works(), [false, "aqua", true]);
   tells("nothing", 12, { aqua: ME });
   tells("It was updated.", 13, { home: {} });
-  assert.deepEqual(lines(), [["You"], ["Scout", "img"], ["You"], ["Tom Hagen · Aqua", "img"], ["You"], ["Your Aqua", "aqua"], ["This CYFR"]]);
+  assert.deepEqual(lines(), [["You"], ["Scout", "img"], ["You"], ["Tom Hagen", "img"], ["You"], ["Your Aqua", "aqua"], ["This CYFR"]]);
 });
 
 test("a thread with one of the crew speaks of who answers there, in what is asked, said and placed, and of one's Aqua once that one is retired", async () => {
@@ -6261,7 +6261,7 @@ test("a thread with one of the crew speaks of who answers there, in what is aske
   assert.equal(asks(), "Say something to Tom Hagen");
   turns("working", 7, 7, { by: BY_TOM });
   says("m3", 8, BY_TOM);
-  assert.deepEqual(by(), ["Scout", "Scout", "Scout", "Tom Hagen · Aqua"]);
+  assert.deepEqual(by(), ["Scout", "Scout", "Scout", "Tom Hagen"]);
   view.stands({ listed });
   assert.equal(asks(), "Say something to Scout");
   view.end?.();
@@ -6405,7 +6405,7 @@ test("Aqua looks over the edge of what an Aqua asks for as long as that waits, a
   }
 });
 
-test("what is said and placed is signed by whoever the home says it is by, with the role beside their name where they were the Aqua, and by one's Aqua where it names nobody", async () => {
+test("what is said and placed is signed by whoever the home says it is by, by their name alone whether or not they were the Aqua, and by one's Aqua where it names nobody", async () => {
   const says = (id: string, seq: number, by?: object) => [{ message: { id, body: id, at: seq, author: { aqua: ME }, ...(by && { by }) } }, seq] as const;
   const tile = (seq: number, by?: object) => [{ tile: { id: fixtureId("til", seq), tile_kind: "task", title: `T${seq}`, at: seq, author: { aqua: ME }, ...(by && { by }) } }, seq] as const;
   const row = (more: object) => ({ id: THREAD, title: "Finds", archived: false, at: 1, ...more });
@@ -6415,7 +6415,7 @@ test("what is said and placed is signed by whoever the home says it is by, with 
     const made = await shown(threadView(on, { ...(listed && { listed: listed as never }), known() {}, changed() {}, update }, THREAD));
     for (const [event, seq] of [says("m1", 1, SCOUT), tile(2, SCOUT), says("m2", 3, BY_TOM), tile(4, BY_TOM), says("m3", 5), tile(6)]) kernel.says(THREAD, event, seq);
     const by = (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
-    assert.deepEqual(by, ["Scout", "Scout", "Tom Hagen · Aqua", "Tom Hagen · Aqua", "Your Aqua", "Your Aqua"], JSON.stringify(listed));
+    assert.deepEqual(by, ["Scout", "Scout", "Tom Hagen", "Tom Hagen", "Your Aqua", "Your Aqua"], JSON.stringify(listed));
   }
 });
 
