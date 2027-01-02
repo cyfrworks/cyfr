@@ -173,7 +173,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     unwatched = is ? standings.watch(draws, again) : undefined;
     again();
   };
-  if (runs) return { again, shown, element: welcome(people, stands, takes, sets) };
+  if (runs) return { again, shown, element: welcome(people, stands, trouble, takes, sets) };
   // One that is reached by a private link has no address to go by, and is a CYFR until its person names it.
   const place = ground.called === "CYFR" ? "" : `This is ${ground.called}.`;
   const where = el("p", {}, place);
