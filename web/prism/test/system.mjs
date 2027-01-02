@@ -497,7 +497,7 @@ async function run(keep, pictures) {
     const dialog = document.querySelector("dialog[open]");
     dialog.scrollTop = dialog.scrollHeight;
   });
-  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
   assert.deepEqual(await foot(), [4, ""]);
   assert.deepEqual(await stood(), before, "no answer moved as the word that there is more went, and none waits anew");
   await picture("card-long-read");
@@ -532,7 +532,7 @@ async function run(keep, pictures) {
     const dialog = document.querySelector("dialog[open]");
     dialog.scrollTop = dialog.scrollHeight;
   });
-  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  await page.waitFor(PAGE, "the card read", () => !document.querySelector("dialog[open]").hasAttribute("data-unread"));
   await picture("card-file-read");
   await press(closed);
   assert.equal(await call(() => document.querySelector("dialog[open] .more").textContent), "More below. Read to the end first.");
