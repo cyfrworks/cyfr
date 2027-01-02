@@ -535,8 +535,7 @@ func (l *slowRelayEnd) Warn(format string, args ...any) {
 // A runner whose relay ends while it goes on writing on it is released once
 // asked, on the keeper's own server, its place gone: every chunk handed to
 // the relay was given its word, so the client never closes the connection
-// at its drain bound, losing what it had not read. (Round one of the
-// review, its P4.)
+// at its drain bound, losing what it had not read.
 func TestARunnerWhoseRelayEndsWhileItWritesOnItIsReleasedOnTheKeeper(t *testing.T) {
 	ck := runtimeKeeper(t, 64<<30)
 	heard := newTold[runtime.HandleEvent]()

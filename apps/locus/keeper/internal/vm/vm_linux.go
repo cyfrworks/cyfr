@@ -54,7 +54,7 @@ var apiWait = 2 * time.Second
 const (
 	// sendWait bounds one line's write on a control connection.
 	sendWait = 10 * time.Second
-	// ReadyWait bounds a cold boot to the relay's Hello: P12's boots took
+	// ReadyWait bounds a cold boot to the relay's Hello: a boot takes
 	// 0.67 s, so this is a guest that is not coming.
 	ReadyWait = 10 * time.Second
 	// EndWait bounds the machine's end after its control connection ends,

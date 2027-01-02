@@ -780,7 +780,7 @@ func TestNoCredentialOnAGoRolesExitPaths(t *testing.T) {
 	}
 }
 
-// lastLinesToAPromptOwner (Opus3's): a runner speaks, waits when old, then
+// lastLinesToAPromptOwner: a runner speaks, waits when old, then
 // speaks twice more and exits; its owner takes each read at once but the
 // second, which it holds 1.5 s. Every line reaches the owner, however long
 // ago its first read was taken: the drain's clock counts from what is owed
@@ -825,7 +825,7 @@ func TestARunnersLastLinesReachAPromptOwnerLongAfterItsFirstRead(t *testing.T) {
 
 // A spawn whose environment is markup, which encoding/json would have
 // written past the keeper's line bound, is written as it is, and the keeper
-// answers it (Opus3's): no request waits on a reply that will not come.
+// answers it: no request waits on a reply that will not come.
 func TestASpawnOfMuchMarkupIsAnsweredByTheKeeper(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	ck.place(t, "p1")

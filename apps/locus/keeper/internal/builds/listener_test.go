@@ -925,8 +925,7 @@ func TestAHeaderThatDidNotVerifyKeepsNoNonce(t *testing.T) {
 }
 
 // A refused request's log line names its operation and its class, and
-// nothing the request carried: no athanor, nonce, path or body
-// (plan 17.1, stated difference S4).
+// nothing the request carried: no athanor, nonce, path or body.
 func TestARefusedRequestsLogLineNamesItsClassAndNothingItCarried(t *testing.T) {
 	r := startService(t, nil, nil)
 	body := rustBody("ath_carried", time.Minute)

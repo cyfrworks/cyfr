@@ -22,8 +22,8 @@ import (
 // memory, a home's measure by its image, and an exit by what an exit can
 // be. A guest that lies harms only its own person.
 
-// @Opus2's (4521 fail 4): a guest's reading of 2^54 bytes, in a report
-// that carries another person's counters too.
+// A guest's reading of 2^54 bytes, in a report that carries another person's
+// counters too.
 func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -225,9 +225,9 @@ func TestAQuickSessionsRefusalsComeBeforeItsExit(t *testing.T) {
 	k.expect(t, "released")
 }
 
-// A guest's words reach the keeper's log quoted and bounded, never raw
-// (5444's note): a refusal whose code holds a newline and a forged line
-// leaves one line of the keeper's, its code quoted in it.
+// A guest's words reach the keeper's log quoted and bounded, never raw: a
+// refusal whose code holds a newline and a forged line leaves one line of the
+// keeper's, its code quoted in it.
 func TestAGuestsWordsReachTheLogQuoted(t *testing.T) {
 	k := newVMKeeper(t)
 	var log bytes.Buffer
@@ -260,8 +260,8 @@ func TestAGuestsWordsReachTheLogQuoted(t *testing.T) {
 }
 
 // A guest's pid for its session's leader is passed on only as a pid a
-// Linux kernel gives, else as none known (5444's note): 2^40 and -5 reach
-// the role as 0, 77 as 77.
+// Linux kernel gives, else as none known: 2^40 and -5 reach the role as 0, 77
+// as 77.
 func TestAGuestsPIDIsHeldToAPid(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1", "vlt_a2", "vlt_a3")

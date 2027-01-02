@@ -228,7 +228,7 @@ func (ev *Events) merge(o Events) {
 	ev.GiveWay = append(ev.GiveWay, o.GiveWay...)
 }
 
-// Ledger is the one admission of a machine's Locus work (plan 2.9): every
+// Ledger is the one admission of a machine's Locus work: every
 // role's places, charged against W, with F kept apart where a role keeps
 // the floor, and what it counts of who used what (counters). It keeps no
 // clock of its own: every step is given its now.

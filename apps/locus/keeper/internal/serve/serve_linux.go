@@ -1047,7 +1047,7 @@ type server struct {
 	// imageDisks says a disk made now takes the image form, a person's VM's
 	// drive (home.FormImage).
 	imageDisks bool
-	// wall says this keeper gives the VM wall (plan D18): it was given KVM
+	// wall says this keeper gives the VM wall: it was given KVM
 	// and the image's guest, and a first session in a VM fits rest; then
 	// imageDisks too, and every session of a person runs in their VM;
 	// wallWhy is why it gives none, as its start line says; wallClass is
