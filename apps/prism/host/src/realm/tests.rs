@@ -12,7 +12,7 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 use crate::by_link::ByLink;
-use crate::kept::{Kept, Unread};
+use crate::kept::{Kept, Unread, Written};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::{AttemptId, SCHEME};
 use crate::oauth::Handed;
@@ -124,6 +124,20 @@ struct App {
     /// What was last to be kept, and whether the disk has no room for more.
     kept: Option<Kept>,
     is_full: bool,
+    /// Whether nothing there can be set aside either.
+    is_stuck: bool,
+    /// Whether what is kept can't be read.
+    is_unread: bool,
+    /// After how many more writes it has none.
+    is_full_after: Option<usize>,
+    /// What was there before and after each write, with what the device's key was.
+    cuts: Vec<(Kept, Holds)>,
+    /// The same with all that the host's own pages said, one after another.
+    life: Vec<owed::Life>,
+    /// Whether the host does not hear of a write for now, and what came of those that it
+    /// did not.
+    holds_writes: bool,
+    unheard_writes: VecDeque<Written>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// The words of what the surface was last told is refused.
@@ -204,6 +218,13 @@ impl App {
             heard: Vec::new(),
             kept: None,
             is_full: false,
+            is_stuck: false,
+            is_unread: false,
+            is_full_after: None,
+            cuts: Vec::new(),
+            life: Vec::new(),
+            holds_writes: false,
+            unheard_writes: VecDeque::new(),
             did: Vec::new(),
             said: String::new(),
             copies: None,
@@ -227,14 +248,29 @@ impl App {
     /// pages where it `has_passkeys`.
     fn signed_out_on(has_passkeys: bool) -> Self {
         let mut app = Self::new();
-        let holder = Arc::new(FakeHolder::empty(app.watch.clone()));
-        let keys = Keys::new(holder.clone(), app.watch.clone(), Box::new(|_| ()));
-        let sign_in = SignIn::new(holder, directory(), None).with_passkeys(has_passkeys);
-        app.homes = homes_of(keys, sign_in);
-        let now = app.now();
-        let acts = app.homes.begin(Ok(Kept::default()), None, now);
-        app.done(acts);
+        app.holder = Arc::new(FakeHolder::empty(app.watch.clone()));
+        let keys = Keys::new(app.holder.clone(), app.watch.clone(), Box::new(|_| ()));
+        let sign_in = SignIn::new(app.holder.clone(), directory());
+        app.homes = homes_of(keys, sign_in.with_passkeys(has_passkeys));
+        app.starts(None);
         app
+    }
+
+    /// The same on a computer that knows alice, who was signed in there last.
+    fn known() -> Self {
+        let mut app = Self::live();
+        let (now, main) = (app.now(), app.homes.generation);
+        let acts = app.homes.sign_out(now);
+        app.done(acts);
+        assert!(app.homes.main_gone(main, now).is_empty());
+        app.did();
+        app
+    }
+
+    /// The person begins to sign in, and has no CYFR yet.
+    fn begins_without_a_home(&mut self) {
+        self.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        self.submits(&json!({"page": "homes", "act": {"sign_in": {}}}));
     }
 
     /// The person uses the passkey of `log` for what the system asked last.
@@ -247,14 +283,21 @@ impl App {
 
     /// The directory answers with `log`.
     fn reads_log(&mut self, log: &FakeLog) {
-        let (directory, now) = (
-            Directory::Answered {
-                log: log.values(),
-                handle: Called::Held("alice".to_owned()),
-            },
-            self.now(),
-        );
-        let acts = self.homes.account_read(&log.account(), &directory, now);
+        let directory = Directory::Answered {
+            log: log.values(),
+            handle: Called::Held("alice".to_owned()),
+        };
+        self.is_answered_of(log, &directory);
+    }
+
+    /// So the directory answers of alice's account.
+    fn is_answered(&mut self, directory: &Directory) {
+        self.is_answered_of(&FakeLog::new(1), directory);
+    }
+
+    fn is_answered_of(&mut self, log: &FakeLog, directory: &Directory) {
+        let now = self.now();
+        let acts = self.homes.account_read(&log.account(), directory, now);
         self.done(acts);
     }
 
@@ -290,6 +333,8 @@ impl App {
 
     fn done(&mut self, acts: Vec<Act>) {
         let now = self.now();
+        // What the host says of a write is done after all that it said before.
+        let mut next = Vec::new();
         for act in at_the_doors(&mut self.homes, &mut self.doors, acts, now) {
             let word = match act {
                 Act::Net { home, net } => {
@@ -319,13 +364,17 @@ impl App {
                         let rows = told["page"]["homes"].as_array().into_iter().flatten();
                         let homes = rows.filter_map(|it| it["home"].as_str());
                         self.listed.extend(homes.map(str::to_owned));
+                        self.life.push(owed::Life::Shows(told["page"].clone()));
                         (self.shown, self.arm) = (told, 0);
                     } else if told["t"] == "arm" {
                         self.arm = told["nth"].as_u64().unwrap();
                     } else if told["t"] == "close" && told["why"] != "replaced" {
                         self.seen.push("closed".to_owned());
+                        self.life.push(owed::Life::Closes);
                     } else if told["t"] == "say" {
                         self.did.push(format!("say {}", told["refusal"]["reason"]));
+                        let reason = told["refusal"]["reason"].as_str().unwrap();
+                        self.life.push(owed::Life::Says(reason.to_owned()));
                         self.said = told["refusal"]["message"].as_str().unwrap().to_owned();
                     } else if told["t"] == "ret" || told["t"] == "changes" {
                         assert_eq!(told["token"], self.shown["showing"]["token"]);
@@ -351,6 +400,7 @@ impl App {
                 // The platform says so.
                 Act::DestroySystem { instance } => {
                     self.windows[1] += 1;
+                    self.life.push(owed::Life::Closes);
                     let now = self.now();
                     let acts = self.homes.system_gone(instance, now);
                     self.done(acts);
@@ -361,14 +411,45 @@ impl App {
                     continue;
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
+                Act::Find => {
+                    let (found, now) = (self.found(), self.now());
+                    let more = self.homes.found(found, now);
+                    self.done(more);
+                    continue;
+                }
                 Act::Keep(kept) => {
                     let before = self.kept.clone().unwrap_or_default();
-                    if !self.is_full {
-                        self.kept = Some((*kept).clone());
+                    match &mut self.is_full_after {
+                        Some(0) => (self.is_full, self.is_full_after) = (true, None),
+                        Some(left) => *left -= 1,
+                        None => {}
                     }
-                    let now = self.now();
-                    let acts = self.homes.was_kept(!self.is_full, now);
-                    self.done(acts);
+                    self.may_end_with(before.clone());
+                    // As the shell's store does it (`shell/src/store.rs`).
+                    // Nothing is known there of what it could not read.
+                    let is_known = !self.homes.owes.is_unread();
+                    let calls_off = is_known && before.is_called_off_by(&kept);
+                    let came = match (self.is_full, calls_off) {
+                        (false, _) => Written::Done,
+                        (true, true) if !self.is_stuck => Written::Aside,
+                        (true, _) => Written::Not,
+                    };
+                    match came {
+                        // Another file is there then.
+                        Written::Done => {
+                            (self.kept, self.is_unread) = (Some((*kept).clone()), false);
+                        }
+                        Written::Aside => self.kept = Some(before.clone().aside()),
+                        Written::Not => {}
+                    }
+                    let is = self.kept.clone().unwrap_or_default();
+                    self.may_end_with(is);
+                    if self.holds_writes {
+                        self.unheard_writes.push_back(came);
+                    } else {
+                        let now = self.now();
+                        next.extend(self.homes.was_kept(came, now));
+                    }
                     match of_the_account(&before, &kept) {
                         Some(word) => word,
                         None => continue,
@@ -388,7 +469,6 @@ impl App {
                 Act::Guide => "guide".to_owned(),
                 Act::Licences => "licences".to_owned(),
                 Act::Read(_) => "read".to_owned(),
-                Act::Append(..) => "append".to_owned(),
                 Act::Update(version) => format!("update {version}"),
                 Act::StopUpdate => "stop update".to_owned(),
                 Act::CopyCommand { command, .. } => format!("copy {command}"),
@@ -462,6 +542,16 @@ impl App {
             !(asks && self.homes.is_unseen()),
             "it asks where nobody sees it"
         );
+        if !next.is_empty() {
+            self.done(next);
+        }
+    }
+
+    /// The program could end now, and the next start find `kept`.
+    fn may_end_with(&mut self, kept: Kept) {
+        self.cuts.push((kept.clone(), self.holder.holds()));
+        let holder = self.holder.as_it_is();
+        self.life.push(owed::Life::Finds(Box::new(kept), holder));
     }
 
     /// The network is told by which way a home is reached.
@@ -1491,13 +1581,16 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
         (&app.did, &app.shown),
         (&vec!["licences".to_owned()], &before)
     );
-    // Signing out takes it and everything else away.
+    // Signing out asks how, and takes it and everything else away.
     presses(&mut app, Entry::SignOut);
+    app.comes();
+    assert_eq!(app.shown["page"]["page"], "sign_out");
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert!(!app.homes.is_signed_in());
     assert_eq!(
         app.shown["page"],
         json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+            "left": "signed_out"})
     );
     // With no home shown there is no page of one.
     presses(&mut app, Entry::Security);
@@ -1687,15 +1780,6 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
             "ok": {"removed": device}})
     );
     assert!(is_told_signed(&mut app));
-    // From there they go on to their account's devices, which lists it still: the
-    // page has no address, and names none.
-    app.did();
-    app.responds(Command::SystemCall, json!({"t": "visit", "id": 1}));
-    assert_eq!(
-        app.did(),
-        ["browse https://account.example/account/devices"]
-    );
-    assert_eq!(app.heard.pop().unwrap()["ok"], json!({}));
 }
 
 /// Whoever removes one in the application's own list hears the same of it, and
@@ -2099,7 +2183,6 @@ fn a_home_that_needs_its_person_first_leads_to_the_list() {
     app.homes.homes[at].note = Some(Note::Waits {
         says: "Let it in.".to_owned(),
         code: "1234".to_owned(),
-        new_key: false,
         passkey: None,
     });
     app.app(&host(1, "homes"));
@@ -2700,14 +2783,12 @@ fn the_list_says_who_is_signed_in_and_signs_them_out() {
     assert_eq!(app.did(), ["say \"malformed\""]);
     assert!(app.homes.is_signed_in());
     app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert!(!app.homes.is_signed_in());
-    let page = &app.shown["page"];
-    assert_eq!(
-        (&page["page"], &page["step"]),
-        (&json!("sign_in"), &json!("start"))
-    );
-    assert_eq!(page["accounts"], "account.example");
-    assert_eq!(page["account"]["name"], "alice");
+    // The page is the one that somebody new has, and names nobody.
+    let page = json!({"page": "sign_in", "step": "start", "accounts": "account.example",
+        "left": "signed_out"});
+    assert_eq!(app.shown["page"], page);
 }
 
 /// A list that is opened while nobody is signed in names nobody, though the
@@ -2755,22 +2836,10 @@ fn a_sign_in_that_no_browser_opened_for_says_so() {
         (&page["step"], &page["why"]),
         (&json!("failed"), &json!("no_browser"))
     );
-    assert_eq!(page["account"]["name"], "alice");
     assert_eq!(app.homes.sign_in.attempt(), None);
     // Said once more, where nothing waits, it changes nothing.
     let acts = app.homes.not_opened(&opened, now);
     assert!(acts.is_empty());
-    // The account's log is read as after any attempt that ended, and then
-    // another begins.
-    let mut log = FakeLog::new(1);
-    log.add(app.holder.key());
-    let directory = Directory::Answered {
-        log: log.values(),
-        handle: Called::Held("alice".to_owned()),
-    };
-    let acts = app.homes.account_read(&log.account(), &directory, now);
-    app.done(acts);
-    assert_eq!(app.shown["page"]["why"], "no_browser", "it stands");
     app.submits(&start);
     assert_eq!(app.shown["page"]["step"], "waiting");
     let now = app.now();
@@ -3229,67 +3298,21 @@ fn who_is_not_vouched_for_is_told_by_either_socket() {
     assert!(app.socket("alice").nth > socket.nth);
 }
 
-/// The account service says that the account is closed: its person is signed
-/// out, and the device is still theirs.
+/// The home ends the device: nothing goes on there, and any other home goes on. Nobody
+/// is asked anything for that.
 #[test]
-fn an_account_that_is_closed_takes_no_key() {
-    let mut app = App::live();
-    let now = app.now();
-    let mut acts = Vec::new();
-    app.homes.check_account(now, &mut acts);
-    app.done(acts);
-    app.did();
-    let holds = app.holder.holds();
-    let acts = app
-        .homes
-        .account_read(&FakeLog::new(1).account(), &Directory::Closed, now);
-    app.done(acts);
-    assert!(app.did().contains(&"remember false".to_owned()));
-    assert!(!app.homes.is_signed_in());
-    assert_eq!(app.left, ["alice", "bob"]);
-    assert_eq!(app.holder.holds(), holds);
-}
-
-/// The home ends the device: nothing goes on, and the account's log is read,
-/// which says whether it is this home's alone to say.
-#[test]
-fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
+fn a_home_that_ends_the_device_is_left_and_no_other() {
     let mut app = App::live();
     app.is_put_out_by("alice");
-    assert_eq!(app.did(), ["read"]);
+    assert_eq!(app.did(), [""; 0]);
     assert_eq!(std::mem::take(&mut app.left), ["alice", "alice"]);
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
     assert_eq!(home["home"]["state"], "signed_out");
-    // The account lists the device still: the other home goes on.
-    let reads = |app: &mut App, log: &FakeLog| {
-        let directory = Directory::Answered {
-            log: log.values(),
-            handle: Called::Held("alice".to_owned()),
-        };
-        let now = app.now();
-        let acts = app.homes.account_read(&log.account(), &directory, now);
-        app.done(acts);
-    };
-    let mut log = FakeLog::new(1);
-    log.add(app.holder.key());
-    reads(&mut app, &log);
-    assert_eq!(app.did(), ["remember true"]);
-    assert!(app.homes.is_signed_in() && app.left.is_empty());
-    // It lists it no more.
-    log.remove(app.holder.key().kid());
-    let now = app.now();
-    let mut acts = Vec::new();
-    app.homes.check_account(now, &mut acts);
-    app.done(acts);
-    assert_eq!(app.did(), ["read"]);
-    reads(&mut app, &log);
-    assert_eq!(app.did(), ["destroy 1", "remember false"]);
-    assert_eq!(
-        (app.left.as_slice(), app.holder.holds()),
-        (&["bob".to_owned()][..], Holds::Nothing)
-    );
-    assert!(!app.homes.is_signed_in());
+    assert!(app.homes.is_signed_in());
+    let bobs = app.homes.at(&origin("bob")).unwrap();
+    assert_eq!(app.homes.state_of(bobs), State::Live);
+    assert_eq!(app.holder.holds(), Holds::Own);
 }
 
 /// Whatever a home still says when it is over is nothing of the next one's,
@@ -3481,27 +3504,8 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
     }
 }
 
-/// Rule 7: whatever the account's log lists and whatever a caller holds, no
-/// home is dialed and nothing is signed before its person says who they are.
-#[test]
-fn whoever_is_signed_out_since_nothing_kept_reads_is_told_so() {
-    let watch = Arc::new(FakeLockWatch::unlocked());
-    let holder = Arc::new(FakeHolder::empty(watch.clone()));
-    let mut app = App::new();
-    let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    app.homes = homes_of(keys, SignIn::new(holder, directory(), None));
-    let now = app.now();
-    let acts = app.homes.begin(Err(Unread), None, now);
-    app.done(acts);
-    assert_eq!(
-        app.shown["page"],
-        json!({"page": "sign_in", "step": "failed", "why": "unread"})
-    );
-    // They sign in as anybody does.
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-    assert_eq!(app.shown["page"]["step"], "waiting");
-}
-
+/// Rule 7: whatever key the device has and whatever a caller holds, no home is dialed
+/// and nothing is signed before its person says who they are.
 #[test]
 fn a_person_who_is_signed_out_reaches_no_home() {
     let watch = Arc::new(FakeLockWatch::unlocked());
@@ -3522,28 +3526,17 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     assert_eq!(app.homes.keys().key(), None);
 
     // The whole of a sign-in, on the page the host itself presents.
-    let acts = app.homes.begin(Ok(Kept::default()), None, now);
-    app.done(acts);
+    app.starts(None);
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example"})
     );
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     assert_eq!(app.did(), ["keep", "open"]);
     assert_eq!(app.shown["page"]["step"], "waiting");
-    // The account lists this device's key already: its person is asked for a
-    // passkey, and nothing is written.
-    let mut log = FakeLog::new(1);
-    log.add(holder.key());
-    log.passkey();
+    let log = FakeLog::new(1);
     let id = app.homes.sign_in.attempt().unwrap();
-    let attempt = Attempt { id, expires_at: 0 };
-    let offered = holder.create_pending(&attempt).unwrap().kid();
-    let proof = prima::json::object([("proof", log.proves(&id, &offered).to_json())]);
-    let signed = prima::identity::sign_in::fragment(&proof);
-    let attempt = id.encoded();
-    let link = format!("{SCHEME}:/account/done?attempt={attempt}&signed={signed}");
+    let link = adding::link_of(&id, &log);
     let now = app.now();
     let acts = app.homes.returned(&link, now);
     app.done(acts);
@@ -3669,8 +3662,7 @@ fn the_security_page_hears_that_something_is_always_allowed() {
 }
 
 /// Where the system gives this app the passkeys of the account pages it is asked
-/// for one, twice on a new computer, and the page says each time what it is for.
-/// The browser is the other way, at each step.
+/// for one, and the browser is the other way.
 #[test]
 fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
     let page = |is: Json| {
@@ -3680,24 +3672,17 @@ fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
         page
     };
     let act = |name: &str| json!({"page": "sign_in", "act": {name: {}}});
-    let mut app = App::signed_out_on(true);
+    let mut app = App::new();
+    app.homes.sign_in = following(&app.holder, false).with_passkeys(true);
+    app.starts(None);
     app.did();
     let start = page(json!({"step": "start", "passkey": true}));
     assert_eq!(app.shown["page"], start);
-    let mut log = FakeLog::new(1);
-    log.passkey();
+    let log = FakeLog::new(1);
 
     app.submits(&act("start"));
     assert_eq!(app.did(), ["keep", "ask"]);
-    let first = page(json!({"step": "passkey", "touch": "first"}));
-    assert_eq!(app.shown["page"], first);
-    app.gives(&log);
-    assert_eq!(app.did(), ["read"]);
-    assert_eq!(app.shown["page"]["step"], "signing_in");
-    app.reads_log(&log);
-    assert_eq!(app.did(), ["ask"]);
-    let second = page(json!({"step": "passkey", "touch": "second"}));
-    assert_eq!(app.shown["page"], second);
+    assert_eq!(app.shown["page"], page(json!({"step": "passkey"})));
 
     // The same attempt goes on in the browser.
     app.submits(&act("browse"));
@@ -3717,39 +3702,22 @@ fn the_page_of_a_sign_in_says_what_the_system_asks_a_passkey_for() {
     assert_eq!(app.did(), ["unask", "open"]);
     let instead = page(json!({"step": "waiting", "instead": true}));
     assert_eq!(app.shown["page"], instead);
-}
+    app.submits(&act("cancel"));
+    app.did();
 
-/// Behind a lock nobody can read what a passkey is asked for: the question comes
-/// as the device is open again, and not at all where the attempt is over by then.
-#[test]
-fn the_system_asks_for_no_passkey_behind_a_lock() {
-    let act = |name: &str| json!({"page": "sign_in", "act": {name: {}}});
-    for is_called_off in [false, true] {
-        let mut app = App::signed_out_on(true);
-        let mut log = FakeLog::new(1);
-        log.passkey();
-        app.submits(&act("start"));
-        app.gives(&log);
-        let enters = |app: &mut App, state: DeviceState| {
-            app.watch.enter(state);
-            let now = app.now();
-            let acts = app.homes.device(state, now);
-            app.done(acts);
-        };
-        enters(&mut app, DeviceState::Locked);
-        app.did();
-        app.reads_log(&log);
-        assert_eq!(app.did(), [""; 0]);
-        assert_eq!(app.shown["page"]["touch"], "second");
-        if is_called_off {
-            app.pass(ATTEMPT_MS);
-            assert_eq!(app.shown["page"]["step"], "failed");
-            app.did();
-        }
-        enters(&mut app, DeviceState::Unlocked);
-        let asked = app.did().iter().filter(|it| *it == "ask").count();
-        assert_eq!(asked, usize::from(!is_called_off));
-    }
+    // One touch, and they are in once their account's log is read.
+    app.submits(&act("start"));
+    app.gives(&log);
+    assert_eq!(app.did(), ["keep", "ask", "read"]);
+    assert_eq!(app.shown["page"], page(json!({"step": "signing_in"})));
+    app.is_answered(&Directory::Unreachable);
+    let held_up = page(json!({"step": "signing_in", "held_up": true}));
+    assert_eq!(app.shown["page"], held_up);
+    app.pass(250);
+    assert_eq!(app.did(), ["read"]);
+    app.reads_log(&log);
+    assert!(app.homes.is_signed_in());
+    assert_eq!(app.did()[..2], ["forget", "remember true"]);
 }
 
 #[test]
@@ -3758,6 +3726,8 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     opens(&mut app, "security");
     let old = app.homes.generation;
     app.responds(Command::SystemCall, json!({"t": "sign_out", "id": 1}));
+    assert_eq!(app.comes(), [""; 0], "they are asked first");
+    app.submits(&json!({"page": "sign_out", "act": {"sign_out": {}}}));
     assert_eq!(
         app.did(),
         [format!("destroy {old}"), "remember false".to_owned()]
@@ -3765,7 +3735,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     assert_eq!(
         app.shown["page"],
         json!({"page": "sign_in", "step": "start", "accounts": "account.example",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
+            "left": "signed_out"})
     );
     assert_eq!(app.homes.keys().key(), None);
     let now = app.now();
@@ -3775,20 +3745,6 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     );
     // The window that is going is not followed by another.
     assert!(app.homes.main_gone(old, now).is_empty());
-    // Its account removed the device: the same, and its key goes too.
-    let mut app = App::live();
-    let now = app.now();
-    let mut acts = Vec::new();
-    app.homes.check_account(now, &mut acts);
-    let log = FakeLog::new(1);
-    let directory = Directory::Answered {
-        log: log.values(),
-        handle: Called::Held("alice".to_owned()),
-    };
-    acts.extend(app.homes.account_read(&log.account(), &directory, now));
-    app.done(acts);
-    assert_eq!(app.did(), ["read", "destroy 1", "remember false"]);
-    assert_eq!(app.holder.holds(), Holds::Nothing);
 }
 
 /// A sign-in that nothing comes of ends by the wall's time, and says so.
@@ -3798,17 +3754,18 @@ fn an_attempt_expires_by_the_date() {
     let holder = Arc::new(FakeHolder::empty(watch.clone()));
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    let sign_in = SignIn::new(holder, directory(), None);
+    let sign_in = SignIn::new(holder, directory());
     app.homes = homes_of(keys, sign_in);
-    let now = app.now();
-    let acts = app.homes.begin(Ok(Kept::default()), None, now);
-    app.done(acts);
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-    app.pass(GUARD_MS);
-    let now = app.now();
-    let due = app.homes.due(now).unwrap();
-    assert!(due - now.steady <= ATTEMPT_MS);
-    app.pass(due - now.steady);
+    app.starts(None);
+    app.begins_without_a_home();
+    let ends = app.now().steady + ATTEMPT_MS;
+    while app.now().steady < ends {
+        assert_eq!(app.shown["page"]["step"], "waiting");
+        let now = app.now();
+        let due = app.homes.due(now).unwrap();
+        assert!(due <= ends);
+        app.pass(due - now.steady);
+    }
     assert_eq!(
         app.shown["page"],
         json!({"page": "sign_in", "step": "failed", "why": "expired"})
@@ -4068,9 +4025,7 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     assert_eq!(app.heard.pop().unwrap()["refusal"]["reason"], "malformed");
     // On a cold start nobody has asked.
     let mut app = App::new();
-    let now = app.now();
-    let acts = app.homes.begin(Ok(Kept::default()), Some(&link), now);
-    app.done(acts);
+    app.starts(Some(&link));
     assert_eq!(app.shown["page"], not_finished);
 }
 
@@ -4146,7 +4101,7 @@ fn a_program_that_shows_nothing_ends() {
 
         // A sign-in that goes on in the browser is shown for as long, and
         // ends with it.
-        let mut app = App::signed_out();
+        let mut app = App::known();
         app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
         assert_eq!(app.did(), ["keep", "open"]);
         close(&mut app);
@@ -4232,7 +4187,7 @@ fn a_page_that_ends_by_itself_answers_nothing() {
         assert!(!app.sent["bob"].iter().any(|it| it["t"] == "call"));
         assert!(!app.sent["alice"].iter().any(|it| it["t"] == "call"));
     }
-    let mut app = App::signed_out();
+    let mut app = App::known();
     app.asking_falls();
     app.pass(250);
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
@@ -4352,20 +4307,15 @@ fn nobody_signs_in_where_the_lock_cannot_be_watched() {
         let mut app = App::new();
         let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
         app.homes = homes_of(keys, following(&holder, signed_in));
-        let now = app.now();
-        let acts = app.homes.begin(Ok(Kept::default()), None, now);
-        app.done(acts);
-        let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched",
-            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}});
-        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
-        for begins in ["start", "another"] {
-            app.submits(&json!({"page": "sign_in", "act": {(begins): {}}}));
-            assert_eq!(app.shown["page"], said, "{begins}, signed in: {signed_in}");
+        app.starts(None);
+        let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched"});
+        for _ in 0..2 {
+            assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+            app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
         }
-        // The account's log is read as at every start. No key is made, and no
-        // page opened to add one.
-        let read = ["read"];
-        assert_eq!(app.did(), read[..usize::from(signed_in)]);
+        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+        // No key is made, and no page opened.
+        assert_eq!(app.did(), [""; 0]);
         assert_eq!(holder.holds(), Holds::Own);
     }
 }
@@ -4422,11 +4372,12 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 }
 
 mod adding;
+mod arriving;
 mod carried;
 mod confirming;
 mod leaving;
 mod news;
-mod replaced;
+mod owed;
 mod sight;
 mod ways;
 fn version(text: &str) -> Version {
@@ -4578,6 +4529,17 @@ fn an_update_says_what_is_not_sent_before_it_goes() {
     app.begins_update();
     assert_eq!(app.did(), ["update 2.2.0"]);
     assert!(installs(&mut app), "they agreed to it");
+
+    // And wrote more since, while it is fetched: that was of less.
+    let mut app = App::live();
+    writes(&mut app);
+    app.hears_of("2.2.0");
+    app.begins_update();
+    app.writes("half a loaf");
+    assert!(!installs(&mut app));
+    assert_eq!(app.update()["unsent"], json!(["alice"]));
+    app.begins_update();
+    assert!(installs(&mut app));
 
     // Written while the page stands, which did not say so yet.
     let mut app = App::live();

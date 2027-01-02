@@ -223,6 +223,8 @@ If it says **Waiting to be let in**, that CYFR knows you, but not this computer 
 
 The name of your CYFR is at the top left. Press it to go to another of your CYFRs, or to add one.
 
+As you sign out, the app asks whether your CYFRs stay on this computer for the next time. Its first page does not say who was signed in.
+
 **On a Mac** the computer asks for your passkey itself, to sign in and to confirm, and your browser opens only if the Mac does not have it or you press **Use your browser instead**.
 
 **On Linux** the app needs your desktop's keyring to sign you in, and polkit, which lets the system ask for your password, to approve a change. If one is missing the app says so, and you can use your browser instead.
@@ -247,7 +249,7 @@ Keep the app and your CYFR at the same release. If it cannot open your CYFR, it 
 
 The app connects to three places:
 
-- **[cyfr.run](https://cyfr.run)**, as you sign in, each time it starts, and when a CYFR no longer lets it in, to check that this computer is still on your account.
+- **[cyfr.run](https://cyfr.run)**, as you sign in, to check your passkey against your account.
 - **The CYFRs in your list**, each at its own address. It reaches one with [a private link](#reaching-it-from-other-devices) through the relay that the link names.
 - **GitHub**, as it starts and once a day, to see whether there is a newer release. It says only that it is CYFR, and nothing about you. An update comes from there too.
 
@@ -266,7 +268,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 ### What only some need
 
 - **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/works.cyfr.prism` and on Linux in `~/.cache/works.cyfr.prism`. To delete all of it, delete these folders too, and remove the computer in each of your CYFRs, under **Settings → Security**.
-- **Giving the computer away?** First press **Sign out of this app** in **Settings → Security**. On the page that comes, press **Remove this account**. That deletes the app's key and the list of your CYFRs from it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer in each of your CYFRs, under **Settings → Security**.
+- **Giving the computer away?** First press **Sign out of this app** in **Settings → Security**, then **Sign out and remove everything from this computer**. That deletes the app's key and its list of CYFRs, those of anyone else who signed in there too. Signed out already? Sign in once more for it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer in each of your CYFRs, under **Settings → Security**.
 - **A computer that is lost, or that somebody else had:** [what to do](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 

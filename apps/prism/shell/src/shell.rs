@@ -27,7 +27,7 @@ use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::sight::Closes;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Account, SignIn};
+use prism_host::signin::SignIn;
 use prism_host::system::page::Seen;
 use prism_host::transport::{Program, Telling, Transport as _};
 use prism_host::update::PAGE as RELEASES;
@@ -189,7 +189,6 @@ impl Shell {
         clock: Arc<dyn Clock>,
         platform: Platform,
         store: Store,
-        account: Option<Account>,
     ) -> Self {
         let Platform {
             holder,
@@ -209,7 +208,7 @@ impl Shell {
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
         let passkeys = prism_platform::passkeys(directory.home().host());
-        let sign_in = SignIn::new(holder, directory.clone(), account);
+        let sign_in = SignIn::new(holder, directory.clone());
         let sign_in = sign_in.with_passkeys(passkeys.is_some());
         let runtime = tauri::async_runtime::handle().inner().clone();
         let dial = Dial {
@@ -581,8 +580,12 @@ impl Shell {
             Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => {
-                let is_kept = self.store.keep(*kept);
-                self.with(|homes, now| homes.was_kept(is_kept, now));
+                let came = self.store.keep(*kept);
+                self.with(|homes, now| homes.was_kept(came, now));
+            }
+            Act::Find => {
+                let found = self.store.finds();
+                self.with(|homes, now| homes.found(found, now));
             }
             Act::Open(address) => open::address(self, &address.0),
             Act::Ask(ask) => self.asks(ask),
@@ -591,7 +594,6 @@ impl Shell {
             Act::Guide => open::guide(self),
             Act::Licences => open::licences(self),
             Act::Read(account) => self.network.read(&account),
-            Act::Append(account, entry) => self.network.append(&account, &entry),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),

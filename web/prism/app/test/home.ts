@@ -142,6 +142,10 @@ export class FakeKernel {
     this.hosted.push(["download", file.kind === "file" ? file.path : `${file.thread} ${file.message} ${file.index}`]);
     return true;
   }
+  async keyOf(service: string): Promise<Json> {
+    this.hosted.push(["secret_form", service]);
+    return this.comes;
+  }
   async replace(entry: string): Promise<Json> {
     this.hosted.push(["secret_form", entry]);
     return this.comes;

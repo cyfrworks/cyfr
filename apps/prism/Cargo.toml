@@ -95,3 +95,15 @@ debug = false
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
 debug = false
+
+[profile.dev.package.p256]
+opt-level = 3
+debug = false
+
+[profile.dev.package.primeorder]
+opt-level = 3
+debug = false
+
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+debug = false

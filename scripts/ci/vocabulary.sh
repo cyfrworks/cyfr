@@ -478,7 +478,6 @@ said = {
     ("web/prism/app/src/unanswered.ts", r'''"A card needed your answer and didn’t get one. Ask again, and answer the card."'''),
     ("web/prism/app/src/workspace.ts", r'''"A card from this CYFR is open."'''),
     ("web/prism/app/src/settings/chats.ts", r'''"can allow a card once"'''),
-    ("web/prism/app/src/workspace.ts", r'''` ${waiting} cards waiting.`'''),
 }
 def tracked(*paths):
     listed = subprocess.run(["git", "ls-files", "-z", "--", *paths], check=True, capture_output=True, text=True).stdout

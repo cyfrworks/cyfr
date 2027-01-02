@@ -3,15 +3,14 @@
 
 //! What the device keeps between one start of the program and the next: the
 //! account, a sign-in that waits for its return, and the homes with what each
-//! calls this device. The device's key is none of it: that is `Holder`'s.
+//! calls this device. The device's key is none of it: that is `Holder`'s. The account
+//! names it by its ID, and no other is theirs.
 //!
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
 //! none. An account goes with all that is kept of it where its person says so, and
-//! with nothing else: one whose log lists the device no more is signed out, and
-//! its homes are there once they sign in to it again. What a home calls this
-//! device is kept with the key it was given to: by another key the device is a new
-//! one there.
+//! with nothing else. What a home calls this device is kept with the key it was given
+//! to: by another key the device is a new one there.
 //!
 //! A home that has let the device in is kept with its own key, by which it is
 //! known from then on (`whose`). One without that is a new one still: what such
@@ -38,14 +37,14 @@ use semver::Version;
 use crate::by_link::{ByLink, TunnelKey, home_of};
 use crate::channel::Known;
 use crate::routes::{Asked, Places};
-use crate::signin::{Account, Pending};
+use crate::signin::{Account, Attempt};
 use crate::system::page::{MAX_NAME_CHARS, Seen};
 use crate::wire::{Fields, Unfit, text};
 
 const VERSION: u64 = 1;
 
-/// There is a record, and it does not read: nothing is known of what was
-/// kept.
+/// There is a record, and it can't be read: nothing is known of what was kept, but
+/// that it is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unread;
 
@@ -255,13 +254,53 @@ impl KeptHome {
     }
 }
 
+/// What came of having something kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    /// The next start finds it.
+    Done,
+    /// It could not be written, and what was there is set aside (`Kept::aside`).
+    Aside,
+    /// It could not be written, and the next start finds what was there.
+    Not,
+}
+
+/// What its person asked for, and is not done: the next start does it before
+/// anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owed {
+    /// They pressed to sign out, and did not say how, nor that they stay.
+    SignOut,
+    /// Everything is being removed. Whether the device's key is gone by then is not
+    /// known.
+    Removal,
+}
+
+impl Owed {
+    const ALL: [(Self, &str); 2] = [(Self::SignOut, "sign_out"), (Self::Removal, "removal")];
+
+    fn named(name: &str) -> Option<Self> {
+        let all = Self::ALL.into_iter();
+        all.into_iter()
+            .find(|(_, its)| *its == name)
+            .map(|(it, _)| it)
+    }
+
+    fn name(self) -> &'static str {
+        let its = Self::ALL.iter().find(|(it, _)| *it == self);
+        its.map(|(_, name)| *name).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Kept {
     pub account: Option<Account>,
-    pub pending: Option<Pending>,
-    /// What the app began of late, each attempt to sign in and the key made for
-    /// it: one that comes back once it is over is known for its own.
-    pub begun: Vec<Pending>,
+    pub owed: Option<Owed>,
+    /// The attempt to sign in that was open.
+    pub pending: Option<Attempt>,
+    /// The attempts to sign in that the app began of late: one that comes back once
+    /// it is over is known for its own.
+    pub begun: Vec<Attempt>,
     /// The home its person was at last.
     pub shown: Option<Home>,
     /// The release the program ran as last: one that starts as a newer one
@@ -294,6 +333,7 @@ impl Kept {
             &["v", "homes"],
             &[
                 "account",
+                "owed",
                 "pending",
                 "begun",
                 "shown",
@@ -307,11 +347,12 @@ impl Kept {
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
             account: fields.may("account", |it| Account::read(it).ok())?,
-            pending: fields.may("pending", |it| Pending::read(it).ok())?,
+            owed: fields.may("owed", |it| Owed::named(it.as_text()?))?,
+            pending: fields.may("pending", |it| Attempt::read(it).ok())?,
             begun: fields
                 .may("begun", |it| {
                     let all = it.as_list()?.iter();
-                    all.map(|it| Pending::read(it).ok()).collect()
+                    all.map(|it| Attempt::read(it).ok()).collect()
                 })?
                 .unwrap_or_default(),
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
@@ -347,11 +388,14 @@ impl Kept {
         if let Some(account) = &self.account {
             members.insert("account".to_owned(), account.to_json());
         }
+        if let Some(owed) = self.owed {
+            members.insert("owed".to_owned(), owed.name().into());
+        }
         if let Some(pending) = &self.pending {
             members.insert("pending".to_owned(), pending.to_json());
         }
         if !self.begun.is_empty() {
-            let begun = self.begun.iter().map(Pending::to_json).collect();
+            let begun = self.begun.iter().map(Attempt::to_json).collect();
             members.insert("begun".to_owned(), Value::List(begun));
         }
         if let Some(shown) = &self.shown {
@@ -375,14 +419,44 @@ impl Kept {
         json::write(&Value::Object(members))
     }
 
-    /// Whether `before` had somebody signed in who is not signed in here. A
-    /// start that went by `before` would sign them in again.
-    pub fn signs_out(&self, before: &Self) -> bool {
-        let signed_in = |it: &Self| {
-            let account = it.account.as_ref().filter(|it| it.signed_in);
+    /// Whether a start that finds this would do what its person wants no more, who has
+    /// `next` kept: sign somebody in who asked to be out, or remove what is to stay.
+    pub fn is_called_off_by(&self, next: &Self) -> bool {
+        let comes_in = |it: &Self| {
+            let account = it.account.as_ref();
+            let account = account.filter(|account| account.signed_in && it.owed.is_none());
             account.map(|it| it.identifier)
         };
-        signed_in(before).is_some() && signed_in(self) != signed_in(before)
+        let removes = |it: &Self| it.owed == Some(Owed::Removal);
+        let has_any = next.account.is_some() || !next.homes.is_empty();
+        let is_in = comes_in(self).is_some() && comes_in(next) != comes_in(self);
+        is_in || removes(self) && !removes(next) && has_any
+    }
+
+    /// The same once it is set aside, where what came after it could not be written. The
+    /// next start goes by the more careful of the two: it has whoever is signed in here
+    /// signed out, and removes nothing.
+    #[must_use]
+    pub fn aside(mut self) -> Self {
+        self.owed = Some(Owed::SignOut);
+        self
+    }
+
+    /// What a start that finds this makes of it: whoever asked to be out is, and nothing
+    /// is there of anybody where all of it was to be removed.
+    #[must_use]
+    pub fn comes_to(&self) -> Self {
+        let mut kept = self.clone();
+        match kept.owed.take() {
+            None => {}
+            Some(Owed::Removal) => kept.leave_all(),
+            Some(Owed::SignOut) => {
+                if let Some(account) = &mut kept.account {
+                    account.signed_in = false;
+                }
+            }
+        }
+        kept
     }
 
     /// The homes of this account, in the order they were added.
@@ -452,13 +526,13 @@ impl Kept {
         self.account = Some(account);
     }
 
-    /// The app has this account no more: nothing of it is kept.
-    pub fn leave_account(&mut self) {
-        if let Some(account) = self.account.take() {
-            self.begun.clear();
-            self.unopened = false;
-            self.retain(|it| it.account != account.identifier);
-        }
+    /// Nothing is kept of anybody: no account, no home and nothing that was begun.
+    /// How the program goes on by itself is this computer's, and stays.
+    pub fn leave_all(&mut self) {
+        (self.account, self.owed) = (None, None);
+        (self.pending, self.unopened) = (None, false);
+        self.begun.clear();
+        self.retain(|_| false);
     }
 
     fn is_anothers(&self, home: &KeptHome) -> bool {
@@ -469,13 +543,6 @@ impl Kept {
     /// Whether anything is kept of an account that is not the app's now.
     pub fn has_others(&self) -> bool {
         self.homes.iter().any(|it| self.is_anothers(it))
-    }
-
-    /// Nothing is kept of any account but the app's own.
-    pub fn leave_others(&mut self) {
-        let own = self.account.as_ref().map(|it| it.identifier);
-        self.begun.clear();
-        self.retain(|it| own == Some(it.account));
     }
 
     /// The home that was shown last is named no longer than it is kept.
@@ -499,13 +566,13 @@ mod tests {
         let digest = format!("sha256:{}", "7".repeat(64));
         json!({
             "v": 1,
-            "account": {"identifier": ALICE, "handle": "alice", "seq": 3, "head": digest, "signed_in": true},
+            "account": {"identifier": ALICE, "handle": "alice", "seq": 3, "head": digest, "key": digest, "signed_in": true},
             "pending": {
-                "attempt": "A".repeat(43), "kid": digest, "expires_at": 9, "account": ALICE,
+                "attempt": "A".repeat(43), "expires_at": 9,
             },
             "begun": [
-                {"attempt": format!("{}Q", "A".repeat(42)), "kid": digest, "expires_at": 3},
-                {"attempt": "A".repeat(43), "kid": digest, "expires_at": 9},
+                {"attempt": format!("{}Q", "A".repeat(42)), "expires_at": 3},
+                {"attempt": "A".repeat(43), "expires_at": 9},
             ],
             "shown": "https://alice.example",
             "release": "2.1.0",
@@ -548,6 +615,19 @@ mod tests {
         assert_eq!(read(&json!({"v": 1, "homes": []})), Ok(Kept::default()));
     }
 
+    /// What is owed is done by a start that reads it, and is nothing to be guessed.
+    #[test]
+    fn what_is_owed_reads_back() {
+        for owed in [Owed::SignOut, Owed::Removal] {
+            let mut kept = read(&whole()).unwrap();
+            kept.owed = Some(owed);
+            assert_eq!(Kept::read(kept.write().as_bytes()), Ok(kept));
+        }
+        let mut other = whole();
+        other["owed"] = "update".into();
+        assert_eq!(read(&other), Err(Unread));
+    }
+
     /// Nothing is made out of a part of a record: whoever is signed in and
     /// what a home gave are not to be guessed.
     #[test]
@@ -575,10 +655,6 @@ mod tests {
             (
                 "one begun of no attempt",
                 changed(&|it| it["begun"][1]["attempt"] = "".into()),
-            ),
-            (
-                "one begun for no key",
-                changed(&|it| drop(it["begun"][0].as_object_mut().unwrap().remove("kid"))),
             ),
             (
                 "a home of no address",
@@ -663,22 +739,48 @@ mod tests {
         }
     }
 
+    /// What is there is set aside where a start by it would sign somebody in who is to be
+    /// out, or remove what is to stay, and for nothing else.
     #[test]
-    fn signing_out_is_told_from_every_other_change() {
-        let signed_in = read(&whole()).unwrap();
-        let mut signed_out = signed_in.clone();
-        signed_out.account.as_mut().unwrap().signed_in = false;
-        let mut waits_no_more = signed_in.clone();
+    fn what_is_called_off_is_told_from_every_other_change() {
+        let is_in = read(&whole()).unwrap();
+        let owes = |owed: Option<Owed>, signed_in: bool| {
+            let mut kept = is_in.clone();
+            kept.owed = owed;
+            kept.account.as_mut().unwrap().signed_in = signed_in;
+            kept
+        };
+        let (out, asked) = (owes(None, false), owes(Some(Owed::SignOut), true));
+        let removes = owes(Some(Owed::Removal), true);
+        let nobodys = Kept::default();
+        let mut waits_no_more = is_in.clone();
         waits_no_more.pending = None;
-        assert!(signed_out.signs_out(&signed_in));
-        assert!(Kept::default().signs_out(&signed_in));
-        for (now, before) in [
-            (&waits_no_more, &signed_in),
-            (&signed_in, &signed_out),
-            (&signed_out, &signed_out),
-            (&signed_in, &Kept::default()),
-        ] {
-            assert!(!now.signs_out(before));
+        let rows = [
+            // They are to be out, whether or not they said how.
+            (&is_in, &out, true),
+            (&is_in, &asked, true),
+            (&is_in, &nobodys, true),
+            // A removal is called off, for whoever stays and for whoever does not.
+            (&removes, &is_in, true),
+            (&removes, &asked, true),
+            (&removes, &out, true),
+            // It is ended by the next start, and so is one that is begun.
+            (&removes, &nobodys, false),
+            (&is_in, &removes, true),
+            (&asked, &removes, false),
+            // They stay, or come in: the next start has them out, and that is careful.
+            (&asked, &is_in, false),
+            (&out, &is_in, false),
+            (&nobodys, &is_in, false),
+            (&is_in, &waits_no_more, false),
+            (&out, &out, false),
+        ];
+        for (nth, (there, next, is_called_off)) in rows.into_iter().enumerate() {
+            assert_eq!(there.is_called_off_by(next), is_called_off, "{nth}");
+            // By what is set aside nobody comes in, and everything is there.
+            let aside = there.clone().aside();
+            assert!(!aside.is_called_off_by(&out), "{nth}");
+            assert_eq!(aside.homes, there.homes);
         }
     }
 
