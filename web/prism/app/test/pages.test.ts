@@ -10545,9 +10545,9 @@ test("a version of one's own is published by a second press at its button, to th
   // What is called local is offered no publishing, and says how it comes to be publishable. A namespace that only begins so is one as any other.
   const local = await shown(entry(on, "r:local.weather"));
   const offered = (page: Page) => page.tagged("button").filter(({ textContent }) => textContent === "Publish this").length;
-  assert.deepEqual([offered(local), local.textContent.includes("An entry named local stays on this CYFR.")], [0, true]);
+  assert.deepEqual([offered(local), local.textContent.includes("An entry in the local namespace stays on this CYFR.")], [0, true]);
   const domain = await shown(entry(on, "r:local.example.com.weather"));
-  assert.deepEqual([offered(domain), domain.textContent.includes("An entry named local stays on this CYFR.")], [1, false]);
+  assert.deepEqual([offered(domain), domain.textContent.includes("An entry in the local namespace stays on this CYFR.")], [1, false]);
 
   // Of one's own under a namespace, only what was built or made here is: not what came from a registry.
   const made = await shown(entry(on, "r:alice.weather"));

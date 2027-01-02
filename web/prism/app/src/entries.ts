@@ -28,7 +28,7 @@ const isLocal = (entry: string) => {
 };
 /** Whether a version that came so is its person's to publish. */
 const isMine = (origin: Origin) => origin === "built" || origin === "forked";
-const LOCAL_STAYS = "An entry named local stays on this CYFR. To publish it, make a copy under your namespace below: yourname.thing instead of local.thing.";
+const LOCAL_STAYS = "An entry in the local namespace stays on this CYFR. To publish it, make a copy under your namespace below: yourname.thing instead of local.thing.";
 /** What each kind of entry is, said once where the page begins. */
 const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions your Aqua reads.";
 const PAGES = "A tincture is a page. CYFR can’t open these yet.";
