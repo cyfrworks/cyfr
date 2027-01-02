@@ -131,7 +131,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
   await isHome();
   await wait(2000);
   const says = await desk.shows();
-  assert.ok(![SAYS.update, SAYS.signIn].some((its) => says.includes(its)), "what runs is still the older one, or has lost its account");
+  assert.ok(![SAYS.update, SAYS.signIn, `heading: ${SAYS.signedOut}`].some((its) => says.includes(its)), "what runs is still the older one, or has lost its account");
   await app.isUpdated(newer);
   await app.looksAtHomes();
   for (const host of hosts) await desk.sees(host);

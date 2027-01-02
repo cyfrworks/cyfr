@@ -72,16 +72,32 @@ async function run(keep, pictures) {
   /** What the document said since it handed over its channel. */
   const asked = () => call(() => window.host.asked.slice(1).map(([command, { message }]) => [command, (({ arm: _, ...said }) => said)(JSON.parse(message))]));
   let shots = 0;
-  const picture = async (name) => {
+  const picture = async (name, window = WINDOW) => {
     // What is laid out for a window of its own is as wide as it, and nothing of it is beyond its edge.
     assert.deepEqual(await call(() => {
       const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
       return [dialog.offsetWidth, dialog.offsetHeight, dialog.scrollWidth <= dialog.clientWidth];
-    }), [WINDOW.width, WINDOW.height, true], name);
+    }), [window.width, window.height, true], name);
     // Its answers stand at its right, and what is too wide there would go out at the left, where nothing scrolls to it.
     assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .answers button")].filter((made) => made.checkVisibility() && made.getBoundingClientRect().left < 0).map((made) => made.textContent)), [], name);
     // A row's keys stand on one line, however many they are: none is left alone under the others. So do those of a CYFR in the list.
     assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .row, dialog[open] .cyfr .beside")].filter((row) => new Set([...row.querySelectorAll(row.matches(".beside") ? ":scope > button" : "button")].map((made) => Math.round(made.getBoundingClientRect().top))).size > 1).map((row) => row.innerText)), [], name);
+    // A page of the app's own is one column in the middle of its window: as much room is over it as between it and the line at the window's foot, and it is as far from the left as from the right. The list has the whole window, and a page that the system's own window lies over begins at the top.
+    const column = await call(() => {
+      const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
+      const face = dialog.getAttribute("data-face");
+      if (!face || face === "list" || dialog.hasAttribute("data-under") || dialog.scrollHeight > dialog.clientHeight) return null;
+      const foot = dialog.querySelector(".foot");
+      const parts = [...dialog.querySelectorAll("h2, p, button, input, dl, details, .mark, .chip, .trouble, .moving")].filter((made) => made.checkVisibility() && !foot?.contains(made) && getComputedStyle(made).position !== "absolute");
+      const boxes = parts.map((made) => made.getBoundingClientRect());
+      const [top, bottom] = [Math.min(...boxes.map(({ top }) => top)), Math.max(...boxes.map(({ bottom }) => bottom))];
+      const title = dialog.querySelector("h2").getBoundingClientRect();
+      return { over: top - parseFloat(getComputedStyle(dialog).paddingTop), under: (foot?.getBoundingClientRect().top ?? dialog.clientHeight) - bottom, left: title.left, right: dialog.clientWidth - title.right, wide: title.width };
+    });
+    if (column) {
+      assert.ok(Math.abs(column.over - column.under) <= 32 && column.over > 0, `${name}: ${JSON.stringify(column)}`);
+      assert.ok(Math.abs(column.left - column.right) <= 1 && column.wide <= 360, `${name}: ${JSON.stringify(column)}`);
+    }
     if (!pictures) return;
     shots++;
     // What a guard held back has come to look itself again: nothing is pictured halfway there.
@@ -722,11 +738,19 @@ async function run(keep, pictures) {
     await page.type("\n");
     assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), ["start", "failed"].includes(signIn.step) ? [{ start: {} }] : [], signIn.step);
     if (signIn.step === "failed") await says({ t: "say", token, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "surface" } });
+    // So it is in the app's smallest window, and with large letters, where the window has half its width and height for them: the page begins at its top then, and scrolls.
+    for (const [look, size, scale] of [["small", { width: 400, height: WINDOW.height }, 2], ["large", { width: WINDOW.width / 2, height: WINDOW.height / 2 }, 4]]) {
+      await page.devtools("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: scale, mobile: false });
+      await ready();
+      await picture(`sign-in-${nth}-${look}`, size);
+    }
+    await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
+    // A window that changed holds its keys until the host says again that they count.
+    await says({ t: "arm", token, nth: 2 }).then(ready);
   }
-  await ready();
   await press("Use another account");
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: `sign-in-${signIns.length - 1}` }]);
-  step("each step of a sign-in is shown in the app's window, and Return begins one and ends none");
+  step("each step of a sign-in is shown in the app's window as a column in its middle, in the smallest window and with large letters too, and Return begins one and ends none");
 
   const answers = {
     ...HELD,

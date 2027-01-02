@@ -26,6 +26,8 @@ export const SAYS = {
   /** What that one's line of the menu says after its name. */
   isNew: " · New",
   signIn: "Sign in to CYFR",
+  /** The same page of an app that has an account and nobody signed in. */
+  signedOut: "Signed out",
   browser: "Continue in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
@@ -108,7 +110,8 @@ export function pages(desk) {
       await app.looksAtHomes();
       await desk.presses("menu item", "Your CYFRs…");
       await presses("Sign out");
-      await desk.sees(SAYS.signIn);
+      // The list may say of a row that it is signed out: the page is known by its heading.
+      await until("the page of whoever is signed out", async () => (await desk.shows()).split("\n").includes(`heading: ${SAYS.signedOut}`));
     },
 
     /** Has the menu come up at the name of the home that is shown. */
