@@ -21,7 +21,7 @@ import { stubHome } from "../kernel/test/stub-home.ts";
 import { ME } from "../kernel/test/stub-roster.ts";
 import { click, proof } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
-import { APP, GUARD_MS, person } from "./person.mjs";
+import { APP, person } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const LINES = 400;
@@ -43,7 +43,8 @@ await proof(async (keep) => {
   await page.goto(`${home.origin}/login`);
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.call(KERNEL, click, "button", "Sign in");
-  await person(page, KERNEL).sign();
+  const { sign, pressOnceFree } = person(page, KERNEL);
+  await sign();
   await page.waitFor(APP, "today's thread", () => document.querySelector(".composer textarea") !== null);
 
   // ── it opens ────────────────────────────────────────────────
@@ -364,9 +365,8 @@ await proof(async (keep) => {
   });
   await page.call(APP, () => document.querySelector(".said-below").click());
   await page.call(APP, () => document.querySelector('.composer [title="Attach files"]').click());
-  await page.waitFor(KERNEL, "the host asking for files", () => document.querySelector("header aside").textContent.includes("Choose files from this device?"));
-  await sleep(GUARD_MS + 50);
-  await page.call(KERNEL, click, "header aside button", "Choose");
+  await page.waitFor(KERNEL, "the host asking for files", () => !document.querySelector("header aside").hidden && document.querySelector("header aside").textContent.includes("Choose files from this device?"));
+  await pressOnceFree("header aside button", "Choose");
   await page.waitFor(APP, "the picture beside the words", () => document.querySelector(".composer .chosen").textContent.includes("cat.png"));
   home.late = 1_500;
   await page.call(APP, () => document.querySelector(".composer .send").click());
@@ -380,5 +380,67 @@ await proof(async (keep) => {
   assert.equal(await page.call(APP, isWhole), true);
   home.late = 0;
   step("whoever sends a picture sees all of it, whatever goes from above the box as it comes");
+
+  // ── what answers them is longer than there is room for ──────
+  const replies = async (body) => {
+    const had = await page.call(APP, () => document.querySelectorAll(".said > li").length);
+    home.say({ message: { id: `msg_reply_${had}`, at: Date.now(), author: { aqua: ME }, body } }, SHORT);
+    await page.waitFor(APP, "the reply", (lines) => document.querySelectorAll(".said > li").length === lines, had + 1);
+    await sleep(200);
+  };
+  const writes = async (words) => {
+    await page.call(APP, () => document.querySelector(".composer textarea").focus());
+    await page.type(words);
+    await page.call(APP, () => document.querySelector(".composer .send").click());
+    await page.waitFor(APP, "what they said", (words) => document.querySelector(".said > li:last-child").textContent.includes(words), words);
+    await sleep(200);
+  };
+  /** How far the line that is `back` from the last begins below the edge of the messages. */
+  const begins = (back) => Math.round([...document.querySelectorAll(".said > li")].at(-1 - back).getBoundingClientRect().top - document.querySelector(".said").getBoundingClientRect().top);
+  await replies("In a word: yes.");
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true }, "a short one is read at the end");
+  await replies(Array.from({ length: 60 }, (_, nth) => `${nth + 1}. One more thing that I can do for you.`).join("\n"));
+  assert.ok(Math.abs(await page.call(APP, begins, 0)) <= 2, `it begins ${await page.call(APP, begins, 0)} px below the edge`);
+  assert.deepEqual([(await page.call(APP, end)).at, await page.call(APP, isMore)], [false, true]);
+  await replies("And one thing more.");
+  assert.ok(Math.abs(await page.call(APP, begins, 1)) <= 2, "what comes then leaves it where it is");
+  await writes("Thank you");
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true });
+  step("an answer that is longer than there is room for is read from its beginning, and what its person says next brings them to the end");
+
+  // One that is a few pixels too long as well: its first line would be cut off.
+  const PLAN = Array.from({ length: 12 }, (_, nth) => `${nth + 1}. One more thing that I can do for you.`).join("\n");
+  /** How much higher the last line is than there is room for. */
+  const over = () => {
+    const [log, line] = [document.querySelector(".said"), document.querySelector(".said > li:last-child")].map((made) => made.getBoundingClientRect());
+    return Math.round(line.height - (line.bottom - log.top));
+  };
+  await replies(PLAN);
+  await page.resize(1280, 860 + (await page.call(APP, over)) - 24);
+  await sleep(300);
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true }, "what was read already is where it was");
+  await replies(PLAN);
+  assert.ok(Math.abs((await page.call(APP, over)) - 24) <= 2 || Math.abs(await page.call(APP, begins, 0)) <= 2, `${await page.call(APP, over)} px too high`);
+  assert.ok(Math.abs(await page.call(APP, begins, 0)) <= 2, `it begins ${await page.call(APP, begins, 0)} px below the edge`);
+  await page.resize(1280, 860);
+
+  // ── a thread where others write most ────────────────────────
+  const OTHERS = "sth_01a09fee-045b-770b-b745-a62792bb8798";
+  home.shares({ thread: OTHERS, title: "Move" });
+  const others = (nth) => home.say({ message: { id: `msg_move_${nth}`, at: from + nth * 60_000, author: nth % 60 === 0 ? { person: ME } : { aqua: ME }, body: BODIES[nth % BODIES.length] } }, OTHERS);
+  for (let nth = 0; nth < LINES; nth++) others(nth);
+  await page.waitFor(APP, "that thread", () => [...document.querySelectorAll(".thread-link")].some((made) => made.textContent.includes("Move")));
+  await page.call(APP, () => [...document.querySelectorAll(".thread-link")].find((made) => made.textContent.includes("Move")).click());
+  await page.waitFor(APP, "all of it", (lines) => document.querySelectorAll(".said > li").length === lines, LINES);
+  await writes("I have the keys.");
+  for (let nth = 0; nth < 6; nth++) {
+    await anew();
+    assert.deepEqual(await page.call(APP, end), { at: true, seen: true }, `read from its start, ${nth + 1}`);
+  }
+  for (let nth = LINES; nth < LINES + 40; nth++) others(nth);
+  await page.waitFor(APP, "what came at once", (lines) => document.querySelectorAll(".said > li").length === lines, LINES + 41);
+  await sleep(200);
+  assert.deepEqual(await page.call(APP, end), { at: true, seen: true }, "many short ones at once");
+  step("whoever wrote in a thread and is at its end stays there, also where it is read from its start and as others write much at once");
   console.log(`\n${passed} steps passed in ${ENGINE}`);
 });

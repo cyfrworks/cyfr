@@ -43,7 +43,9 @@ pub use publish::{NO_LINKS, move_new};
 pub use quarantine::came_from_elsewhere;
 pub use quit::quits;
 pub use refuse::refuse;
-pub use sight::{InDock, comes_forward, hides, hides_no_more, in_dock, is_another_in_front};
+pub use sight::{
+    InDock, comes_forward, hears_of_the_dock, hides, hides_no_more, in_dock, is_another_in_front,
+};
 
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     let watch = Arc::new(screen::Screen);

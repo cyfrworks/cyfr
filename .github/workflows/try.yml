@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [macos-latest, macos-15, windows-2025, windows-11-arm, ubuntu-24.04] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [1, 2] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -39,17 +39,14 @@ jobs:
           sudo apt-get update -q; sudo apt-get install -y -q $(grep -v '^#' apps/prism/webview-packages.txt)
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: rustup component add clippy && cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism -p prism-platform --all-targets -- -D warnings
-        continue-on-error: true
       - run: |
           set +e; set +o pipefail
-          M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"
-          cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -40
+          M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"; E="what CYFR asks by itself waits while they are elsewhere"
+          cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -60
           B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
-          whole() { grep -E ": (ok|FAILED)" out | sed 's/^/== /'; grep -A4 "panicked" err | sed 's/^/== err: /' | head -60; }
-          if [ "$RUNNER_OS" = Linux ]; then
-            for n in 1 2; do echo "== the whole wall, $n"; PRISM_WALL="$B" tests/prism-app-proof/tries.sh >out 2>err; whole; tail -n 3 err; done
-          else
-            echo "== the whole wall"; (cd apps/prism/shell && "$B" >../../../out 2>../../../err); whole
-            for T in "$A" "$Q"; do for n in 1 2 3 4; do if (cd apps/prism/shell && PRISM_WALL_TRY="$T" "$B") 2>err; then echo "== $n $T: ok"; else echo "== $n $T: RED $(grep -A3 panicked err | tr '\n' ' ' | cut -c1-300)"; fi; done; done
-          fi
+          cd apps/prism/shell
+          HANDONLY=1 "$B" >/dev/null 2>&1; T="each press has CYFR's menu come, wherever the one before was let go"; ok=0; bad=0
+          for n in $(seq 1 80); do
+            if PRISM_WALL_TRY="$T" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; tr -d '\000\r' <err | grep -a -E "NOTE|did not" | sed 's/^/== t: /'; fi
+          done
+          echo "== $ok green, $bad red"

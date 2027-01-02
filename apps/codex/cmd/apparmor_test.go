@@ -153,11 +153,12 @@ func TestAppArmorStoppedLoadsNothing(t *testing.T) {
 		if err == nil || err.Error() != "Nothing was changed. Run `cyfr up` again afterwards" {
 			t.Fatalf("answered %v\n%s", err, out)
 		}
-		if !strings.Contains(out, "\n  "+loadCommand+"\n") {
-			t.Errorf("the account was not shown the one command for whoever administers the machine:\n%s", out)
+		want := notHeld + "Your account, " + currentAccount(t) + ", is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to install the cyfr command for their own account, then run this:\n  " + loadCommand + "\n"
+		if out != want {
+			t.Errorf("printed:\n%s\nwant:\n%s", out, want)
 		}
-		if s.applied != nil || s.authenticated != 0 || strings.Contains(out, "(yes/no)") {
-			t.Errorf("applied %q, sudo asked %d times, or the question was asked:\n%s", s.applied, s.authenticated, out)
+		if s.applied != nil || s.authenticated != 0 {
+			t.Errorf("applied %q, sudo asked %d times", s.applied, s.authenticated)
 		}
 	})
 }

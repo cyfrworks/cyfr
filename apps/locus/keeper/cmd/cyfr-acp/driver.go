@@ -49,6 +49,9 @@ const (
 	offerWait = 10 * time.Second
 	// leaveWait bounds leaving a session while the driver stays open.
 	leaveWait = 2 * time.Second
+	// effortsWait bounds the reading of each model's efforts in a listing,
+	// which selects one after another: the models are known by then.
+	effortsWait = 3 * time.Second
 	// doneWait is how long a prompt whose answer reads as whole is given to go
 	// on, where the program answers it only once what the prompt left running
 	// has ended (profile.soFar).
@@ -140,14 +143,16 @@ type driver struct {
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
 	// server the name it takes in this start's session (serverName).
 	socketName, stub, server string
-	// answerWait, listWait, offerWait and doneWait are the driver's
-	// bounds (the constants).
-	answerWait, listWait, offerWait, doneWait time.Duration
+	// answerWait, listWait, offerWait, effortsWait and doneWait are the
+	// driver's bounds (the constants), and modelsWait the wire's of a listing.
+	answerWait, listWait, offerWait, effortsWait, doneWait, modelsWait time.Duration
 
 	inbox chan func() error
 	// stopApart ends the command that runs beside the loop, nil for none.
 	stopApart func() <-chan struct{}
-	sock      *toolsock.Server
+	// tidies are what listings left to be tidied up after their answers.
+	tidies []tidied
+	sock   *toolsock.Server
 
 	h         *brainwire.Process
 	starting  *starting
@@ -202,8 +207,9 @@ type driver struct {
 func newDriver(p *profile, command []string, c *brainwire.Conn) *driver {
 	c.Env = p.env
 	return &driver{p: p, harnessCommand: command, c: c, socketName: toolsock.Name, stub: defaultStub,
-		answerWait: answerWait, listWait: listWait, offerWait: offerWait, doneWait: doneWait,
-		inbox: make(chan func() error), prompts: map[string]*prompt{}, own: map[string]*ownCall{}}
+		answerWait: answerWait, listWait: listWait, offerWait: offerWait, effortsWait: effortsWait, doneWait: doneWait,
+		modelsWait: brainwire.ModelsWait,
+		inbox:      make(chan func() error), prompts: map[string]*prompt{}, own: map[string]*ownCall{}}
 }
 
 // before says whether the program's version, read before the driver first
@@ -334,9 +340,9 @@ func (d *driver) unlistedAccess() string {
 // start holds the start to what the program takes, names CYFR's server
 // where it has tools, and then starts the program
 // and in it the session (begin). A configuration the program cannot honour
-// ends the driver: an access the driver does not list, tools past the
-// profile's budget, tools at a version that cannot keep them apart from the
-// person's, and a model, effort or mode the program refuses.
+// ends the driver: an access the driver does not list, tools at a version
+// that cannot keep them apart from the person's, and a model, effort or mode
+// the program refuses.
 func (d *driver) start(members map[string]json.RawMessage, str func(string) string) error {
 	if d.h != nil {
 		return brainwire.Fail(2, brainwire.WhyBroken, "a start while the harness runs")
@@ -351,13 +357,6 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 		return brainwire.Fail(2, brainwire.WhyUnfit, d.unlistedAccess())
 	}
 	d.access = access.Native
-	// CYFR holds a turn's tools to this before it is admitted; a program that
-	// drops tools from a longer list without a word is never handed one.
-	if most := d.p.tools.MaxBytes; most > 0 {
-		if size, err := brainwire.ToolsBytes(d.tools); err != nil || size > most {
-			return brainwire.Fail(2, brainwire.WhyTooManyTools, fmt.Sprintf("CYFR's tools take %d bytes, past the %d %s takes whole, so nothing ran.", size, most, d.p.title))
-		}
-	}
 	session := str("session")
 	s := &starting{resume: session != "", session: session, system: str("system")}
 	switch {
@@ -1189,7 +1188,18 @@ func (d *driver) Ended() error {
 // input closes, and Stop asks it to end and kills it at the bound. The tool
 // socket closes after the program has ended.
 func (d *driver) Close() {
-	d.close(d.c.BeginClose())
+	deadline := d.c.BeginClose()
+	for _, t := range d.tidies {
+		close(t.stop)
+	}
+	d.close(deadline)
+	for _, t := range d.tidies {
+		select {
+		case <-t.done:
+		case <-d.c.CloseDue():
+		}
+	}
+	d.tidies = nil
 }
 
 func (d *driver) close(deadline time.Time) {

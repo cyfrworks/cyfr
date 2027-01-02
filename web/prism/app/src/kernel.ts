@@ -242,21 +242,17 @@ export class Kernel {
   }
 
   /**
-   * Asks for what its person answers in the kernel's bar. The bar has the keyboard meanwhile, and a browser forgets what had
-   * it on this page: that has it again once the page does, unless something else here got it.
+   * Asks for what its person answers in the kernel's bar, which has the keyboard meanwhile. Whoever asked may hold its button
+   * back until that is answered, and such a button cannot have the keyboard again as the page does (`keepsFocus`): it has it
+   * once it is let go of, unless something else here has it by then.
    */
   async #asks(message: Request, called?: AbortSignal): Promise<unknown> {
-    const { activeElement, body } = document;
-    let had: EventTarget | null = activeElement;
-    const moves = ({ target }: FocusEvent) => void (had = target);
-    document.addEventListener("focusin", moves);
+    const had = focused();
     try {
       return await this.#ask(message, called);
     } finally {
-      document.removeEventListener("focusin", moves);
-      // Whoever asked may hold its button back while it waits, and lets go of it first.
       setTimeout(() => {
-        if (had && had !== body && focused() === body) focuses(had as HTMLElement, { preventScroll: true });
+        if (had !== document.body && focused() === document.body) focuses(had as HTMLElement, { preventScroll: true });
       });
     }
   }

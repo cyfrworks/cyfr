@@ -14,7 +14,7 @@ use prima::json::{self, Members};
 use super::question::Outcome;
 use super::relay::{Providers, Told};
 use super::value::{Id, message};
-use super::{STATUS_WAIT_MS, UPDATE_WAIT_MS, Unread, VERSION_WAIT_MS};
+use super::{MODELS_WAIT_MS, STATUS_WAIT_MS, UPDATE_WAIT_MS, Unread, VERSION_WAIT_MS};
 use crate::locus::members::{Made, Record, Taken, Typed, records, texts, unsaid, words};
 
 /// The most bytes a start's tools take of their line. The rest is for what
@@ -279,13 +279,13 @@ impl Command {
     pub(crate) const fn answered_within_ms(&self) -> Option<u64> {
         match self {
             Self::Status(_) => Some(STATUS_WAIT_MS),
+            Self::Models(_) => Some(MODELS_WAIT_MS),
             Self::Update(_) => Some(VERSION_WAIT_MS + UPDATE_WAIT_MS + VERSION_WAIT_MS),
             Self::Start(_)
             | Self::Work(_)
             | Self::Post(_)
             | Self::Answer(_)
             | Self::Reply(_)
-            | Self::Models(_)
             | Self::Forget(_)
             | Self::Relay(_) => None,
         }

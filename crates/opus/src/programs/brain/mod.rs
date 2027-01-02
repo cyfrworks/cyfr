@@ -37,7 +37,7 @@ use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
 use crate::Opus;
 use crate::core::program::Driver;
 use crate::core::session::Over;
-use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work, tools_bytes};
+use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work};
 use crate::locus::brain::event::{Ending, Event};
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
@@ -68,9 +68,9 @@ const UNFIT: Refusal = invalid(
     "brain_words_unfit",
     "The program can't read this: it doesn't support a name or a type of file in it.",
 );
-const TOO_MANY_TOOLS: Refusal = invalid(
+const TOOLS_TOO_LONG: Refusal = invalid(
     "brain_tools_too_large",
-    "These are more tools than the program supports.",
+    "The description of a tool is longer than the program supports.",
 );
 
 /// A turn cannot provide the input or permission its program asks for.
@@ -97,15 +97,20 @@ fn gone(ended: Option<&Over>) -> Refusal {
 const GENERATION: u64 = 1;
 
 /// Whether a program of `driver` takes `tools` whole.
-fn fits(driver: &Driver, tools: &Vec<Tool>) -> bool {
+fn fits(driver: &Driver, tools: &[Tool]) -> bool {
     let is_short = |tool: &Tool| {
         let units = tool.description.encode_utf16().count();
         driver.max_description.is_none_or(|most| units <= most)
     };
     tools.iter().all(is_short)
-        && driver
-            .max_tools
-            .is_none_or(|most| tools_bytes(tools) <= most)
+}
+
+/// The word of each driver whose program does not take `tools` whole.
+#[cfg(feature = "testkit")]
+pub(crate) fn takes_not(tools: &[BrainTool]) -> Vec<&'static str> {
+    let tools = words::tools(tools).unwrap();
+    let takes_not = Driver::ALL.iter().filter(|it| !fits(it, &tools));
+    takes_not.map(|it| it.word).collect()
 }
 
 /// The brain of a thread, held by its turn. Whoever lets go of it otherwise
@@ -152,7 +157,7 @@ impl Programs<'_> {
         let program = opus.thinks(&start.program, &enter).await?;
         let driver = Driver::of(&program.definition.command).ok_or(NO_BRAIN)?;
         if !fits(&driver, &tools) {
-            return Err(TOO_MANY_TOOLS);
+            return Err(TOOLS_TOO_LONG);
         }
         let rests = &opus.held.rests;
         if let Some(mind) = rests.takes(&program.server, start.thread).await {

@@ -6,6 +6,7 @@
 // is no attribute it sets: what comes from a person, an Aqua or a stranger
 // is shown as what it says.
 
+import { isTab } from "../../shared/src/keys.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 
 export type Child = Node | string | false | undefined;
@@ -48,8 +49,14 @@ function gets(): void {
   const { element, from } = next;
   next = undefined;
   const at = document.activeElement;
-  // The page may have the focus by a press, which is for what is under it now: nothing is scrolled.
+  // Its person looks at the page as it stands: nothing is scrolled.
   if (element.isConnected && (at === from || at === document.body)) element.focus({ preventScroll: true });
+}
+
+/** Has `element` get the focus as the page gets it next. */
+function waits(element: HTMLElement): void {
+  next = { element, from: document.activeElement };
+  addEventListener("focus", gets, { once: true });
 }
 
 /**
@@ -58,9 +65,50 @@ function gets(): void {
  */
 export function focuses(element: HTMLElement | null | undefined, options?: FocusOptions): void {
   if (!element) return;
-  if (document.hasFocus()) return element.focus(options);
-  next = { element, from: document.activeElement };
-  addEventListener("focus", gets, { once: true });
+  if (document.hasFocus()) element.focus(options);
+  else waits(element);
+}
+
+/** What lost the focus last, as long as nothing was done on the page since, and whether its person is letting go of what has it: by a press, or by Tab. */
+let left: HTMLElement | undefined;
+let goes = false;
+
+/** The page has the focus no more. What had it until now has it again with the page: a browser may keep that as another window takes the focus, and forget it as a card comes meanwhile. */
+function loses(): void {
+  if (left) waits(left);
+  left = undefined;
+}
+
+/**
+ * Has what had the focus have it again each time the page does. As the kernel takes the focus from the application, for a card or for its line, a browser
+ * forgets what had it here, and gives it back to the page alone: what is typed then is typed to nothing. What its person let go of on the page before
+ * that, by a press beside it or by a key, is not brought back, nor what they left by Tab, which comes in again at the page's other end. Where they come back
+ * by a press on the page, what is under it has the focus, and nothing that waited for it.
+ */
+export function keepsFocus(): void {
+  document.addEventListener("focusout", ({ target }) => {
+    left = goes ? undefined : (target as HTMLElement);
+    // WebKit tells of it once the page has the focus no more, and the others before.
+    if (!document.hasFocus()) loses();
+  });
+  addEventListener("blur", loses);
+  // With another key held, Tab is the browser's own or the system's, and leads to nothing on the page.
+  document.addEventListener("keydown", (event) => void (goes = isTab(event) && !event.ctrlKey && !event.altKey && !event.metaKey), true);
+  // What a press takes the focus from loses it right after this. Where the press ends may be off the page, and is not told here then.
+  document.addEventListener("mousedown", () => void (goes = true), true);
+  for (const done of ["focusin", "pointermove", "mouseup", "keyup"]) document.addEventListener(done, () => void ([left, goes] = [undefined, false]), true);
+  document.addEventListener("pointerdown", () => void (next = undefined), true);
+}
+
+/** Tells `hears` each time this page is before its person again: from another window, or another tab. Returns what ends the telling. */
+export function comesBack(hears: () => void): () => void {
+  const sees = () => void (document.visibilityState !== "hidden" && hears());
+  addEventListener("focus", sees);
+  document.addEventListener("visibilitychange", sees);
+  return () => {
+    removeEventListener("focus", sees);
+    document.removeEventListener("visibilitychange", sees);
+  };
 }
 
 /** What is said of something to whoever does not see it has an id of its own, by which that is described. */
@@ -281,6 +329,8 @@ export interface View {
   reach?(live: boolean, restarted: boolean): void;
   /** A call was handed back that is said on this page, or the one that was is gone with its session: the page says so in place, and nothing else of it moves. */
   handed?(): void;
+  /** Its person signed for the program of this name as they set it up here, and it is there now: they go on with that. */
+  added?(program: string): void;
   /** Reads anew what the page lists, where it stands and with all that was typed beside it left alone. Answers whether that is all it shows of the home. */
   anew?(): boolean;
 }

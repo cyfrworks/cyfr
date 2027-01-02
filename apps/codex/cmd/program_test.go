@@ -195,13 +195,12 @@ func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
 		says    []string
 	}{
 		"another schema": {"0.9.0", "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.9.0\n", nil, []string{
-			"and release 0.10.0 runs only on one with the layout", "so nothing was stopped or changed.\nYour CYFR works as it did.\nIts files are on its Files page",
-			"To start over on release 0.10.0"}},
+			"Release 0.10.0 cannot use your CYFR's database, so nothing was stopped or changed.\nNothing in your CYFR has changed, and it can stay on release 0.9.0: you do not have to do anything.\nStarting over on release 0.10.0 deletes everything"}},
 		"an older CYFR's": {"0.8.0", "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
-			"To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'.\n"}},
-		"no answer": {"0.9.0", "", errors.New("docker exec failed"), []string{"could not read which layout your CYFR's database has"}},
+			"Your cyfr command is from another release. To switch back to your CYFR's release of the cyfr command, run 'cyfr update --version 0.8.0'.\n"}},
+		"no answer": {"0.9.0", "", errors.New("docker exec failed"), []string{"could not tell whether release 0.10.0 can use your CYFR's database"}},
 		"no answer, the file on the release": {"0.10.0", "", errors.New("docker exec failed"), []string{
-			"could not read which layout your CYFR's database has"}},
+			"could not tell whether release 0.10.0 can use your CYFR's database"}},
 		"its own": {"0.9.0", "CYFR_SCHEMA=" + schemaRelease + "\nCYFR_RELEASE=0.9.0\n", nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -95,8 +95,7 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 		return false, err
 	}
 	if !administers {
-		fmt.Fprintf(out, "Your account, %s, is not in the sudo or admin group, so cyfr cannot run commands as root. Ask an administrator of this machine to run this:\n  %s\n", account, loadAppArmor)
-		return false, fmt.Errorf("Nothing was changed. Run `%s` again afterwards", again)
+		return false, notAdministrator(out, account, loadAppArmor, true, again)
 	}
 	if err := rootStep(ctx, out, "These commands load it as root. They read the profile from the cyfr command:", appArmorCommands(apparmor.ProfileName), again, "Interrupted; the AppArmor profile was not loaded, so nothing was changed."); err != nil {
 		return true, err

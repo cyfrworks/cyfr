@@ -48,13 +48,15 @@ pub use system::notices;
 pub use system::presses;
 #[cfg(target_os = "macos")]
 pub use system::{
-    InDock, comes_forward, exchange, exchanges, hides, hides_no_more, in_dock, quits, shows_over,
+    InDock, comes_forward, exchange, exchanges, hears_of_the_dock, hides, hides_no_more, in_dock,
+    quits, shows_over,
 };
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
 pub use system::{
-    Still, changes_front, drawn, is_in_front, page_ends, page_hears, shows_put_away, still,
+    Still, changes_front, drawn, hands_on_front, is_in_front, page_ends, page_hears,
+    shows_put_away, still,
 };
 #[cfg(any(target_os = "macos", windows))]
 pub use system::{hold, stands_alone};

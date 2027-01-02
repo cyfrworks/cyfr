@@ -98,7 +98,8 @@ await proof(async (keep) => {
   /** The host asks about `address`, whole, and is told no: nothing opens, and the page has the keyboard again. */
   const asks = async (address) => {
     const question = `Open ${new URL(address).host} in a new tab?`;
-    await page.waitFor(KERNEL, question, (question) => document.querySelector("header aside")?.textContent.includes(question), question);
+    // The line keeps the words of its last question while it asks nothing.
+    await page.waitFor(KERNEL, question, (question) => !document.querySelector("header aside").hidden && document.querySelector("header aside").textContent.includes(question), question);
     assert.equal(await page.call(KERNEL, () => document.querySelector("header aside a").href), address);
     await page.call(KERNEL, click, "header aside button", "Cancel");
     await page.waitFor(KERNEL, "the question gone", () => document.querySelector("header aside").hidden);
@@ -121,10 +122,12 @@ await proof(async (keep) => {
     });
     await page.press(x + across, y + down);
   };
-  const even = async (what) => {
-    const { rows, is, isCut } = await page.call(APP, isEven);
-    assert.deepEqual([Math.round(rows * 10) / 10, isCut], [is, false], what);
-  };
+  /** The page may come to its size in more than one step, and the program is told of each. */
+  const even = (what) =>
+    until(what, async () => {
+      const { rows, is, isCut } = await page.call(APP, isEven);
+      return Math.round(rows * 10) / 10 === is && !isCut;
+    });
 
   await page.resize(1100, 900);
   await page.goto(`${home.origin}/login`);
@@ -133,10 +136,11 @@ await proof(async (keep) => {
   await person(page, KERNEL).sign();
   await page.waitFor(APP, "today's thread", () => document.querySelector(".composer textarea") !== null);
   assert.equal(await page.call(APP, () => performance.getEntriesByType("resource").some(({ name }) => /\/screen-/.test(name))), false, "nobody opened a terminal");
-  await page.call(APP, click, ".rail button", "Automation");
+  await page.call(APP, click, ".rail button", "Settings");
+  await page.call(APP, click, ".sections button", "Programs");
 
   // ── a menu ──────────────────────────────────────────────────
-  await opens("Sign in", grok);
+  await opens("Open terminal", grok);
   await sees("the menu", "▶ Sign in with Grok Build");
   const { columns, rows } = at.size;
   assert.ok(columns >= 50 && columns <= 200 && rows >= 15, `opened at ${columns} by ${rows}`);
@@ -232,7 +236,7 @@ await proof(async (keep) => {
 
   // ── the other sign-ins ──────────────────────────────────────
   for (const [program, known] of [["claude-code", "https://claude.ai/oauth/authorize?"], ["openai-codex", "https://auth.openai.com/codex/device"], ["antigravity", "https://accounts.google.com/o/oauth2/auth?"]]) {
-    await opens("Open a terminal", ({ writes }) => void writes(login(program)));
+    await opens("Open terminal", ({ writes }) => void writes(login(program)));
     await sees(program, known);
     const [whole] = /https:\/\/[^\s\u001b]+/.exec(login(program).replace(/\u001b\]8;[^\u0007]*\u0007/g, ""));
     await addressed(START);
@@ -243,7 +247,7 @@ await proof(async (keep) => {
   step("so is the address of each other sign-in, by its letters and not by what the program says of them");
 
   // ── a longer menu, and one that is come back to ─────────────
-  await opens("Open a terminal", (to) => opencode({ writes: (text) => to.writes(text) }));
+  await opens("Open terminal", (to) => opencode({ writes: (text) => to.writes(text) }));
   await sees("the longer menu", "● OpenCode");
   await even("letters that are no letters");
   await shoot("longer");
@@ -263,7 +267,7 @@ await proof(async (keep) => {
   // ── a program that means ill ────────────────────────────────
   await page.call(APP, () => void (globalThis.alert = () => (globalThis.reached = true)));
   const title = await page.call(APP, () => document.title);
-  await opens("Open a terminal", ({ writes }) => void writes(ILL));
+  await opens("Open terminal", ({ writes }) => void writes(ILL));
   await sees("what it wrote", "safe exe.gnp");
   await sleep(300);
   assert.deepEqual(await page.call(APP, strangers), []);
@@ -336,7 +340,7 @@ await proof(async (keep) => {
 
   // ── what is pasted ──────────────────────────────────────────
   await page.call(APP, click, "button", "Stop watching");
-  await opens("Open a terminal", ({ writes }) => void writes("Paste code here > "));
+  await opens("Open terminal", ({ writes }) => void writes("Paste code here > "));
   await sees("the prompt", "Paste code here");
   const pastes = (text) => page.call(APP, (text) => {
     const clipboardData = new DataTransfer();

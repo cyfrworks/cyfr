@@ -58,13 +58,18 @@ func windowHideNoMore() {
   hears(NSWindow.willCloseNotification) { inDock[$0] = nil }
 }()
 
+/// Hears from now how each of them stands with it. It is called on the main thread,
+/// before there is a window.
+@_cdecl("prism_program_hears_of_the_dock")
+func programHearsOfTheDock() {
+  MainActor.assumeIsolated { hearsOfTheDock }
+}
+
 /// Whether the program's window at the address `window` is in the Dock or goes there,
-/// which is 1, or is on its way back, which is 2. It is called on the main thread, and
-/// before the first window.
+/// which is 1, or is on its way back, which is 2. It is called on the main thread.
 @_cdecl("prism_window_in_dock")
 func windowInDock(_ window: UInt) -> UInt8 {
   MainActor.assumeIsolated {
-    _ = hearsOfTheDock
     guard let isThere = inDock[window] else { return 0 }
     let its = NSApplication.shared.windows.first { address($0) == window }
     return isThere && its?.isMiniaturized == false ? 2 : 1
@@ -77,15 +82,4 @@ func windowInDock(_ window: UInt) -> UInt8 {
 @_cdecl("prism_program_comes_forward")
 func programComesForward() {
   MainActor.assumeIsolated { NSApplication.shared.activate(ignoringOtherApps: true) }
-}
-
-/// Whether the window in front is another program's, as the window server has it. AppKit
-/// says so only once the main thread has heard of it.
-@_cdecl("prism_another_in_front")
-func anotherInFront() -> Bool {
-  let asked: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-  let all = CGWindowListCopyWindowInfo(asked, kCGNullWindowID) as? [[CFString: Any]] ?? []
-  // From the front to the back. Bars, menus and the Dock lie on layers of their own.
-  let front = all.first { $0[kCGWindowLayer] as? Int == 0 }
-  return front.map { $0[kCGWindowOwnerPID] as? pid_t != getpid() } ?? false
 }
