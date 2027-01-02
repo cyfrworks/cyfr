@@ -11,6 +11,8 @@ use prima::b64;
 use prima::identity::registry::LIFETIME_MS;
 use prima::testkit::{integer, own_vectors, text};
 
+use prima::identity::{Key, Verifier as _, web_authn::Assertion};
+
 use super::*;
 use crate::outside::Wall;
 use crate::testkit::{FakeDraw, FakePasskey, directory};
@@ -227,8 +229,14 @@ struct World {
     /// What becomes of what is sent next, and what happens meanwhile, in this order.
     fates: Vec<Fate>,
     meanwhile: Vec<Meanwhile>,
-    /// How often they used their passkey since the process started last.
+    /// The terms that they had before them and accepted.
+    agreed: Vec<String>,
+    /// Whether a name was claimed, and nobody knows what came of it.
+    is_claimed: bool,
+    /// How often they were asked for their passkey since the process started last, and
+    /// how often at the most by what its page said then.
     touches: u32,
+    most: u32,
     is_in: Option<String>,
     is_over: bool,
 }
@@ -254,7 +262,10 @@ impl World {
             went: Vec::new(),
             fates: fates.to_vec(),
             meanwhile: meanwhile.to_vec(),
+            agreed: Vec::new(),
+            is_claimed: false,
             touches: 0,
+            most: 0,
             is_in: None,
             is_over: false,
         }
@@ -267,11 +278,15 @@ impl World {
     /// The process ends, and another starts.
     fn restarts(&mut self) {
         self.making = None;
-        self.touches = 0;
+        (self.touches, self.is_claimed) = (0, false);
         if let Some(begun) = self.kept.clone() {
             // As the disk has it.
             let begun = Begun::read(&begun.to_json()).unwrap();
             let (making, acts) = Making::goes_on_with(directory(), begun);
+            let MakingStep::Finish { touches, .. } = making.says() else {
+                panic!("{:?}", making.says());
+            };
+            self.most = touches.into();
             self.making = Some(making);
             self.does(acts);
         }
@@ -334,7 +349,8 @@ impl World {
                     let user_id = *self.kept.as_ref().unwrap().account().bytes();
                     let gives = |passkey: &FakePasskey| Ok(passkey.gives(&user_id, &ask.challenge));
                     let given = gives(passkey);
-                    let came = match self.happens() {
+                    let happens = self.happens();
+                    let came = match happens {
                         Meanwhile::ClosesWindow => Err(Ungiven::Closed),
                         Meanwhile::OtherPasskey => gives(&FakePasskey::new(2)),
                         _ => given,
@@ -368,6 +384,7 @@ impl World {
         let came = match question {
             Question::Terms => Answered::Terms(came!(Ok(terms(&self.terms)))),
             Question::Holder(name) => {
+                self.is_claimed &= fate != Fate::Done;
                 Answered::Holder(came!(Ok(self.names.get(&name.to_string()).copied())))
             }
             Question::Registers { entry, .. } | Question::Appends { entry, .. } => {
@@ -376,6 +393,11 @@ impl World {
             Question::Does(signed) => {
                 let (request, went) = signed.into_parts();
                 assert!(!self.went.contains(&went), "it is sent twice");
+                if matches!(request.operation(), Operation::Claim { .. }) {
+                    assert!(!self.is_claimed, "it is asked first whose it is");
+                    self.is_claimed = matches!(fate, Fate::Lost | Fate::Unsent);
+                }
+                self.is_signed(&request, &went);
                 self.went.push(went);
                 Answered::Did(came!(self.registry_does(&request)))
             }
@@ -399,13 +421,35 @@ impl World {
         Ok(())
     }
 
-    /// As the registry does it, which holds who signed to the log.
+    /// The registry holds what it is sent to the account's log.
+    fn is_signed(&self, request: &Request, went: &str) {
+        let state = State::walk(&self.log, &Curves).unwrap();
+        let sig = serde_json::from_str::<Json>(went).unwrap()["sig"].clone();
+        let signed = request.signing_bytes();
+        if let Some(sig) = sig.as_str() {
+            let sig = b64::decode_url(sig).unwrap().try_into().unwrap();
+            let by = |key| Curves.ed25519(key, signed.as_bytes(), &sig);
+            assert!(state.recovery.iter().any(by));
+            return;
+        }
+        let sig = Assertion {
+            authenticator_data: bytes(&sig["authenticator_data"]),
+            client_data: bytes(&sig["client_data"]),
+            signature: bytes(&sig["signature"]),
+        };
+        let (challenge, home) = (request.challenge(), directory().home());
+        let by = |key: &Key| sig.verify(&key.point, &challenge, &home, &Curves).is_ok();
+        assert!(state.keys.iter().any(by));
+    }
+
+    /// As the registry does it.
     fn registry_does(&mut self, request: &Request) -> Result<(), Undone<Refused>> {
         assert!(request.expires_at() > self.now.wall);
         assert!(request.expires_at() <= self.now.wall + LIFETIME_MS);
         let account = Identifier::of(&Entry::read(&self.log[0]).unwrap());
         match request.operation() {
             Operation::Accept { version } => {
+                assert!(self.agreed.contains(version), "nobody read these");
                 if *version != self.terms {
                     return Err(Undone::Refused(Refused::PolicyRequired));
                 }
@@ -467,7 +511,10 @@ impl World {
                 } else {
                     ADA
                 };
-                making.makes(name, &terms.version)
+                {
+                    self.agreed.push(terms.version.clone());
+                    making.makes(name, &terms.version)
+                }
             }
             MakingStep::Code { .. } => making.saved(),
             MakingStep::Saved { .. } => {
@@ -476,7 +523,10 @@ impl World {
                 self.making().is_written(true)
             }
             MakingStep::Another { .. } => making.renames("ada-2"),
-            MakingStep::Terms { terms, .. } => making.agrees(&terms.version, &self.draw, now),
+            MakingStep::Terms { terms, .. } => {
+                self.agreed.push(terms.version.clone());
+                making.agrees(&terms.version, &self.draw, now)
+            }
             MakingStep::Finish { .. } => making.continues(&self.draw, now),
             MakingStep::Name { .. } | MakingStep::Working { .. } => {
                 let due = making.due().expect("it goes on by itself");
@@ -521,33 +571,36 @@ fn orders<T: Copy>(all: &[T], many: usize) -> Vec<Vec<T>> {
     })
 }
 
-/// Whatever fails from the first entry on, they have one account with one name, and are
-/// in, or it is finished already and they sign in as anybody does. Whoever only stopped
-/// has two touches to come back by at the most.
-#[test]
-fn an_account_is_made_whole_in_every_order_of_what_fails() {
-    for fates in orders(&FATES, 5) {
-        // The terms and the name come before there is anything to lose.
-        let all = [Fate::Done; 2].into_iter().chain(fates.clone());
-        let mut world = World::new(&all.collect::<Vec<_>>(), &[]);
-        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| world.runs()));
-        assert!(ran.is_ok(), "{fates:?}");
-        let accounts: Vec<_> = world.names.values().collect();
-        assert_eq!((accounts.len(), world.log.len()), (1, 2), "{fates:?}");
-        assert!(world.kept.is_none(), "{fates:?}");
-        let stops = [Fate::Done, Fate::EndsAfter, Fate::EndsBefore];
-        let only_stopped = fates.iter().all(|it| stops.contains(it));
-        assert!(!only_stopped || world.touches <= 2, "{fates:?}");
-    }
+/// What fails, after so many things that do not.
+fn after(well: usize, fates: &[Fate]) -> Vec<Fate> {
+    let well = std::iter::repeat_n(Fate::Done, well);
+    well.chain(fates.iter().copied()).collect()
 }
 
+fn runs(world: &mut World, what: &dyn std::fmt::Debug) {
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| world.runs()));
+    assert!(ran.is_ok(), "{what:?}");
+}
+
+/// Whatever fails, they have one account with one name, and are in, or it is finished
+/// already and they sign in as anybody does. Whoever only stopped is asked for no more
+/// touches than they were told, which are two at the most.
 #[test]
-fn an_account_is_begun_in_every_order_of_what_fails_before() {
-    for fates in orders(&FATES, 3) {
-        let mut world = World::new(&fates, &[]);
-        world.runs();
-        assert!(world.is_in.is_some(), "{fates:?}");
-        assert_eq!(world.names.len(), 1, "{fates:?}");
+fn an_account_is_made_whole_in_every_order_of_what_fails() {
+    // From the first thing on that is asked, and from the last before the name.
+    for (well, many) in [(0, 3), (3, 4)] {
+        for fates in orders(&FATES, many) {
+            let mut world = World::new(&after(well, &fates), &[]);
+            runs(&mut world, &(well, &fates));
+            let accounts = world.names.len();
+            assert_eq!((accounts, world.log.len()), (1, 2), "{fates:?}");
+            assert!(world.kept.is_none(), "{fates:?}");
+            let stops = [Fate::Done, Fate::EndsAfter, Fate::EndsBefore];
+            if fates.iter().all(|it| stops.contains(it)) {
+                let (touches, most) = (world.touches, world.most);
+                assert!(touches <= most && most <= 2, "{fates:?}");
+            }
+        }
     }
 }
 
@@ -555,13 +608,121 @@ fn an_account_is_begun_in_every_order_of_what_fails_before() {
 /// with a name of theirs, and one that is somebody else's by then is not it.
 #[test]
 fn an_account_is_made_whole_whatever_happens_meanwhile() {
-    for meanwhile in orders(&MEANWHILE, 3) {
-        for fates in orders(&FATES, 2) {
-            // Nothing happens before there is something to lose.
-            let meanwhile = [Meanwhile::Nothing; 2].into_iter().chain(meanwhile.clone());
-            let mut world = World::new(&fates, &meanwhile.collect::<Vec<_>>());
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| world.runs()));
-            assert!(ran.is_ok(), "{fates:?} {:?}", world.meanwhile);
+    let fates = [Fate::Done, Fate::Lost, Fate::Unsent, Fate::EndsAfter];
+    for well in 3..=5 {
+        for (meanwhile, fates) in orders(&MEANWHILE, 2)
+            .iter()
+            .flat_map(|it| orders(&fates, 3).into_iter().map(move |fates| (it, fates)))
+        {
+            let calm = std::iter::repeat_n(Meanwhile::Nothing, well);
+            let all: Vec<_> = calm.chain(meanwhile.iter().copied()).collect();
+            let mut world = World::new(&after(well, &fates), &all);
+            runs(&mut world, &(well, meanwhile, &fates));
+        }
+    }
+}
+
+impl World {
+    /// One whose entries are in the log, which is to be read back.
+    fn to_be_read() -> Self {
+        let mut world = Self::new(&after(4, &[Fate::Unsent]), &[]);
+        while world.log.len() < 2 {
+            world.goes_on();
+        }
+        world
+    }
+
+    fn reads_this(&mut self, log: Vec<Value>) -> MakingStep {
+        let account = self.kept.as_ref().unwrap().account();
+        self.making().open = Some(Open::Log);
+        let handle = Called::Nothing;
+        let directory = Directory::Answered { log, handle };
+        let (now, making) = (self.now, self.making.as_mut().unwrap());
+        making.read(&account, &directory, &self.draw, now);
+        making.says()
+    }
+}
+
+/// It is made once the log, read back, is the two entries that were sent: one of them
+/// alone is not it, nor is more than this process could have added, nor another's.
+#[test]
+fn the_log_that_is_read_back_is_the_one_that_was_sent() {
+    let whole = World::to_be_read().log.clone();
+    assert_eq!(whole.len(), 2);
+    let others = crate::testkit::FakeLog::new(3).values();
+    for log in [whole[..1].to_vec(), others, Vec::new()] {
+        let says = World::to_be_read().reads_this(log);
+        let refused = matches!(
+            says,
+            MakingStep::Failed {
+                why: Unmade::Refused,
+                ..
+            }
+        );
+        assert!(refused, "{says:?}");
+    }
+    let says = World::to_be_read().reads_this(whole);
+    assert!(
+        matches!(says, MakingStep::Working { trouble: None, .. }),
+        "{says:?}"
+    );
+}
+
+/// A passkey that no account takes is none, and its person is told. Whoever closes the
+/// window, or has none there, has lost nothing, and begins with another number.
+#[test]
+fn a_passkey_is_held_to_what_was_asked_for() {
+    let begins = || {
+        let mut world = World::new(&[], &[]);
+        world.goes_on();
+        let acts = world.making().makes(ADA, "v1");
+        let (number, _) = asked(acts);
+        let now = world.now;
+        let making = world.making.as_mut().unwrap();
+        let acts = making.answered(number, Answered::Holder(Ok(None)), &world.draw, now);
+        let make = acts.into_iter().find_map(|act| match act {
+            Act::Make(make) => Some(make),
+            _ => None,
+        });
+        (world, make.unwrap())
+    };
+    let passkey = FakePasskey::new(1);
+    let (mut world, make) = begins();
+    let number = Digest::from_bytes(make.challenge);
+    let now = world.now;
+    // One that was made for another number, as of an attempt before.
+    let other = Make {
+        challenge: [1; 32],
+        ..make.clone()
+    };
+    world.making().made(&number, Ok(passkey.made(&other)), now);
+    let says = world.making().says();
+    assert!(matches!(
+        says,
+        MakingStep::Failed {
+            why: Unmade::Unfit,
+            ..
+        }
+    ));
+    // What comes once it is over changes nothing.
+    assert!(
+        world
+            .making()
+            .made(&number, Ok(passkey.made(&make)), now)
+            .is_empty()
+    );
+    for (why, says_so) in [
+        (Ungiven::Closed, None),
+        (Ungiven::Nothing, Some(Unmade::NoWindow)),
+    ] {
+        let (mut world, make) = begins();
+        let number = Digest::from_bytes(make.challenge);
+        let now = world.now;
+        world.making().not_given(&number, why, now);
+        match (world.making().says(), says_so) {
+            (MakingStep::Name { name, .. }, None) => assert_eq!(name.as_deref(), Some(ADA)),
+            (MakingStep::Failed { why, .. }, Some(says)) => assert_eq!(why, says),
+            (says, _) => panic!("{says:?}"),
         }
     }
 }
