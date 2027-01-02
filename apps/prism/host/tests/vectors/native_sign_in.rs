@@ -82,7 +82,7 @@ fn the_account_pages_are_opened_with_one_request() {
         let (_, acts) = begun(text(&case["origin"]), &request["attempt"], at);
         let [
             Act::Keep(kept),
-            Act::Show(Step::Waiting { instead: false }),
+            Act::Show(Step::Waiting),
             Act::Open(address),
         ] = &acts[..]
         else {

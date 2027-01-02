@@ -82,7 +82,6 @@ impl Service {
     /// nobody can open: they say that they saved their recovery code before the
     /// first entry is sent; both entries are kept, to be sent again as they are;
     /// and it is made once the log, read at the end, is these two.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the host makes no account yet"))]
     pub(crate) async fn registers(
         &self,
         account: &Identifier,
@@ -93,7 +92,6 @@ impl Service {
 
     /// Has the directory take `entry` as the next of `account`'s log, as it does
     /// the first.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the host makes no account yet"))]
     pub(crate) async fn appends(
         &self,
         account: &Identifier,

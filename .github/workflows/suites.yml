@@ -415,6 +415,10 @@ jobs:
       - name: Test them
         run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
 
+      # It takes the place of what is on the clipboard, so nobody's own computer runs it.
+      - name: Test what the next program is given of the clipboard
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism-platform --lib -- --ignored what_is_copied
+
   enterprise:
     name: The hosting daemon
     if: contains(format(' {0} ', inputs.suites), ' enterprise ')

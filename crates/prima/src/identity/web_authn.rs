@@ -331,13 +331,12 @@ fn maker(aaguid: &[u8; AAGUID_BYTES]) -> Option<String> {
 impl Registration {
     /// The passkey this says was made at `origin`, over `challenge`, with its
     /// person present and verified. Nothing is signed by it: that the platform
-    /// handed it over is all that stands for it. `is_point` says whether an
-    /// uncompressed point is one of P-256, by the caller's curve.
+    /// handed it over is all that stands for it.
     pub fn verify(
         &self,
         challenge: &[u8; 32],
         origin: &Home,
-        is_point: impl FnOnce(&[u8; 65]) -> bool,
+        verifier: &dyn Verifier,
     ) -> Result<Registered, Unregistered> {
         let parts = [&self.attestation, &self.client_data];
         if parts.iter().any(|part| part.len() > MAX_PART_BYTES) {
@@ -369,7 +368,7 @@ impl Registration {
         if after != Some(&[]) {
             return Err(Unasserted::Malformed.into());
         }
-        if !is_point(&point) {
+        if !verifier.is_point(&point) {
             return Err(Unregistered::OffCurve);
         }
         Ok(Registered {
@@ -398,16 +397,13 @@ fn point(bytes: &[u8]) -> Option<([u8; 65], &[u8])> {
 mod tests {
     use super::*;
     use crate::b64;
+    use crate::identity::tests::Curves;
     use crate::testkit::{own_vectors, text};
 
     type Json = serde_json::Value;
 
     fn bytes(json: &Json) -> Vec<u8> {
         b64::decode_url(text(json)).unwrap()
-    }
-
-    fn is_point(point: &[u8; 65]) -> bool {
-        p256::PublicKey::from_sec1_bytes(point).is_ok()
     }
 
     fn registration(case: &Json) -> Registration {
@@ -427,7 +423,7 @@ mod tests {
         let taken = vectors.cases("registrations");
         assert_eq!(taken.len(), 5);
         for case in taken.iter().chain([asked]) {
-            let made = registration(case).verify(&challenge, &origin, is_point);
+            let made = registration(case).verify(&challenge, &origin, &Curves);
             let made = made.unwrap_or_else(|why| panic!("{}: {why:?}", case["name"]));
             let result = &case["result"];
             assert_eq!(made.key.point.to_vec(), bytes(&result["pub"]));
@@ -437,7 +433,7 @@ mod tests {
         let refused = vectors.cases("refused");
         assert_eq!(refused.len(), 34);
         for case in refused {
-            let why = registration(case).verify(&challenge, &origin, is_point);
+            let why = registration(case).verify(&challenge, &origin, &Curves);
             let why = why.map_err(Unregistered::name);
             assert_eq!(why, Err(text(&case["error"])), "{}", case["name"]);
         }
@@ -446,9 +442,9 @@ mod tests {
         let mut large = whole.clone();
         large.attestation.resize(MAX_PART_BYTES + 1, 0);
         let malformed = Err(Unregistered::Asked(Unasserted::Malformed));
-        assert_eq!(large.verify(&challenge, &origin, is_point), malformed);
+        assert_eq!(large.verify(&challenge, &origin, &Curves), malformed);
         let wrong = Err(Unregistered::Asked(Unasserted::WrongChallenge));
-        assert_eq!(whole.verify(&[0; 32], &origin, is_point), wrong);
+        assert_eq!(whole.verify(&[0; 32], &origin, &Curves), wrong);
     }
 
     /// Cut anywhere, or with any one bit changed, it is none, or the same but for
@@ -460,18 +456,18 @@ mod tests {
         let challenge = bytes(&asked["challenge"]).try_into().unwrap();
         let origin = Home::parse(text(vectors.section("directory"))).unwrap();
         let whole = registration(asked);
-        let made = whole.verify(&challenge, &origin, is_point).unwrap();
+        let made = whole.verify(&challenge, &origin, &Curves).unwrap();
         for at in 0..whole.attestation.len() {
             let mut cut = whole.clone();
             cut.attestation.truncate(at);
             assert!(
-                cut.verify(&challenge, &origin, is_point).is_err(),
+                cut.verify(&challenge, &origin, &Curves).is_err(),
                 "cut at {at}"
             );
             for bit in 0..8 {
                 let mut changed = whole.clone();
                 changed.attestation[at] ^= 1 << bit;
-                let Ok(other) = changed.verify(&challenge, &origin, is_point) else {
+                let Ok(other) = changed.verify(&challenge, &origin, &Curves) else {
                     continue;
                 };
                 assert_eq!(other.key, made.key, "{at}");

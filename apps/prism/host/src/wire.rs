@@ -142,6 +142,33 @@ impl std::fmt::Debug for Text {
     }
 }
 
+/// Text that is its person's secret and is shown to them: overwritten as each copy is
+/// let go of, and never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Private(Zeroizing<String>);
+
+impl Private {
+    pub fn of(text: &str) -> Self {
+        Self(text.to_owned().into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Private {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("what is theirs alone")
+    }
+}
+
+impl Serialize for Private {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
 /// JSON the host passes on and does not judge, in the text it came in. It may
 /// hold what is shown once: each copy is overwritten as it is let go of.
 #[derive(Clone, PartialEq, Eq)]

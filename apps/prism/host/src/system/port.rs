@@ -446,6 +446,8 @@ mod tests {
             passkey: false,
             confirms: None,
             computer: None,
+            elsewhere: false,
+            named: false,
         };
         let told = [
             ToSystem::Page {

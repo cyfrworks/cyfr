@@ -191,7 +191,7 @@ impl App {
 
     /// Something changes that the disk has no room for.
     pub(super) fn loses_a_change(&mut self) {
-        self.is_full = true;
+        self.folder.fails(Some(Fails::FULL));
         let mut acts = Vec::new();
         self.homes
             .keeps(|kept| kept.hushed = !kept.hushed, &mut acts);
@@ -210,13 +210,10 @@ impl App {
         self.done(acts);
     }
 
-    /// What whoever reads what is kept finds now.
-    pub(super) fn found(&self) -> Result<Kept, Unread> {
-        if self.is_unread {
-            Err(Unread)
-        } else {
-            Ok(self.kept.clone().unwrap_or_default())
-        }
+    /// What is kept can't be read, or can be again.
+    pub(super) fn shuts(&mut self, is_shut: bool) {
+        self.sets_the_folder();
+        self.folder.shuts(is_shut);
     }
 
     /// The process ends, and another starts with what was kept.
@@ -224,8 +221,11 @@ impl App {
         self.starts_by(None);
     }
 
-    /// The same by `link`.
+    /// The same where a link starts it.
     pub(super) fn starts_by(&mut self, link: Option<&str>) {
+        self.sets_the_folder();
+        let (store, kept) = Store::open(self.folder.clone());
+        self.store = store;
         let sign_in = SignIn::new(self.holder.clone(), directory());
         let keys = Keys::new(self.holder.clone(), self.watch.clone(), Box::new(|_| ()));
         self.homes = homes_of(keys, sign_in);
@@ -233,7 +233,7 @@ impl App {
         self.did.clear();
         self.sent.values_mut().for_each(VecDeque::clear);
         let now = self.now();
-        let acts = self.homes.begin(self.found(), link, now);
+        let acts = self.homes.begin(kept, link, now);
         self.done(acts);
     }
 }
@@ -1149,7 +1149,8 @@ fn nobody_goes_on_by_the_key_of_another_whom_the_disk_never_had() {
         app.carol().lets = Lets::Wait;
         let account = app.kept.as_mut().unwrap().account.as_mut();
         account.unwrap().signed_in = was_in;
-        app.is_full = true;
+        app.sets_the_folder();
+        app.folder.fails(Some(Fails::FULL));
         app.signs_in(&bob, "bob");
         let bobs = app.holder.key();
         app.closes();
@@ -1159,7 +1160,7 @@ fn nobody_goes_on_by_the_key_of_another_whom_the_disk_never_had() {
         app.signs_as(&bob, &request);
         assert_eq!(app.row_of(CAROL).get("note"), None, "bob is in there");
 
-        app.is_full = false;
+        app.folder.fails(None);
         app.starts_again();
         app.tries_the_key();
         assert!(!app.homes.is_signed_in());
@@ -1343,10 +1344,11 @@ fn what_could_not_be_written_is_told_once_and_tried_again() {
         app.clock.pass(1_000);
         assert!(keeps(&app.homes.tick(app.now())));
         assert!(!keeps(&app.homes.tick(app.now())), "each time once");
-        assert!(app.homes.was_kept(Written::Not, app.now()).is_empty());
+        let there = There::is(app.folder.finds());
+        assert!(app.homes.was_kept(there, app.now()).is_empty());
     }
     // It could be, and the next that cannot is told again.
-    app.is_full = false;
+    app.folder.fails(None);
     app.pass(30_000);
     app.clock.pass(60_000);
     assert!(!keeps(&app.homes.tick(app.now())));
@@ -1859,7 +1861,9 @@ fn a_link_is_offered_to_whoever_signs_in_after_another_page_was_closed() {
     let mut app = after_two();
     let acts = app.homes.returned(LINK, app.now());
     app.done(acts);
-    let acts = app.homes.says_first(Notice::NotKept, app.now());
+    let acts = app
+        .homes
+        .says_first(Notice::NotKept { browser: false }, app.now());
     app.done(acts);
     app.closes();
     assert_eq!(app.shown["page"]["page"], "sign_in");

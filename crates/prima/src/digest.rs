@@ -72,7 +72,7 @@ impl Digest {
     }
 
     /// The digest whose bytes these are, from a wire that carries them bare.
-    pub(crate) const fn from_bytes(bytes: [u8; 32]) -> Self {
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 

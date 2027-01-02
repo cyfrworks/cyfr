@@ -9,6 +9,7 @@
 
 use prima::GateRejection;
 use prima::identity::grammar::Home;
+use prima::identity::registry::Terms;
 use prima::json::Value;
 use serde::Serialize;
 
@@ -17,7 +18,7 @@ use super::form;
 use crate::outside::Wall;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
-use crate::wire::{Fields, Unfit, case, is_nothing, text};
+use crate::wire::{Fields, Private, Unfit, case, is_nothing, text};
 
 /// The most homes the switcher lists.
 pub const MAX_LISTED: usize = 200;
@@ -89,6 +90,10 @@ pub enum Note {
     Waits {
         says: String,
         code: String,
+        /// Its person had removed this device there, as far as the home said so: it
+        /// does with what it has them sign.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         passkey: Option<Passkey>,
     },
@@ -242,8 +247,9 @@ pub struct Going {
 /// somebody whom this computer does not know. They say here whether it is theirs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Computer {
-    /// Whose passkey signed it, as their account's log has it.
+    /// Whose passkey signed it, as their account's log has it at `accounts`.
     pub account: AccountFace,
+    pub accounts: String,
     pub home: String,
     pub name: String,
     /// The address that was signed.
@@ -278,8 +284,8 @@ pub struct LetsIn {
 pub enum SignInPage {
     /// `accounts` is the host of the account pages. It begins in the browser, or
     /// by a `passkey` that the system asks for, and then the browser is the other
-    /// way. On a computer that knows nobody it begins with the page that asks for a
-    /// home (`Page::Homes`, `first`). `offered` says that a link to a home was
+    /// way. On a computer that knows nobody it leads `first` to the page that asks for a
+    /// home (`Page::Homes`). `offered` says that a link to a home was
     /// pressed, which is kept until its person is signed in. `left` is what they have
     /// just done here, which the page says for a while.
     /// Nobody is named: whoever signs in says by their passkey who they are.
@@ -288,19 +294,19 @@ pub enum SignInPage {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         passkey: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
+        first: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
         offered: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         left: Option<Left>,
     },
     /// The system asks for the passkey of `accounts`.
     Passkey { accounts: String },
-    /// The page is open at `accounts`, `instead` of what the system asks: it had
-    /// no passkey to give.
-    Waiting {
-        accounts: String,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        instead: bool,
-    },
+    /// The system had no passkey to give, and its person says where theirs is: on their
+    /// phone, in their browser, lost, or that they are new.
+    Elsewhere { accounts: String },
+    /// The page is open at `accounts`.
+    Waiting { accounts: String },
     /// Its person has signed, and their account's log is read at `accounts`. Where
     /// that cannot be had it is `held_up`, and tried again.
     SigningIn {
@@ -333,6 +339,163 @@ impl SignInPage {
         matches!(self, Self::Failed { why, .. } if why == KEY_UNOPENED || why == UNREAD)
     }
 }
+
+/// The terms of the account service, as its person reads them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TermsFace {
+    /// What they accept by.
+    pub version: String,
+    pub title: String,
+    /// In Markdown.
+    pub text: String,
+}
+
+impl TermsFace {
+    pub(crate) fn of(terms: &Terms) -> Self {
+        Self {
+            version: terms.version.clone(),
+            title: terms.title.clone(),
+            text: terms.text.clone(),
+        }
+    }
+}
+
+/// What holds an account up that is being made. Each is tried again by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trouble {
+    /// Nothing came of the account service.
+    Unreached {},
+    /// It was asked too often, and is asked again then.
+    TooOften {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        until: Option<Wall>,
+    },
+    /// It takes nobody new for now.
+    Closed {},
+    /// It has no room.
+    Full {},
+    /// This computer's disk has none, and nothing is sent before it is written down.
+    Disk {},
+}
+
+/// What the system's window is open for over the page of an account that is being
+/// made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Signs {
+    /// To make the passkey.
+    New,
+    /// To accept the terms by it.
+    Terms,
+    /// To have the name by it.
+    Name,
+}
+
+/// Why an account did not get the name that was chosen for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reserved {
+    /// It is somebody else's by now.
+    Taken,
+    /// Nobody gets it.
+    Reserved,
+}
+
+/// Why whoever came back to finish it has to go on once more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unfinished {
+    /// Another passkey signed than the one that was made for it.
+    UnknownPasskey,
+    /// The system has that one no more.
+    NoPasskey,
+    /// Nothing came of what they signed.
+    Unreached,
+    TooOften,
+}
+
+/// Why it came to nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unmade {
+    /// The device can't keep a key of its own, without which nobody is signed in.
+    NoKey,
+    /// The system has no window for a new passkey that it gives this app.
+    NoWindow,
+    /// What was made is no passkey that an account takes.
+    Unfit,
+    /// This computer's clock and the account service's are too far apart.
+    Clock,
+    /// The account service does not take it.
+    Refused,
+}
+
+/// An account that is being made here (`making`), of the `name` it is to have. That is
+/// without its @.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum MakingStep {
+    /// Its person chooses the name and accepts the terms, which are not there before
+    /// they came. Whether one is free the page asks meanwhile (`NAME_CALL`).
+    Name {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        terms: Option<Box<TermsFace>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        trouble: Option<Trouble>,
+    },
+    /// The system has its window open over the page.
+    Passkey { name: String, what: Signs },
+    /// The code that is the way back to the account, or none while it is covered.
+    Code {
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<Private>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        copied: bool,
+    },
+    /// They are asked whether they saved it. It can't be shown after that.
+    Saved { name: String },
+    Working {
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        trouble: Option<Trouble>,
+    },
+    /// The account is there, and they choose another name for it.
+    Another { name: String, why: Reserved },
+    /// There are newer terms than they accepted.
+    Terms { name: String, terms: Box<TermsFace> },
+    /// It was begun here and not finished, which takes so many touches of their passkey:
+    /// one for the name, and one before it where the terms are still to be accepted.
+    Finish {
+        name: String,
+        touches: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<Unfinished>,
+    },
+    Failed {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        why: Unmade,
+    },
+}
+
+/// That step, at the account pages of the host `accounts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MakingPage {
+    pub accounts: String,
+    #[serde(flatten)]
+    pub step: MakingStep,
+}
+
+/// What the page that chooses a name calls while it stands, as a form calls its home:
+/// whether one is free.
+pub const NAME_CALL: &str = "name";
+
+/// The most characters that are looked at as a name: more than any has.
+pub(crate) const MAX_TYPED_CHARS: usize = 128;
 
 /// How its person left the app's account, by their own word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -382,8 +545,12 @@ pub enum Notice {
     /// What came back from a provider's page was handed to its home, and nobody
     /// knows whether the account is connected.
     NotConfirmed,
-    /// What the next start is to find could not be written. It is tried again.
-    NotKept,
+    /// What the next start is to find could not be written. It is tried again. Until then
+    /// their `browser` may sign them in yet, where they called a sign-in off.
+    NotKept {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        browser: bool,
+    },
     /// What a passkey signed came back that this app did not ask for, and was
     /// dropped. The account service is at `accounts`.
     Unasked { accounts: String },
@@ -509,8 +676,17 @@ pub enum Page {
         /// until they have said whether it is theirs. The page is of that alone.
         #[serde(skip_serializing_if = "Option::is_none")]
         computer: Option<Box<Computer>>,
+        /// The system had no passkey to give for the home that is gone to, and nobody is
+        /// signed in: they say where theirs is. The page is of that alone.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        elsewhere: bool,
+        /// Whose it is has their @name since just now.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        named: bool,
     },
     SignIn(SignInPage),
+    /// An account is being made here, for somebody new.
+    Making(MakingPage),
     Form(Box<form::Shown>),
     /// What its person signed for is being done or, where it is for `later`,
     /// cannot be just now and is asked again. Its person may close it, and
@@ -554,10 +730,11 @@ impl Page {
             // What could not be written is this computer's, whoever is signed in.
             // A card whose home is out of reach is not over: it is asked again,
             // and says itself that nobody answered.
-            Self::Notice(notice) => !matches!(notice, Notice::NotKept | Notice::Lost { .. }),
+            Self::Notice(notice) => !matches!(notice, Notice::NotKept { .. } | Notice::Lost { .. }),
             Self::Form(form) => form.says_an_end(),
             Self::Homes { .. }
             | Self::SignIn(_)
+            | Self::Making(_)
             | Self::Works { .. }
             | Self::Update(_)
             | Self::Unsent { .. }
@@ -611,6 +788,12 @@ pub enum HomesAct {
     SignIn,
     /// What came through their browser is theirs: this computer is added.
     AddComputer,
+    /// Their passkey is on their phone or tablet.
+    Phone,
+    /// They are new, and have an account made here.
+    New,
+    /// They lost it, and use their recovery code in the browser.
+    Lost,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,6 +805,40 @@ pub enum SignInAct {
     Browse,
     /// Nothing is kept here of any account, this computer's key included.
     Remove,
+    /// As from the page of the homes.
+    Phone,
+    New,
+    Lost,
+    Cancel,
+}
+
+/// What is sent from the page of an account that is being made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MakingAct {
+    /// With this name, and the terms of this version.
+    Make {
+        name: String,
+        terms: String,
+    },
+    Copy,
+    /// They say that they saved the code, and are asked whether they did.
+    Saved,
+    Yes,
+    /// The code is before them again.
+    Show,
+    Rename {
+        name: String,
+    },
+    /// The newer terms, of this version.
+    Accept {
+        terms: String,
+    },
+    GoOn,
+    /// It is for somebody else than whose this is, under another name.
+    Another,
+    Again,
+    /// In the browser, where the system has no window for it.
+    Browse,
     Cancel,
 }
 
@@ -629,6 +846,7 @@ pub enum SignInAct {
 pub enum Submit {
     Homes(HomesAct),
     SignIn(SignInAct),
+    Making(MakingAct),
     /// To begin the update or, once it is fetched for the system to install,
     /// to have the command on the clipboard.
     Update,
@@ -652,6 +870,7 @@ impl std::fmt::Debug for Submit {
         f.write_str(match self {
             Self::Homes(_) => "a change of the homes",
             Self::SignIn(_) => "a step of a sign-in",
+            Self::Making(_) => "a step of an account that is made",
             Self::Update => "an update",
             Self::LetGo => "that something is let go of",
             Self::Leave { .. } => "that they leave",
@@ -672,8 +891,22 @@ impl Page {
         match self {
             Self::Homes { confirms, .. } => confirms.is_some(),
             Self::SignIn(step) => matches!(step, SignInPage::Passkey { .. }),
+            Self::Making(page) => matches!(page.step, MakingStep::Passkey { .. }),
             _ => false,
         }
+    }
+}
+
+impl Page {
+    /// Whether it asks while it stands whether a name is free.
+    pub(crate) fn asks_for_a_name(&self) -> bool {
+        let Self::Making(page) = self else {
+            return false;
+        };
+        matches!(
+            page.step,
+            MakingStep::Name { .. } | MakingStep::Another { .. }
+        )
     }
 }
 
@@ -696,6 +929,8 @@ impl Submit {
                 passkey,
                 confirms,
                 computer,
+                elsewhere,
+                named: _,
             } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
@@ -709,6 +944,7 @@ impl Submit {
                         || computer.is_some()
                         || homes.iter().any(HomeRow::is_pressed),
                     computer: computer.is_some(),
+                    elsewhere: *elsewhere,
                     going: adding.as_deref(),
                 };
                 Ok(Self::Homes(homes_act(act, homes, &offers)?))
@@ -719,6 +955,12 @@ impl Submit {
                 Ok(Self::SignIn(
                     fields.need("act", |it| sign_in_act(it, step))?,
                 ))
+            }
+            Page::Making(MakingPage { step, .. }) => {
+                of("making")?;
+                fields.only("submit", &["page", "act"], &[])?;
+                let act = fields.need("act", case)?;
+                Ok(Self::Making(making_act(act, step)?))
             }
             Page::Works { later: true } => {
                 of("works")?;
@@ -775,6 +1017,8 @@ struct Offers<'a> {
     waits: bool,
     /// Something did, and its person says whether it is theirs.
     computer: bool,
+    /// They say where their passkey is.
+    elsewhere: bool,
     /// The home that it goes to, which no row has before it is kept.
     going: Option<&'a Going>,
 }
@@ -877,6 +1121,18 @@ fn homes_act(
             own(&[])?;
             HomesAct::AddComputer
         }
+        "phone" if offers.elsewhere => {
+            own(&[])?;
+            HomesAct::Phone
+        }
+        "new" if offers.elsewhere => {
+            own(&[])?;
+            HomesAct::New
+        }
+        "lost" if offers.elsewhere => {
+            own(&[])?;
+            HomesAct::Lost
+        }
         _ => return Err(Unfit("act")),
     })
 }
@@ -890,14 +1146,79 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
         SignInPage::Start { passkey: true, .. }
             | SignInPage::Failed { passkey: true, .. }
             | SignInPage::Passkey { .. }
+            | SignInPage::Elsewhere { .. }
     );
+    let is_elsewhere = matches!(step, SignInPage::Elsewhere { .. });
+    // Where the system has a window for a passkey it has one for a new one.
+    let makes = has_other_way && !matches!(step, SignInPage::Passkey { .. });
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
         "browse" if has_other_way && is_nothing(held) => SignInAct::Browse,
         "remove" if step.removes() && is_nothing(held) => SignInAct::Remove,
+        "phone" if is_elsewhere && is_nothing(held) => SignInAct::Phone,
+        "lost" if is_elsewhere && is_nothing(held) => SignInAct::Lost,
+        "new" if makes && is_nothing(held) => SignInAct::New,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
         _ => return None,
     })
+}
+
+/// The same of an account that is being made.
+fn making_act((act, held): (&str, &Value), step: &MakingStep) -> Result<MakingAct, Unfit> {
+    let fields = Fields::of(held, "act")?;
+    let own = |names: &[&'static str]| fields.only("act", names, &[]).map(|_| ());
+    let name = || {
+        let typed = fields.need("name", |it| text(it, MAX_TYPED_CHARS))?;
+        Ok(typed.to_owned())
+    };
+    let version = |terms: &TermsFace| {
+        let is_it = |it: &Value| (it.as_text() == Some(&*terms.version)).then_some(());
+        fields.need("terms", is_it)?;
+        Ok(terms.version.clone())
+    };
+    let taken = match (act, step) {
+        (
+            "make",
+            MakingStep::Name {
+                terms: Some(terms), ..
+            },
+        ) => {
+            own(&["name", "terms"])?;
+            return Ok(MakingAct::Make {
+                name: name()?,
+                terms: version(terms)?,
+            });
+        }
+        ("rename", MakingStep::Another { .. }) => {
+            own(&["name"])?;
+            return Ok(MakingAct::Rename { name: name()? });
+        }
+        ("accept", MakingStep::Terms { terms, .. }) => {
+            own(&["terms"])?;
+            let terms = version(terms)?;
+            return Ok(MakingAct::Accept { terms });
+        }
+        ("copy", MakingStep::Code { code: Some(_), .. }) => MakingAct::Copy,
+        ("saved", MakingStep::Code { .. }) => MakingAct::Saved,
+        ("show", MakingStep::Code { code: None, .. }) => MakingAct::Show,
+        ("show", MakingStep::Saved { .. }) => MakingAct::Show,
+        ("yes", MakingStep::Saved { .. }) => MakingAct::Yes,
+        ("go_on", MakingStep::Finish { .. }) => MakingAct::GoOn,
+        ("another", MakingStep::Finish { .. }) => MakingAct::Another,
+        ("again", MakingStep::Failed { .. }) => MakingAct::Again,
+        (
+            "browse",
+            MakingStep::Failed {
+                why: Unmade::NoWindow,
+                ..
+            },
+        ) => MakingAct::Browse,
+        ("cancel", MakingStep::Finish { .. }) => return Err(Unfit("act")),
+        ("cancel", _) => MakingAct::Cancel,
+        _ => return Err(Unfit("act")),
+    };
+    own(&[])?;
+    Ok(taken)
 }
 
 #[cfg(test)]

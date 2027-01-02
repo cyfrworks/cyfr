@@ -38,12 +38,7 @@ impl Device {
 
     fn start(&mut self, now: Millis) -> Attempt {
         let acts = self.sign_in.start(&self.draw, now);
-        let [
-            Act::Keep(attempt),
-            Act::Show(Step::Waiting { instead: false }),
-            Act::Open(_),
-        ] = &acts[..]
-        else {
+        let [Act::Keep(attempt), Act::Show(Step::Waiting), Act::Open(_)] = &acts[..] else {
             panic!("{acts:?}");
         };
         *attempt
@@ -128,12 +123,7 @@ fn link(back: &Return) -> String {
 fn the_request_names_the_attempt_and_when_it_ends_and_nothing_else() {
     let mut device = Device::signed_out();
     let acts = device.sign_in.start(&device.draw, 5_000);
-    let [
-        Act::Keep(attempt),
-        Act::Show(Step::Waiting { instead: false }),
-        Act::Open(url),
-    ] = &acts[..]
-    else {
+    let [Act::Keep(attempt), Act::Show(Step::Waiting), Act::Open(url)] = &acts[..] else {
         panic!("{acts:?}");
     };
     assert_eq!(attempt.expires_at, 5_000 + ATTEMPT_MS);
@@ -789,49 +779,113 @@ fn the_systems_passkey_signs_once() {
     }
 }
 
-/// By itself where the system has none to give, and as its person asks for it: what
-/// comes back by the link is of that very attempt.
+/// As its person asks for it: what comes back by the link is of that very attempt.
 #[test]
 fn the_same_attempt_goes_on_in_the_browser() {
-    for by_itself in [true, false] {
-        let mut device = Device::new().with_passkeys();
-        let (attempt, ask) = device.asks(0);
-        let acts = if by_itself {
-            let nothing = Err(Ungiven::Nothing);
-            device.sign_in.given(&ask.challenge, nothing, 3)
-        } else {
-            device.sign_in.browse(&device.draw, 3)
-        };
-        let [
-            Act::Unask,
-            Act::Show(Step::Waiting { instead }),
-            Act::Open(pages),
-        ] = &acts[..]
-        else {
-            panic!("{acts:?}");
-        };
-        assert_eq!(*instead, by_itself);
-        let id = attempt.id.encoded();
-        let request = parse_fragment(pages.0.split_once('#').unwrap().1).unwrap();
-        assert_eq!(request.get("attempt").and_then(Value::as_text), Some(&*id));
-        // What the system still says of its own changes nothing.
-        let late = gives(&device.log, &ask);
-        assert_eq!(device.sign_in.given(&ask.challenge, late, 4), []);
-        assert!(device.sign_in.browse(&device.draw, 4).is_empty());
-        let back = device.done(&attempt);
-        assert!(is_in(&device.goes_through(&back, 5)));
-    }
+    let mut device = Device::new().with_passkeys();
+    let (attempt, ask) = device.asks(0);
+    let acts = device.sign_in.browse(&device.draw, 3);
+    let [Act::Unask, Act::Show(Step::Waiting), Act::Open(pages)] = &acts[..] else {
+        panic!("{acts:?}");
+    };
+    let id = attempt.id.encoded();
+    let request = parse_fragment(pages.0.split_once('#').unwrap().1).unwrap();
+    assert_eq!(request.get("attempt").and_then(Value::as_text), Some(&*id));
+    // What the system still says of its own changes nothing.
+    let late = gives(&device.log, &ask);
+    assert_eq!(device.sign_in.given(&ask.challenge, late, 4), []);
+    assert!(device.sign_in.browse(&device.draw, 4).is_empty());
+    let back = device.done(&attempt);
+    assert!(is_in(&device.goes_through(&back, 5)));
     // Nobody has to be asked for a passkey first.
     let mut device = Device::new().with_passkeys();
     let acts = device.sign_in.browse(&device.draw, 0);
     assert!(matches!(
         acts[..],
-        [
-            Act::Keep(_),
-            Act::Show(Step::Waiting { instead: false }),
-            Act::Open(_)
-        ]
+        [Act::Keep(_), Act::Show(Step::Waiting), Act::Open(_)]
     ));
+}
+
+/// Where the system has none to give its person says where theirs is, and each way is a
+/// new attempt: one that is over takes no answer.
+#[test]
+fn whoever_has_no_passkey_here_says_where_theirs_is() {
+    let asks_where = |device: &mut Device, now| {
+        let (_, ask) = device.asks(now);
+        let acts = device
+            .sign_in
+            .given(&ask.challenge, Err(Ungiven::Nothing), now);
+        let over = [Act::Unask, Act::Forget, Act::Show(Step::Elsewhere)];
+        assert_eq!(acts, over);
+        assert!(!device.sign_in.is_under_way());
+        ask
+    };
+    // On their phone. Whoever closes that window is asked again.
+    for came in [Ungiven::Closed, Ungiven::Nothing] {
+        let mut device = Device::new().with_passkeys();
+        let first = asks_where(&mut device, 0);
+        let acts = device.sign_in.start_elsewhere(&device.draw, 1);
+        let [Act::Keep(_), Act::Show(Step::Passkey), Act::Ask(ask)] = &acts[..] else {
+            panic!("{acts:?}");
+        };
+        assert!(ask.elsewhere && !first.elsewhere && ask.challenge != first.challenge);
+        let acts = device.sign_in.given(&ask.challenge, Err(came), 2);
+        assert_eq!(acts.last(), Some(&Act::Show(Step::Elsewhere)));
+        let acts = device.sign_in.start_elsewhere(&device.draw, 3);
+        let Some(Act::Ask(ask)) = acts.last() else {
+            panic!("{acts:?}");
+        };
+        let given = Ok(device.log.gives(&ask.challenge));
+        device.sign_in.given(&ask.challenge, given, 4);
+        assert!(is_in(&device.read(5)));
+    }
+    // They lost it: the page for that has the same request with it, and comes back alike.
+    let mut device = Device::new().with_passkeys();
+    asks_where(&mut device, 0);
+    let acts = device.sign_in.recover(&device.draw, 1);
+    let [
+        Act::Keep(attempt),
+        Act::Show(Step::Waiting),
+        Act::Open(page),
+    ] = &acts[..]
+    else {
+        panic!("{acts:?}");
+    };
+    let attempt = *attempt;
+    let carried = page
+        .0
+        .strip_prefix("https://account.example/account/recover#app=");
+    let request = parse_fragment(carried.unwrap()).unwrap();
+    let id = attempt.id.encoded();
+    assert_eq!(request.get("attempt").and_then(Value::as_text), Some(&*id));
+    let back = device.done(&attempt);
+    assert!(is_in(&device.goes_through(&back, 2)));
+}
+
+/// Whoever had their account made here is in by that, with a key of the device's own.
+#[test]
+fn whoever_had_an_account_made_here_is_signed_in() {
+    let mut device = Device::new();
+    let state = State::walk(&device.log.values(), &Curves).unwrap();
+    device.sign_in.can_have_a_key(&device.draw, 0).unwrap();
+    assert_eq!(device.sign_in.known(), None, "it is nobody's yet");
+    let acts = device
+        .sign_in
+        .has_made(&state, "ada".to_owned(), &device.draw, 1);
+    let acts = acts.unwrap();
+    assert!(matches!(acts[..], [Act::Remember(_), Act::SignedIn(_)]));
+    assert!(device.sign_in.is_signed_in());
+    let account = device.sign_in.account().unwrap();
+    assert_eq!(account.handle.as_deref(), Some("ada"));
+    assert_eq!(device.sign_in.known(), Some(device.holder.key()));
+    // Where it can have none, nobody is.
+    let mut device = Device::new();
+    device.holder.goes_away();
+    assert!(device.sign_in.can_have_a_key(&device.draw, 0).is_err());
+    let acts = device
+        .sign_in
+        .has_made(&state, "ada".to_owned(), &device.draw, 1);
+    assert!(acts.is_err() && !device.sign_in.is_signed_in());
 }
 
 /// Whoever closes the window, calls it off or takes too long is asked no more,
