@@ -677,9 +677,8 @@ impl Grantee {
         Self(vec![tool])
     }
 
-    /// Whether `tool` is one of these.
-    pub(crate) fn has(&self, tool: &Digest) -> bool {
-        self.0.contains(tool)
+    pub(crate) fn tools(&self) -> &[Digest] {
+        &self.0
     }
 
     /// As its row names it, in which each tool stands whole.

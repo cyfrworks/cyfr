@@ -199,27 +199,33 @@ impl Entries {
         entry: &EntryRef,
         began: Began,
     ) -> Result<Runnable, Refusal> {
-        let held = self.reagent(rows, entry)?;
-        if (held.manifest.digest, held.artifact) != (began.manifest, began.artifact) {
-            return Err(MADE_ANEW);
-        }
+        let held = self.stands(rows, entry, (began.manifest, began.artifact))?;
         Self::given(rows, held, began.changes, began.sources)
     }
 
-    /// The version of `entry` whose manifest is `manifest`, to whoever is asked for
-    /// leave by it or by what it started. One that is not there any more asks for
-    /// nothing, as it runs nothing (`began`).
+    /// The version of `entry` of this `manifest` and this `artifact`, to whoever is
+    /// asked for leave by it or by what it started. One that is not there any more asks
+    /// for nothing, as it runs nothing (`began`).
     pub fn code(
         &self,
         rows: &impl ScopedRead,
         entry: &EntryRef,
-        manifest: Digest,
+        (manifest, artifact): (Digest, Digest),
     ) -> Result<Code, Refusal> {
+        Ok(self.stands(rows, entry, (manifest, artifact))?.code())
+    }
+
+    /// The version of `entry` that a run began with, if it is there still: another may
+    /// have its name by now, and its manifest to the letter.
+    fn stands(
+        &self,
+        rows: &impl ScopedRead,
+        entry: &EntryRef,
+        began: (Digest, Digest),
+    ) -> Result<Held, Refusal> {
         let held = self.reagent(rows, entry)?;
-        if held.manifest.digest != manifest {
-            return Err(MADE_ANEW);
-        }
-        Ok(held.code())
+        let is_it = (held.manifest.digest, held.artifact) == began;
+        is_it.then_some(held).ok_or(MADE_ANEW)
     }
 
     fn reagent(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Held, Refusal> {

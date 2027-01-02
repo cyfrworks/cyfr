@@ -779,8 +779,9 @@ impl Run {
         rows: &impl ScopedRead,
     ) -> Result<Chain, Refusal> {
         let link = |run: &Self| {
+            let began = (run.manifest, run.artifact.ok_or(CORRUPT)?);
             Ok::<_, Refusal>(Link {
-                code: entries.code(rows, &run.entry, run.manifest)?,
+                code: entries.code(rows, &run.entry, began)?,
                 entry: Some(run.entry.clone()),
             })
         };

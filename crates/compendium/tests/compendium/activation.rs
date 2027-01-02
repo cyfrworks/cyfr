@@ -132,7 +132,7 @@ impl Live {
             let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
             let entries = compendium.entries();
             let runs = entries.runnable(&rows, &named)?;
-            entries.code(&rows, &named, runs.manifest)
+            entries.code(&rows, &named, (runs.manifest, runs.artifact.digest))
         });
         read.await.unwrap()
     }

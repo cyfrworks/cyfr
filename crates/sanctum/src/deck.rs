@@ -2784,29 +2784,37 @@ fn own_answer(
     rows.answer_named(id)?.filter(holds).ok_or(NO_ANSWER)
 }
 
-/// Whom `answer` is to, as its person reads it. Each entry by its name, and by whose
-/// it is too where versions from other hands were chosen by that name: two
-/// answers of the same are of two tools then. One of a crew with all of them.
+/// Whom `answer` is to, as its person reads it: each entry by its name and by whose it
+/// is (`by_makers`), and one of a crew with all of them.
 fn is_to(core: &Core, own: &AthanorRead<'_, '_>, answer: &AnswerRow) -> Result<String, Refusal> {
     if let Some(all) = all_of(&answer.named, answer.thread.is_some()) {
         return Ok(all.to_owned());
     }
     let of_a_card = answer.definition.is_none();
-    let Some(caller) = answer.caller.as_ref().filter(|_| of_a_card) else {
-        return Ok(answer.named.clone());
-    };
+    match answer.caller.as_ref().filter(|_| of_a_card) {
+        Some(caller) => by_makers(core, own, &answer.named, caller),
+        None => Ok(answer.named.clone()),
+    }
+}
+
+/// The entries that are `named` as an answer to `caller` names them, each by whose it
+/// is too where versions from other hands were chosen by that name: two of the same are
+/// two tools then.
+fn by_makers(
+    core: &Core,
+    own: &AthanorRead<'_, '_>,
+    named: &str,
+    caller: &Grantee,
+) -> Result<String, Refusal> {
     let mut whom = Vec::new();
-    for name in answer.named.split(THROUGH) {
+    for (name, tool) in named.split(THROUGH).zip(caller.tools()) {
         let entry = EntryRef::parse(name).ok();
         let makers = entry.map(|entry| core.entries.makers(own, &entry));
         let makers = makers.transpose()?.unwrap_or_default();
-        let is_one = makers.len() <= 1;
-        let of = makers.into_iter().filter(|(it, _)| caller.has(it));
-        let of = Vec::from_iter(of.map(|(_, maker)| maker));
-        whom.push(if is_one || of.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{name}, from {},", of.join(" and "))
+        let maker = makers.iter().find(|(it, _)| it == tool);
+        whom.push(match maker.filter(|_| makers.len() > 1) {
+            Some((_, maker)) => format!("{name}, from {maker},"),
+            None => name.to_owned(),
         });
     }
     Ok(whom.join(THROUGH))
@@ -3243,7 +3251,7 @@ pub(crate) fn in_room(items: &[String], mut room: usize) -> Vec<String> {
 /// What tells exactly what would be done is shown whole (`named`), and
 /// anything else without what nobody would see in it.
 fn shown(
-    catalog: &Catalog,
+    (core, own): (&Core, &AthanorRead<'_, '_>),
     line: &Line,
     ways: &[Way],
     (begun_by, from, who): (Option<BegunBy>, Option<AskedFrom>, Option<OfTheCrew>),
@@ -3260,8 +3268,15 @@ fn shown(
     let began = versions.next();
     let caller = began.unwrap_or_else(|| named_as(who.as_ref()));
     // What is always allowed is allowed to the tools, and no version is said.
-    let mut tools = Vec::from_iter(entries.iter().map(|it| it.unversioned().to_string()));
-    tools.dedup();
+    // One that starts itself is one (`rows::Grantee`), and one of another maker that has
+    // its name is not.
+    let mut tools: Vec<_> = links.iter().collect();
+    tools.dedup_by(|it, before| {
+        let is_one = it.code.tool.is_some() && it.code.tool == before.code.tool;
+        is_one || it.code.manifest == before.code.manifest
+    });
+    let tools = tools.iter().filter_map(|it| it.entry.as_ref());
+    let tools: Vec<_> = tools.map(|it| it.unversioned().to_string()).collect();
     let tool = if tools.is_empty() {
         THE_ROLE.to_owned()
     } else {
@@ -3324,8 +3339,8 @@ fn shown(
             registry,
             elsewhere: _,
         } => {
-            let decl = asked_about(catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
-            // What it is done to is called what its catalog file calls it.
+            let decl = asked_about(&core.catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
+            // What it is done to is called what its &core.catalog file calls it.
             let named = |of: &Resource| {
                 let mut labels = decl.labels.iter();
                 labels
@@ -3408,9 +3423,17 @@ fn shown(
         1 => Some(format!(
             "Every version of {tool} you use from the same maker{aquas}"
         )),
-        _ => Some(format!(
-            "Only {tool}. Every version of each you use from the same maker{aquas}"
-        )),
+        _ => {
+            let caller = line.chain.grantee();
+            let whom = caller
+                .map(|it| by_makers(core, own, &tool, &it))
+                .transpose()?;
+            let whom = whom.unwrap_or_else(|| tool.clone());
+            let whom = whom.trim_end_matches(',');
+            Some(format!(
+                "Only {whom}. Every version of each you use from the same maker{aquas}"
+            ))
+        }
     };
     let bound = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let about = best.about.iter();
@@ -3427,7 +3450,7 @@ fn shown(
             .map(|(share, _)| share),
         bound,
     };
-    let for_good = asked_on(catalog, &best.line) != authority::Card::LineOnce;
+    let for_good = asked_on(&core.catalog, &best.line) != authority::Card::LineOnce;
     let always = for_good.then_some(always);
     // More for each thing that allowing it always would allow, and for what that counts
     // for.
@@ -3645,7 +3668,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         return Err(NOBODY_ANSWERED.into());
     }
     let from = asked_from(core, (&rows, &tx.read_athanor(&own)), begun_by)?;
-    let shown = shown(&core.catalog, line, &ways, (begun_by, from, who))?;
+    let owned = tx.read_athanor(&own);
+    let shown = shown((core, &owned), line, &ways, (begun_by, from, who))?;
     let best = ways.into_iter().next().ok_or(NO_CREDENTIAL)?;
     let stood = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let kind = match line.kind {

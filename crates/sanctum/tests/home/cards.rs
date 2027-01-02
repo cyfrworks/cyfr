@@ -866,6 +866,56 @@ async fn a_card_says_who_asks_through_whom() {
     );
 }
 
+/// Of two makers' versions by one name of which one started the other, the card says
+/// whose each is, and that always allowing it is for those two: it is for neither alone.
+#[tokio::test]
+async fn a_card_tells_two_makers_of_one_name_apart() {
+    let (home, me) = home_that_asks().await;
+    let of = |version: &str, maker: &str| Code {
+        manifest: Digest::of(version.as_bytes()),
+        tool: Some(Digest::of(maker.as_bytes())),
+        is_own: false,
+    };
+    let [first, second] = ["r:local.twice:1.0.0", "r:local.twice:2.0.0"];
+    let (one, another) = (of(first, "one"), of(second, "another"));
+    let line = |number, chain| Line {
+        chain,
+        ..asks(&me, number, "", gets("open.example"))
+    };
+    let both = || reagents([(first, one), (second, another)]);
+    let card = asked_card(home.checks(line(1, both())).await);
+    let shown = home.card(&me, card).await;
+    let whom = "r:local.twice, from one maker, through r:local.twice, from another maker";
+    let said = format!(
+        "Only {whom}. Every version of each you use from the same maker, and cards already waiting \
+         for the same"
+    );
+    assert!(facts(&shown).contains(&("Always allow counts for", &said, false)));
+    answer(home.says(&me, card, "allow_always").await);
+    let stands = home.stands(&me).await;
+    assert_eq!(stands[0]["caller"], format!("{whom},"));
+    assert!(is_allowed(&home.checks(line(2, both())).await));
+    for (number, alone) in [(3, (first, one)), (4, (second, another))] {
+        asked_card(home.checks(line(number, reagents([alone]))).await);
+    }
+    // One that started its own later version is one tool still.
+    let later = of("r:local.twice:1.1.0", "one");
+    let itself = reagents([(first, one), ("r:local.twice:1.1.0", later)]);
+    let card = asked_card(home.checks(line(5, itself)).await);
+    let counts = home.card(&me, card).await;
+    let counts = said_of(&counts);
+    assert!(
+        counts.starts_with("Every version of r:local.twice you use"),
+        "{counts}"
+    );
+}
+
+/// Whom a card says that always allowing it counts for.
+fn said_of(card: &Card) -> String {
+    let counts = |it: &&sanctum::ops::system::Fact| it.label == "Always allow counts for";
+    card.facts.iter().find(counts).unwrap().value.clone()
+}
+
 /// A version that nobody chose is allowed nothing for good wherever it stands among
 /// those that ask. As it is chosen, what waits may be always allowed, and as it is
 /// chosen no more that ends: the answers go with the last chosen version of any tool

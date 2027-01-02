@@ -316,9 +316,13 @@ impl EntryFacts for Reagents {
     fn makers(
         &self,
         _rows: &AthanorRead<'_, '_>,
-        _entry: &EntryRef,
+        entry: &EntryRef,
     ) -> Result<Vec<(Digest, String)>, Refusal> {
-        Ok(Vec::new())
+        // Versions of this one from two makers were chosen.
+        let is_of_two = entry.to_string() == "r:local.twice";
+        let makers = ["one", "another"].into_iter().filter(|_| is_of_two);
+        let maker = |it: &str| (Digest::of(it.as_bytes()), format!("{it} maker"));
+        Ok(makers.map(maker).collect())
     }
 }
 

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use arca::testkit::{by_hand, read_by_hand};
 use arca::{Quota, StorageCeiling};
 use compendium::Acted;
-use compendium::ops::{EntryActivate, EntryDeactivate};
+use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use opus::Origin;
 use opus::ops::{FileDelete, FileHandlers, FileWrite};
 use opus::testkit::starts;
@@ -28,7 +28,7 @@ use tokio::sync::oneshot;
 use super::children::guest;
 use super::questions::left;
 use super::*;
-use crate::support::{Folder, raised};
+use crate::support::{Folder, raised, shipped};
 
 const KEEPER: &str = "r:local.keeper";
 
@@ -900,6 +900,58 @@ async fn what_an_unchosen_reagent_starts_is_allowed_nothing_for_good() {
     let call = gate.admit::<EntryDeactivate>(&browser, call).await.unwrap();
     assert!(matches!(entries.deactivate(call).await, Ok(Acted::Done(_))));
     asks(&home, run, &mut next, &act(3, "read", path)).await;
+}
+
+/// What started a run was removed while that goes on, and another maker's version has
+/// its name since, and its very manifest. What is always allowed for that one is not for
+/// the run of before: it asks for nothing any more.
+#[tokio::test]
+async fn what_was_started_by_code_that_is_gone_goes_by_no_yes_to_what_has_its_name() {
+    let folder = Folder::new();
+    let path = "data/notes/a.md";
+    let (home, mut worker, browser) = live_family(&folder).await;
+    puts(&home, &browser, path, "one").await;
+    let chain = [MIDDLE, KEPT];
+    let (_held, _, mut old) = through(&home, &mut worker, &browser, &chain).await;
+    let (gate, entries) = (home.sanctum.gate(), home.compendium.entries());
+    let call = json!({ "entry": "r:local.middle" });
+    let call = RawCall::new(to_raw_value(&call).unwrap().into());
+    let call = gate.admit::<EntryRemove>(&browser, call).await.unwrap();
+    assert!(matches!(entries.remove(call).await, Ok(Acted::Done(_))));
+    let storage = json!({ "paths": ["data/notes/"], "actions": ["read", "write"] });
+    let declares = json!({
+        "caps": { "storage": storage },
+        "dependencies": { "static": [KEPT] },
+    });
+    // Its bytes have a section more.
+    let bytes = b"\0asm\x0d\0\x01\0\0\x02\x01x";
+    let made = shipped("middle", "1.0.0", declares, bytes);
+    let from = compendium::Provenance::Pulled {
+        registry: "https://registry.example".to_owned(),
+        repository: "local/r/middle".to_owned(),
+        digest: Digest::of(b"an image"),
+        signature: None,
+        signer: None,
+    };
+    let kept = compendium::testkit::keeps(&home.compendium, home.athanor, made, from);
+    kept.await.unwrap();
+    let call = RawCall::new(to_raw_value(&json!({ "entry": MIDDLE })).unwrap().into());
+    let call = gate.admit::<EntryActivate>(&browser, call).await.unwrap();
+    assert!(matches!(entries.activate(call).await, Ok(Acted::Done(_))));
+
+    let (_new, run, mut new) = through(&home, &mut worker, &browser, &chain).await;
+    let read = act(1, "read", path);
+    let refused = old.call(Callback::Storage, &read).await.refused().0;
+    assert_eq!(refused, "unavailable", "nobody is asked either");
+    let card = asks(&home, run, &mut new, &read).await;
+    allows(&home, &browser, card, "allow_always").await;
+    new.call(Callback::Storage, &read).await.ok();
+    let refused = old
+        .call(Callback::Storage, &act(2, "read", path))
+        .await
+        .refused()
+        .0;
+    assert_eq!(refused, "unavailable");
 }
 
 /// A yes to a delete is to the file there was. One that was written over, or
