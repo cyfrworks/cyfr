@@ -301,6 +301,12 @@ pub(crate) struct Faults {
     last: RefCell<HashMap<At, u64>>,
 }
 
+/// What came of a transaction that did all it was to, and was not stopped or
+/// lost. Of any other it is why not.
+const WRITTEN: &str = "written";
+const REFUSED: &str = "undone, as it answered";
+const ANSWERED: &str = "answered";
+
 /// What the home's log says of a transaction that took longer than the time
 /// it had: what it was, how long it took of that time, the last statement of
 /// its own that it began, and what `came` of it. Each is the code's own name
@@ -317,6 +323,24 @@ fn took_longer(
         _ => format!("at {domain}{statement}"),
     };
     format!("arca: {what} took {took} ms of {budget} ms, {at}: {came}")
+}
+
+/// Whether `line` is what `took_longer` says of one that was only slow.
+#[cfg(feature = "testkit")]
+pub(crate) fn is_only_slow(line: &str) -> bool {
+    let what = ["arca: a write (", "arca: a read took "];
+    let came = [WRITTEN, REFUSED, ANSWERED];
+    let took = line.split_once(" took ").map(|(_, took)| took);
+    let took = took.and_then(|took| took.split_once(" ms, "));
+    what.iter().any(|what| line.starts_with(what))
+        && took.is_some_and(|(times, rest)| {
+            let times = times.split_once(" ms of ");
+            let is_number = |it: &str| it.parse::<u128>().is_ok();
+            times.is_some_and(|(took, budget)| is_number(took) && is_number(budget))
+                && rest
+                    .split_once(": ")
+                    .is_some_and(|(_, it)| came.contains(&it))
+        })
 }
 
 pub(crate) fn here(machine: &dyn Machine, locked: bool) -> Here {
@@ -508,8 +532,8 @@ impl Engine {
         // With its commit: one that a slow disk held is said as well.
         self.tells((began.elapsed(), budget), last, || {
             let came = match &kept {
-                Ok(true) => "written".to_owned(),
-                Ok(false) => "undone, as it answered".to_owned(),
+                Ok(true) => WRITTEN.to_owned(),
+                Ok(false) => REFUSED.to_owned(),
                 Err(why) => format!("undone, {why}"),
             };
             (format!("a write ({at:?}, {lane:?})"), came)
@@ -546,7 +570,7 @@ impl Engine {
         self.rollback();
         self.tells((began.elapsed(), self.budget), self.faults.at.get(), || {
             let came = match &read {
-                Ok(()) => "answered".to_owned(),
+                Ok(()) => ANSWERED.to_owned(),
                 Err(why) => format!("not answered, {why}"),
             };
             ("a read".to_owned(), came)
@@ -1234,6 +1258,40 @@ mod tests {
         let line = "arca: a read took 312 ms of 250 ms, before its first statement: not \
                     answered, the transaction ran past its time";
         assert_eq!(told, line);
+    }
+
+    /// Whoever holds a program to saying nothing leaves out the line of a
+    /// transaction that was only slow, and no other line of the store or of
+    /// anybody else.
+    #[cfg(feature = "testkit")]
+    #[test]
+    fn only_the_line_of_one_that_was_slow_is_left_out() {
+        use crate::testkit::besides_slowness;
+        let times = (Duration::from_millis(312), Duration::from_millis(250));
+        let of = |what: &str, came: &str| took_longer(what, ("aqua_", "ADD_TURN"), times, came);
+        let (read, write) = ("a read", "a write (Write, Normal)");
+        let slow = [of(write, WRITTEN), of(write, REFUSED), of(read, ANSWERED)];
+        let slow = [
+            &slow[..],
+            &[took_longer(read, At::default(), times, ANSWERED)],
+        ]
+        .concat();
+        let lost = format!("undone, {}", StoreError::Timeout);
+        let others = [
+            of(write, &lost),
+            of(read, &format!("not answered, {}", StoreError::Timeout)),
+            "arca: aqua_ADD_TURN: it is no statement".to_owned(),
+            format!("cyfrd: {}", of(write, WRITTEN)),
+            "arca: a write (Write, Normal) took long: written".to_owned(),
+            "cyfrd: nobody knows".to_owned(),
+            String::new(),
+        ];
+        assert_eq!(besides_slowness(&format!("{}\n", slow.join("\n"))), "");
+        for other in others {
+            let said = format!("{}\n{other}\n{}", slow[0], slow[1]);
+            assert_eq!(besides_slowness(&said), format!("{other}\n"));
+        }
+        assert_eq!(besides_slowness("no end of a line"), "no end of a line");
     }
 
     fn scope(nth: u8) -> ScopeId {
