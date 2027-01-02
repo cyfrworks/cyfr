@@ -77,8 +77,32 @@ await proof(async (keep) => {
   await page.resize(1280, 860);
   await page.goto(`${home.origin}/login`);
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  // Whoever signs in on a computer that isn't theirs says so, by a press of its words or by the keys.
+  const tick = () => {
+    const label = [...document.querySelectorAll(".outside label")].find((made) => made.textContent === "This isn’t my computer");
+    const [box, on] = [label.getBoundingClientRect(), document.querySelector(".outside button").getBoundingClientRect()];
+    const square = label.querySelector("input").getBoundingClientRect();
+    return { at: [box.x + box.width / 2, box.y + box.height / 2], checked: label.querySelector("input").checked, whole: box.x >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, apart: box.bottom <= on.top && square.right <= label.querySelector("span").getBoundingClientRect().left };
+  };
+  for (const width of [1280, 360]) {
+    await page.resize(width, 860);
+    const { whole, apart, checked } = await page.call(KERNEL, tick);
+    assert.deepEqual([whole, apart, checked], [true, true, false], `${width}`);
+  }
+  await shoot("0-sign-in-on-a-phone");
+  await page.resize(1280, 860);
+  await page.press(...(await page.call(KERNEL, tick)).at);
+  assert.equal((await page.call(KERNEL, tick)).checked, true);
+  await page.call(KERNEL, () => document.querySelector(".outside input").focus());
+  const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " };
+  for (const checked of [false, true]) {
+    await key(space);
+    assert.equal((await page.call(KERNEL, tick)).checked, checked);
+  }
+  await shoot("0-sign-in-on-a-borrowed-computer");
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
+  assert.deepEqual(home.borrowed, [{ borrowed: true }]);
   await page.waitFor(APP, "today's thread", () => document.querySelector(".page h1")?.textContent === "Today");
 
   // ── one's own ───────────────────────────────────────────────

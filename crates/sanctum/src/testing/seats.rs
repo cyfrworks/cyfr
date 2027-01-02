@@ -55,6 +55,7 @@ pub async fn known(sanctum: &Sanctum, callers: &[&Caller]) {
                     device: None,
                     opened_at: tx.now().0,
                     expires_at: session.expires_at().0,
+                    at_latest: None,
                     ended: false,
                 })?;
             }

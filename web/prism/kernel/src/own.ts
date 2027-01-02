@@ -17,6 +17,7 @@ import { type Home, type Ways, administers, readList, readWays } from "./home.ts
 import { isObject } from "./wire/port.ts";
 import { isByLink } from "../../shared/src/address.ts";
 import { apart, quoted, titled } from "../../shared/src/names.ts";
+import { endsByItself } from "../../shared/src/signed.ts";
 import { more } from "./yours.ts";
 
 /** Something its person can do about one thing here. One that `takes` something away is done whoever the line says is signed in; anything else waits for that. */
@@ -35,9 +36,9 @@ const SUSPENDED: Record<Reason, string> = {
 };
 const isReason = (reason: unknown): reason is Reason => typeof reason === "string" && Object.hasOwn(SUSPENDED, reason);
 
-/** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
+/** What the row of a sign-in says that a device opened, in the place of a key that signs it out. */
 const COMES_BACK = ". It signs in again automatically. To stop it, remove it under Devices.";
-/** What stands beneath the sign-ins where a device is paired, or may be: one that is off or locked has no row there. */
+/** What stands beneath the sign-ins where a device is let in, or may be: one that is off or locked has no row there. */
 const STAYS_PAIRED = "To sign a device out, remove it under Devices.";
 /** Why a device has no key that signs it out. */
 const SIGNS_IN_AGAIN = "A device signs in again automatically, so it can’t be signed out here.";
@@ -230,12 +231,12 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} opens this CYFR as you. Let in ${timed(at)}. ${device === own ? "In use now" : `Last used ${timed(here_at)}`}`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} removed`, [], { code: codeOf(String(device)) })),
   ];
-  /** Whether a paired device opened a session. The home ends those of a device with the device, so it is paired still, whatever this page has read of it. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
+  /** Whether a device opened a session. The home ends those of a device with the device, so it is let in still, whatever this page has read of it. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
   const comesBack = (opened: unknown) => opened !== undefined;
   /** Where its person is signed in, each with the device that opened it `by` the name it has here. */
   const places = (sessions: (Record<string, unknown> & { by: unknown })[] | undefined): HTMLElement[] => {
-    const rows = (sessions ?? []).map(({ session, address, opened_at, here, device, by }) =>
-      row(session, `Signed in ${timed(opened_at)}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${comesBack(device) ? `, opened by ${typeof by === "string" ? quoted(by) : "a device"}` : ""}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
+    const rows = (sessions ?? []).map(({ session, address, opened_at, at_latest, here, device, by }) =>
+      row(session, `Signed in ${timed(opened_at)}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${comesBack(device) ? `, opened by ${typeof by === "string" ? quoted(by) : "a device"}` : ""}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}${typeof at_latest === "number" ? `. ${endsByItself(at_latest)}.` : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
     const isElsewhere = (sessions ?? []).some(({ here, device }) => here !== true && !comesBack(device));
     const all = "Everywhere else";
     return [
@@ -305,7 +306,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
       ...another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives),
       ...(known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app on that device. It shows the same code.")] : []),
     ]),
-    area(({ sessions, known }) => sessions?.map(({ session, address, opened_at, here, device }) => ({ session, address, opened_at, here, device, by: known?.find((one) => one.device === device)?.name })), places),
+    area(({ sessions, known }) => sessions?.map(({ session, address, opened_at, at_latest, here, device }) => ({ session, address, opened_at, at_latest, here, device, by: known?.find((one) => one.device === device)?.name })), places),
     old,
     el("p", {}, "Signing out a browser closes this CYFR there, or as soon as that browser is back online."),
     ...(home.accounts ? [el("p", {}, `A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`)] : []),

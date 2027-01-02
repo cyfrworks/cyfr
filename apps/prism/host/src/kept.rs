@@ -83,7 +83,7 @@ fn told(value: &Value) -> Option<Ways> {
     }
 }
 
-/// A home the device is enrolled at, or asks to be.
+/// A home in an account's list here, whether it has let the device in or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptHome {
     /// Whose it is.

@@ -348,7 +348,7 @@ pub mod session {
         }
     }
     impl ::prima::op::Keyed for SessionRevokeOthers {}
-    /// Open a session in the browser beside a device of yours.
+    /// Open a session by a device of yours.
     pub struct SessionUnlock;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -409,7 +409,7 @@ pub mod session {
             whether: &[],
             worded: &[],
             as_written: &[],
-            summary: "Open a session in the browser beside a device of yours.",
+            summary: "Open a session by a device of yours.",
             args_schema: None,
             title: "Unlock",
             sentence: None,
@@ -657,6 +657,12 @@ pub mod session {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub at_latest: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub device: Option<String>,
         pub expires_at: u64,
         pub here: bool,
@@ -672,6 +678,14 @@ pub mod session {
     impl ::prima::op::Bounded for Session {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("address", &self.address, 1, 300)?;
+            if let Some(value) = &self.at_latest {
+                ::prima::op::check_integer(
+                    "at_latest",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
             if let Some(value) = &self.device {
                 ::prima::op::check_text("device", value, 1, 71)?;
             }
@@ -734,7 +748,7 @@ pub mod session {
             '_,
             Result<SessionRevokeOthersAnswer, ::prima::Refusal>,
         >;
-        /// Open a session in the browser beside a device of yours.
+        /// Open a session by a device of yours.
         fn unlock(
             &self,
             call: ::sanctum::Admitted<SessionUnlock>,
