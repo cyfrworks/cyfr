@@ -164,7 +164,7 @@ struct PictureRow(Option<aqua_core::Picture>);
 
 impl Record for PictureRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let picture = crate::tables::unless_null(row, "picture", || {
+        let picture = row.unless_null("picture", || {
             serde_json::from_str(row.text("picture")?).map_err(|_| StoreError::Internal)
         });
         picture.map(Self)
