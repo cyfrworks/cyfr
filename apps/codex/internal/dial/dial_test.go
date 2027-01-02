@@ -329,6 +329,40 @@ func TestNoClientWatchesTheNetwork(t *testing.T) {
 	}
 }
 
+// A relay that says nothing at all, as behind a firewall that drops what goes
+// there, is one this computer does not reach, and not a CYFR that is away.
+func TestARelayThatSwallowsEverythingIsNotReached(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	// More than one, since what ends first is chance where both are waited for.
+	heard := make(chan error)
+	const all = 8
+	for range all {
+		d, err := open(s.link, key.NewNode(), []relay{{name: "relay.example", port: 443}}, logger.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		var asked atomic.Int32
+		d.lookup = func(ctx context.Context, _, _ string) ([]netip.Addr, error) {
+			if asked.Add(1) == 1 {
+				return []netip.Addr{netip.MustParseAddr("198.51.100.7")}, nil
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		go func() {
+			_, err := d.Dial(t.Context())
+			heard <- err
+		}()
+	}
+	for range all {
+		if err := <-heard; !errors.Is(err, ErrUnreached) {
+			t.Errorf("it is told %v", err)
+		}
+	}
+}
+
 // A server whose key gives it an address that the library keeps for another use
 // refuses everybody, which is why none is minted (link.Mint). Where this goes red
 // because it answers, that rule has nothing left to do.

@@ -298,7 +298,9 @@ func (d *Dialer) through(ctx context.Context, c *client, port uint16, isKnown bo
 		// It was not waited for in vain: somebody said no.
 		c.hears()
 	}
-	cancel()
+	// The look is waited for, and not cut off: it ends by itself about when the
+	// other gives up (relayWithin, heardWithin), and a relay that has said nothing by
+	// then is none that this computer reaches.
 	if relay := <-looked; relay != nil && !errors.Is(relay, context.Canceled) {
 		return nil, fmt.Errorf("%w (%w)", ErrUnreached, relay)
 	}
