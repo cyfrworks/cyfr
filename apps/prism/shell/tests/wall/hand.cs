@@ -135,6 +135,8 @@ static class Hand {
         foreach (var window in Windows(new[] { uint.Parse(said[1]) })) {
           var found = AutomationElement.FromHandle(window.Key).FindFirst(TreeScope.Descendants, key_);
           if (found == null) continue;
+          // What Windows says of it, where the press comes to nothing.
+          Console.Error.WriteLine("a press by no hand on \"{0}\" of \"{1}\", enabled {2}, out of sight {3}", said[2], window.Value, found.Current.IsEnabled, found.Current.IsOffscreen);
           ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
           return 0;
         }
