@@ -28,12 +28,14 @@ pub(crate) fn why(phase: &Phase) -> Option<Unanswered> {
 }
 
 /// What kept the program of the turn at `phase` from answering, as the refusal
-/// says it: the home's own sentence, and nothing the program wrote.
+/// says it: the home's own sentence, and nothing the program wrote. None where
+/// that says no more than that it did not answer.
 pub(crate) fn says(phase: &Phase) -> Option<String> {
     let Phase::Ended(EndReason::Failed(why)) = phase else {
         return None;
     };
-    let is_one = (1..=MAX_SAYS).contains(&why.message.chars().count());
+    let is_plain = ["program_brain_failed", "program_not_run"].contains(&why.reason.as_str());
+    let is_one = !is_plain && (1..=MAX_SAYS).contains(&why.message.chars().count());
     (of(why) == Unanswered::ProgramFailed && is_one).then(|| why.message.to_string())
 }
 

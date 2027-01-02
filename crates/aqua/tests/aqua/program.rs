@@ -552,8 +552,8 @@ async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_sign
         assert_eq!(last(&home, thread).await, "Failed", "{how} {is}");
         let turn = last_change(&home, thread).await;
         assert_eq!(turn.why, Some(why), "{how} {is}");
-        let says = (why == Unanswered::ProgramFailed).then_some("The program couldn't answer.");
-        assert_eq!(turn.says.as_deref(), says, "{how} {is}");
+        // The home knows no more of it than the reason says.
+        assert_eq!(turn.says, None, "{how} {is}");
     }
 }
 
@@ -583,7 +583,7 @@ async fn a_program_that_does_not_start_says_what_would_have_it_start() {
     home.carry().await;
     let turn = last_change(&home, thread).await;
     assert_eq!(turn.why, Some(Unanswered::ProgramFailed));
-    let says = "The session has ended. The program can't be used the way it is installed.";
+    let says = "The program can't be used the way it is installed.";
     assert_eq!(turn.says.as_deref(), Some(says));
 
     let (home, _, service) = thinking(|_| None).await;

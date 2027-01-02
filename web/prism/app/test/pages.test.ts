@@ -4235,11 +4235,11 @@ test("what runs of a program is ended from its row, at a terminal too without an
   await settle();
   assert.equal(made.classed("terminal")[0]?.tagged("pre")[0]?.textContent, "boom: no such file");
   // What cannot be closed says so beside its button.
-  kernel.answers["program.session"] = refusal("session_ended", "The session has ended.");
+  kernel.answers["program.session"] = refusal("session_ended", "The program ended.");
   made.button(`${WATCH} (2 of 2)`).click();
   made.button("Close this terminal").click();
   await settle();
-  assert.equal(made.classed("terminal")[0]?.classed("trouble")[0]?.textContent, "The session has ended.");
+  assert.equal(made.classed("terminal")[0]?.classed("trouble")[0]?.textContent, "The program ended.");
   view.end?.();
 });
 
