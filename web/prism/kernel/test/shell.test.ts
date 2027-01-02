@@ -1791,7 +1791,7 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   const page = globalThis.document as unknown as FakeDocument;
   const channel = { channel: "std_01a09fee-045b-770b-b745-a62792bb8798", platform: "discord", state: "active", allow_once: false, chat: "general" };
   const READS: Record<string, Json> = {
-    "pairing.waiting": { waiting: { devices: [] } },
+    "pairing.expected": { nobody: {} },
     "session.list": { listed: { more: false, devices: [], sessions: [] } },
     "settings.ways": { ways: { app: false } },
     "vault.list": { entries: { entries: [], more: false } },
@@ -2913,7 +2913,7 @@ test("the question in the bar has the keys: Cancel has the focus as it comes, Es
 /** The kernel's own page over a home that answers what it reads, and of what it changes what `READS` has: what is not there it leaves unanswered. */
 function keeps(kernel: Awaited<ReturnType<typeof document_>>) {
   const READS: Record<string, Json> = {
-    "pairing.waiting": { waiting: { devices: [] } },
+    "pairing.expected": { nobody: {} },
     "session.list": { listed: { more: false, devices: [], sessions: [] } },
     "settings.ways": { ways: { app: false } },
     "vault.list": { entries: { entries: [], more: false } },

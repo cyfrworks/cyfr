@@ -695,14 +695,16 @@ export class Forms extends FormDialog {
     if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
   }
 
-  /** Says that the device whose key has the id `kid` is shut out here, and where else one that is lost has to be, in the order in which that helps, with the way to the first. A CYFR knows of none of its own people's other CYFRs, and of no passkey that lies there. */
+  /** Says that the device whose key has the id `kid` is shut out here, and where else one that is lost has to be, what closes most first: while it has a passkey, its own or one that an account syncs to it, one touch lets it back in, and a browser on it stays signed in whatever becomes of the device. No row of a sign-in says which computer it is on, so the one key that signs out every other place is named. A CYFR knows of none of its own people's other CYFRs, and of no passkey that lies there: each CYFR removes a device by itself, and a passkey is removed at the account. */
   #removed(kid: string): void {
     const { accounts } = this.home;
     const steps = [
-      ...(accounts ? [`At ${accounts}, under “Your devices”, remove ${codeOf(kid)} too. Then it can’t open any of your CYFRs, usually within five minutes.`] : []),
+      ...(accounts ? [`If it had a passkey of its own, remove that passkey at ${accounts}, under Your passkeys. That signs out every browser and device it let in, usually within five minutes.`] : []),
       "Sign it out of your Google or Apple account or password manager. Your passkey may be in there, and would let it in again.",
+      "Sign out its browsers here: open Security and press “Sign out everywhere else”.",
+      `In each of your other CYFRs, open Security: remove the device, which has the code ${codeOf(kid)} there too, and press “Sign out everywhere else”.`,
     ];
-    void this.ask("That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))], undefined, { next: accounts ? ["Open “Your devices”", () => this.home.devices()] : undefined });
+    void this.ask("That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))]);
   }
 
   /** Has `over` happen once `ends` has come, where the page that stands there now does still, and gives what looks whether it has. It is looked at again and again, and as the window comes back: no clock of a page's goes on while the computer sleeps. */
@@ -806,9 +808,8 @@ export class Forms extends FormDialog {
    * Takes back that a new computer may ask to come in by the link, and says
    * what this press took back: one's own takes back whatever anybody gave for
    * one's account, and an administrator's what administrators gave for
-   * `whose`. The link itself goes on leading computers that are in, and
-   * whoever has asked already still waits, so it says nothing of who else may
-   * come. Where the home refuses, the page that stands says so: its person
+   * `whose`. The link itself goes on leading computers that are in, so it
+   * says nothing of who else may come. Where the home refuses, the page that stands says so: its person
    * has to know that it still holds.
    */
   async callsOff(op: "pairing.expect" | "door.expect" = "pairing.expect", args: Record<string, unknown> = {}, whose?: string): Promise<Outcome | undefined> {
@@ -816,7 +817,7 @@ export class Forms extends FormDialog {
     const came = await this.does(op, { ...args, open: false }, () => this.open === form);
     if (this.open !== form) return undefined;
     if ("refusal" in came) return void (this.status.textContent = came.refusal.message), came;
-    void this.ask("Cancelled", `${whose === undefined ? "The link for adding your computer was cancelled." : `The link for adding a computer of ${whose} was cancelled.`} If a computer already asked, it’s still waiting to be let in.`, []);
+    void this.ask("Cancelled", `${whose === undefined ? "The link for adding your computer was cancelled." : `The link for adding a computer of ${whose} was cancelled.`}`, []);
     return came;
   }
 
