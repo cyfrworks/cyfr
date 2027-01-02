@@ -34,7 +34,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::admin::RELEASE;
 use crate::capture::CaptureBridge;
-use crate::description::{At, Blobs, Description};
+use crate::description::{At, Description};
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
 use crate::files::PersonsFiles;
@@ -73,14 +73,6 @@ impl Prepared {
         let wrong = |name: &str, why: &dyn std::fmt::Display| {
             Stop::Refused(format!("the description: {name}: {why}"))
         };
-        match &d.blobs {
-            None => {}
-            Some(Blobs::Folder(at)) if *at == d.folder.join("blobs") => {}
-            Some(Blobs::Folder(_) | Blobs::Bucket(_)) => {
-                let why = "this release keeps them in the home's folder, in blobs";
-                return Err(wrong("blobs", &why));
-            }
-        }
         listen::apart(d)?;
         let shell = d.prism.as_deref().map(ShellBundle::read).transpose();
         let ships = |at| Ok((Shipped::all(at)?, OfAqua::read(at)?));
