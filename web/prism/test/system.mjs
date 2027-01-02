@@ -773,7 +773,7 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.held_up ? "-held-up" : ""}${signIn.why ? `-${signIn.why}` : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.passkey ? "-here" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.held_up ? "-held-up" : ""}${signIn.why ? `-${signIn.why}` : ""}`);
     if (signIn.step === "passkey") await saidAbove(token);
     // Whoever has a key here that does not open has everything removed there, and may think better of it.
     if (signIn.why === "key_unopened" || signIn.why === "unread") {

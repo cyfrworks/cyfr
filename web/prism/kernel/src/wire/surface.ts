@@ -104,8 +104,7 @@ export type HostPage =
   /** It names nobody, whoever was signed in last. `first` where the key that signs in leads to the page that asks for a home, and opens no browser. `left` is how they left just now, and whether everything was removed then. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
   | { page: "sign_in"; step: "start"; accounts: string; first?: true; passkey?: true; offered?: true; left?: "signed_out" | "removed" }
   | { page: "sign_in"; step: "passkey"; accounts: string }
-  /** `instead` where the system had no passkey to give. */
-  | { page: "sign_in"; step: "waiting"; accounts: string; instead?: true }
+  | { page: "sign_in"; step: "waiting"; accounts: string }
   /** The system had no passkey to give: its person says where theirs is. */
   | { page: "sign_in"; step: "elsewhere"; accounts: string }
   /** `held_up` where the account's record cannot be had yet, and is asked for again. */

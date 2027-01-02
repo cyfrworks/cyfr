@@ -577,9 +577,6 @@ test("where the system asks for the passkey itself, each page says what it is fo
   assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { browse: {} } }, token }]);
   shows({ t: "page", page: { page: "sign_in", step: "waiting", accounts: "cyfr.run" } }, null);
   assert.match(form().textContent, /^Continue in your browserMake your account at cyfr\.run, in your browser: an @name and a passkey\. Then you come back here\./);
-  // And where it had none to give, it says why there is a browser.
-  shows({ t: "page", page: { page: "sign_in", step: "waiting", accounts: "cyfr.run", instead: true } }, null);
-  assert.match(form().textContent, /^Continue in your browserThis computer gave this app no passkey\. Sign in at cyfr\.run, in your browser, then you come back here\./);
   assert.deepEqual(labels(), ["Cancel"]);
 });
 

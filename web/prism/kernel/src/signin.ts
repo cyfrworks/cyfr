@@ -115,7 +115,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     case "elsewhere":
       return void elsewhere(form, (label, way, look) => key(label, ({ phone: { phone: {} }, new: { new: {} }, browser: { browse: {} }, lost: { lost: {} }, back: { cancel: {} } } as const)[way], look));
     case "waiting":
-      return void form.ask("Continue in your browser", `${page.instead ? "This computer gave this app no passkey. " : ""}${THERE[isNaming && !page.instead ? "names" : "signs"](page.accounts)}`, [moving(), quiet(NO_PAGE)], undefined, { face: FACE, closes: "Cancel", above });
+      return void form.ask("Continue in your browser", THERE[isNaming ? "names" : "signs"](page.accounts), [moving(), quiet(NO_PAGE)], undefined, { face: FACE, closes: "Cancel", above });
     case "signing_in":
       return void form.ask("Signing you in…", "Your part is done.", [page.held_up ? trouble({ ...HELD(page.accounts), tries: true }) : moving()], undefined, { face: FACE, closes: "Cancel", above });
   }
