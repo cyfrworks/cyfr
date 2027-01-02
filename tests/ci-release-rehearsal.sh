@@ -37,7 +37,7 @@ CODEX=$ROOT/apps/codex
 command -v goreleaser >/dev/null || { echo "rehearsal: goreleaser is not on PATH" >&2; exit 69; }
 [ ! -e "$CODEX/cyfr-scaffold.tar.gz" ] && [ ! -e "$CODEX/dist" ] || {
   echo "rehearsal: refused: apps/codex already holds cyfr-scaffold.tar.gz or dist" >&2; exit 64; }
-RUN=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cyfr-release-rehearsal.XXXXXX") || exit 1
+RUN=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/${PROOF_RUN_PREFIX:-}cyfr-release-rehearsal.XXXXXX") || exit 1
 trap 'rm -rf "$RUN" "$CODEX/cyfr-scaffold.tar.gz" "$CODEX/dist"; kill "${SITE_PID:-}" 2>/dev/null' EXIT
 VERSION=0.0.0-rehearsal
 failed=0

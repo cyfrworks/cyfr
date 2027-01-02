@@ -52,6 +52,7 @@ pub mod shared_thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
@@ -141,6 +142,7 @@ pub mod shared_thread {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[("people", "People"), ("title", "Title")],
@@ -218,6 +220,7 @@ pub mod shared_thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -288,6 +291,7 @@ pub mod shared_thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[],
@@ -351,6 +355,7 @@ pub mod shared_thread {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "person",
@@ -431,6 +436,7 @@ pub mod shared_thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
@@ -503,6 +509,7 @@ pub mod shared_thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
@@ -596,6 +603,7 @@ pub mod shared_thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",

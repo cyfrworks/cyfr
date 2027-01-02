@@ -175,7 +175,13 @@ pub(super) fn answer(act: &str) -> Json {
 
 /// The first page, as it is before whoever `left` the app just now.
 pub(super) fn first_page(left: &str) -> Json {
-    json!({"page": "sign_in", "step": "start", "accounts": "account.example", "left": left})
+    let mut page =
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example", "left": left});
+    if left == "removed" {
+        // It knows nobody, and asks for a home first.
+        page["first"] = true.into();
+    }
+    page
 }
 
 #[test]
@@ -537,7 +543,7 @@ fn whoever_has_everything_removed_leaves_nothing_here() {
     assert_eq!(app.homes.sign_in.account(), None);
     // So whoever is next is as somebody new: what they begin is all there is.
     app.starts_again();
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    app.begins_without_a_home();
     assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
 }
 
@@ -545,12 +551,6 @@ fn whoever_has_everything_removed_leaves_nothing_here() {
 /// signed in still: by nothing but their word are they out.
 #[test]
 fn nothing_is_removed_while_the_key_stays() {
-    // The log of alice's account, which lists this device.
-    let lists = |app: &App| {
-        let mut log = FakeLog::new(1);
-        log.add(app.holder.key());
-        log
-    };
     let is_gone: fn(&FakeHolder) = FakeHolder::goes_away;
     let is_locked: fn(&FakeHolder) = |holder| holder.lock(true);
     for (stays, asked) in [(is_gone, 0), (is_locked, 1)] {
@@ -560,9 +560,7 @@ fn nothing_is_removed_while_the_key_stays() {
         let before = [("alice".to_owned(), true)];
         stays(&app.holder);
         app.submits(&answer("remove"));
-        // It may be that their account lists this computer no more.
-        assert_eq!(app.did(), ["read", "say \"key_not_deleted\""]);
-        app.is_told_of(&lists(&app));
+        assert_eq!(app.did(), ["say \"key_not_deleted\""]);
         assert_eq!(app.shown["page"], how(&["alice"]), "and no time runs");
         assert_eq!(app.holder.asked(), asked, "to have the keyring opened");
         app.pass(10 * ANSWERS_MS);
@@ -570,16 +568,6 @@ fn nothing_is_removed_while_the_key_stays() {
         assert_eq!(app.keeps(), before);
         assert_eq!(app.holder.holds(), Holds::Own);
         if asked == 0 {
-            // They took this computer off their account, as they were told: that signs
-            // them out, and its page offers the same.
-            app.submits(&answer("remove"));
-            let mut log = lists(&app);
-            log.remove(app.holder.key().kid());
-            app.is_told_of(&log);
-            assert_eq!(app.shown["page"]["taken"]["how"], "removed");
-            app.submits(&json!({"page": "sign_in", "act": {"remove": {}}}));
-            assert_eq!(app.shown["page"], first_page("removed"));
-            assert_eq!(app.kept.as_ref().unwrap().account, None);
             continue;
         }
         // Whoever was asked to open it did: the same press again.
@@ -1128,11 +1116,11 @@ fn a_program_that_cannot_say_it_is_left() {
     assert!(is_quit(&quits(&mut app)));
 }
 
-/// Whoever was asked before they quit is signed out meanwhile, since their
-/// account lists this device no more: what they wrote is gone, and nobody is asked
-/// about it. The same where that page waits behind another.
+/// Whoever was asked before they quit is signed out meanwhile, since this computer's
+/// key does not open: what they wrote is gone, and nobody is asked about it. The same
+/// where that page waits behind another.
 #[test]
-fn nobody_is_asked_about_what_went_with_their_account() {
+fn nobody_is_asked_about_what_went_as_they_were_signed_out() {
     for is_behind in [false, true] {
         let mut app = App::live();
         app.homes.kept.account = app.homes.sign_in.account().cloned();
@@ -1140,18 +1128,14 @@ fn nobody_is_asked_about_what_went_with_their_account() {
         app.quits();
         assert_eq!(app.leaves_by(), says("quit", &["alice"]));
         if is_behind {
-            let acts = app.homes.says_first(Notice::NotKept, app.now());
+            let acts = app
+                .homes
+                .says_first(Notice::NotKept { browser: false }, app.now());
             app.done(acts);
         }
-        let log = FakeLog::new(1);
-        let read = Directory::Answered {
-            log: log.values(),
-            handle: Called::Held("alice".to_owned()),
-        };
-        let (now, mut acts) = (app.now(), Vec::new());
-        app.homes.check_account(now, &mut acts);
-        acts.extend(app.homes.account_read(&log.account(), &read, now));
-        app.done(acts);
+        app.holder.shuts(true);
+        app.unlocks();
+        app.tries_the_key();
         assert!(!app.homes.is_signed_in());
         if app.shown["page"]["page"] == "notice" {
             app.closes();

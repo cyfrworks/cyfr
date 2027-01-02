@@ -78,7 +78,7 @@
 <h1>Your @name is ready</h1>
 <p><strong class="account" id="done-name"></strong></p>
 <p class="hint">“<span id="done-tail"></span>” is the end of your account's ID. Your @name can change, the ID never does.</p>
-<p>You can sign in with it at any CYFR. <a href="devices">See your passkeys and devices</a></p>
+<p>You can sign in with it at any CYFR. <a href="passkeys">See your passkeys</a></p>
 </section>
 <section id="done-return" hidden>
 <h1>Your @name is ready</h1>
@@ -88,6 +88,7 @@
 <p><strong class="account" id="return-what"></strong></p>
 <dl class="facts" id="return-what-facts"></dl>
 <p class="account" id="return-what-by"></p>
+<p class="care" id="care" hidden>Go on only if you are doing this in the CYFR app <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page.</p>
 <div class="actions"><button type="button" class="primary" id="continue"></button></div>
 <p class="error" id="return-error" role="alert" hidden></p>
 </section>
@@ -95,8 +96,18 @@
 <h1>Your @name is ready</h1>
 <p><strong class="account" id="done-late-name"></strong></p>
 <p class="hint">“<span id="done-late-tail"></span>” is the end of your account's ID. Your @name can change, the ID never does.</p>
-<p>The sign-in timed out. Start it again with your new passkey:</p>
+<p>This timed out. Start it again with your new passkey:</p>
 </section>
+<section id="signed" hidden>
+<h1>Return to the CYFR app</h1>
+<p>Go back to the app. There is nothing here to copy or to send to anyone.</p>
+</section>
+<section id="handed" hidden>
+<h1>You can close this page</h1>
+<p>If the CYFR app did not go on, start again there.</p>
+</section>
+<div class="actions"><button type="button" class="primary wide" id="return" hidden>Return to the CYFR app</button></div>
+<p id="opens" hidden></p>
 <p class="actions"><a class="button primary" id="start-again" data-in-place hidden>Start again</a></p>
 </main>
 <footer>

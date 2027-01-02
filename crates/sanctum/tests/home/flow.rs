@@ -32,7 +32,7 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
             person: me,
         },
         fence: Generation::FIRST,
-        code: Code::whole(Digest::of(b"her Aqua's soul")),
+        chain: Chain::whole(Digest::of(b"her Aqua's soul")),
         read_scopes: ScopeSet::from_iter(read.iter().copied()),
         digest: Digest::of(words.as_bytes()),
         asked: None,
@@ -41,13 +41,15 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
 
 /// The line that asks to say it.
 fn asks(said: &Said, number: u64, widening: Widening) -> Line {
-    let of_run = matches!(said.by, Actor::Run { .. });
     Line {
         by: said.by,
         fence: said.fence,
         number,
-        entry: of_run.then(|| EntryRef::parse(REAGENT).unwrap()),
-        code: said.code,
+        // A run is of an entry.
+        chain: match (said.by, said.chain.links()) {
+            (Actor::Run { .. }, [Link { code, entry: None }]) => reagents([(REAGENT, *code)]),
+            _ => said.chain.clone(),
+        },
         digest: said.digest,
         kind: LineKind::Aloud { widening },
         facts: vec![Fact {
@@ -210,6 +212,11 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
             ("Based on", &*with(&[bea]), true),
             ("Message", WORDS, true),
             ("Always allow covers", &*for_good, false),
+            (
+                "Always allow counts for",
+                "Cards already waiting for the same too",
+                false
+            ),
         ]
     );
     // Nothing is said while it waits, nor once it is denied.
@@ -246,6 +253,12 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
     // The answer was for once.
     assert_eq!(clears(sanctum, at, &said).await, Ok(Some(wider.clone())));
 
+    // It draws on less than they were shown, which tells nobody more.
+    let card = asked_card(home.checks(asks(&said, 7, wider.clone())).await);
+    answer(home.says(&caller, card, "allow_once").await);
+    let less = says(me, &[own], WORDS);
+    assert_eq!(clears(sanctum, at, &less).await, Ok(None));
+
     // Someone leaves before it is said: fewer read it than were shown.
     let card = asked_card(home.checks(asks(&said, 3, wider.clone())).await);
     answer(home.says(&caller, card, "allow_once").await);
@@ -280,7 +293,7 @@ async fn called(names: &[&str]) -> (Home, Caller, Vec<PersonId>) {
         let person = testing::neighbour(&home.sanctum, number).await;
         testing::comes(&home.sanctum, person).await;
         home.directory
-            .names(&format!("neighbour-{number}.dir.test"), name);
+            .names(&testing::neighbours_account(number), name);
         others.push(person);
     }
     testing::reads_names(&home.sanctum).await;
@@ -329,7 +342,7 @@ async fn a_card_names_everybody_who_reads_what_is_said() {
             named.contains("You") && !read_by.contains("more"),
             "{read_by}"
         );
-        for account in ["did:", "per_", "usr_", ".dir.test"] {
+        for account in ["did:", "per_", "usr_"] {
             assert!(!read_by.contains(account), "{read_by}");
         }
         shown.push((under(&card, "In"), read_by));
@@ -468,7 +481,7 @@ async fn a_chat_is_told_who_reads_what_was_begun_from_it() {
         let named = if begun_there { "You, @ann, @bea" } else { "" };
         assert_eq!(under(&told, "Read by"), named);
         let all = serde_json::to_string(&told.facts).unwrap();
-        for hidden in ["per_", "usr_", ".dir.test"] {
+        for hidden in ["per_", "usr_"] {
             assert!(!all.contains(hidden), "{all}");
         }
     }
@@ -485,20 +498,20 @@ async fn what_is_said_aloud_has_all_the_room_there_is_on_its_card() {
     let wider = clears(sanctum, (thread(1), me), &said).await;
     let wider = wider.unwrap().unwrap();
     // Beside who asks, where, who reads it, what it is based on and what always
-    // allowing it covers.
-    for (number, pieces) in [(1, 27), (2, 28)] {
+    // allowing it covers and counts for.
+    for (number, pieces) in [(1, 26), (2, 27)] {
         let line = Line {
             facts: Fact::whole("Message", &"x".repeat(512 * pieces)),
             ..asks(&said, number, wider.clone())
         };
         let checked = home.checks(line).await;
-        if pieces == 28 {
+        if pieces == 27 {
             assert_eq!(refused(checked), "line_not_shown");
             continue;
         }
         let card = home.card(&caller, asked_card(checked)).await;
         assert_eq!(card.facts.len(), 32);
-        assert_eq!(card.facts[31].label, "Always allow covers");
+        assert_eq!(card.facts[31].label, "Always allow counts for");
     }
 }
 
@@ -658,7 +671,7 @@ async fn an_answer_for_good_is_to_its_caller_its_sources_and_that_audience() {
     let more = says(me, &[own, ScopeId::Shared(some)], "Of both.");
     assert!(clears(sanctum, at, &more).await.unwrap().is_some());
     let another = Said {
-        code: Code::whole(Digest::of(b"another soul")),
+        chain: Chain::whole(Digest::of(b"another soul")),
         ..says(me, &[own], "Something else.")
     };
     assert!(clears(sanctum, at, &another).await.unwrap().is_some());
@@ -677,6 +690,49 @@ async fn an_answer_for_good_is_to_its_caller_its_sources_and_that_audience() {
     let anew = clears(sanctum, at, &said).await.unwrap().unwrap();
     assert!(anew.audience_rev > wider.audience_rev);
     asked_card(home.checks(asks(&said, 3, anew)).await);
+}
+
+/// What a reagent may always say there it may not for another that started it, nor may
+/// that one by itself: as the words are cleared, and as a card that waits is settled.
+#[tokio::test]
+async fn what_one_may_always_say_it_may_not_for_another_that_started_it() {
+    let (home, caller, own, [bea, ..]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    sits(sanctum, thread(1), &[me, bea]).await;
+    let at = (thread(1), me);
+    let [weather, writer] = ["r:local.weather:1.0.0", "r:local.writer:1.0.0"]
+        .map(|it| (it, Code::whole(Digest::of(it.as_bytes()))));
+    let (alone, both) = (reagents([writer]), reagents([weather, writer]));
+    for (nth, allowed) in [(1, &alone), (2, &both)] {
+        let by = |run: u8, chain: &Chain, words: &str| Said {
+            by: Actor::Run {
+                id: RunId::mint(nth, [run; 10]),
+                principal: me,
+            },
+            chain: chain.clone(),
+            asked: Some(1),
+            ..says(me, &[own], words)
+        };
+        let other = if nth == 1 { &both } else { &alone };
+        let mut cards = Vec::new();
+        for (run, chain) in [(1, other), (2, allowed), (3, allowed)] {
+            let said = by(run, chain, WORDS);
+            let wider = clears(sanctum, at, &said).await.unwrap().unwrap();
+            cards.push(asked_card(home.checks(asks(&said, 1, wider)).await));
+        }
+        answer(home.says(&caller, cards[1], "allow_always").await);
+        let waiting = home.waiting(&caller).await;
+        let waiting: Vec<_> = waiting.iter().map(|it| it.card).collect();
+        assert_eq!(waiting, [cards[0]], "{nth}");
+        let said = by(4, allowed, "Something else.");
+        assert_eq!(clears(sanctum, at, &said).await, Ok(None), "{nth}");
+        let said = by(5, other, "Something else.");
+        assert!(clears(sanctum, at, &said).await.unwrap().is_some(), "{nth}");
+        answer(home.says(&caller, cards[0], "deny").await);
+        for it in home.stands(&caller).await {
+            answer(home.forget(&caller, it["answer"].as_str().unwrap()).await);
+        }
+    }
 }
 
 /// What is allowed once is said once, by the attempt or the turn that asked
@@ -731,7 +787,7 @@ async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
     ] {
         allows(&asked, 1).await;
         let other_code = Said {
-            code: Code::whole(Digest::of(b"another soul")),
+            chain: Chain::whole(Digest::of(b"another soul")),
             ..says.clone()
         };
         for other in others.iter().chain([&other_code]) {
@@ -770,7 +826,7 @@ async fn an_answer_that_is_taken_back_clears_nothing_more() {
     let said = says(me, &[own], WORDS);
     let more = says(me, &[own, ScopeId::Shared(some)], WORDS);
     let of_others = Said {
-        code: Code::whole(Digest::of(b"another soul")),
+        chain: Chain::whole(Digest::of(b"another soul")),
         ..said.clone()
     };
     let wider = async |place, said: &Said| {

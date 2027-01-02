@@ -25,13 +25,35 @@
 #       another user's: a folder planted there is never written into.
 #   RUN_NAMES_PATTERN
 #       The extended regular expression a name made from a prefix matches,
-#       capturing the seed and the pid. It is the one definition a cleanup
-#       matches.
-#   run_names_free_port
+#       capturing the seed and the pid. What removes by it asks run_names_made.
+#   run_names_made NAME [DIR]
+#       Returns 0 when NAME was made from a prefix, leaving the seed and the
+#       pid in BASH_REMATCH, and 1 of any other. Somebody names a thing of
+#       theirs after a commit, by the ten digits Git shortens one to, or
+#       after an hour, and then it has that form too: ten digits that are all
+#       decimal, and ten that are or may be a commit of the repository that
+#       holds DIR (default: the working directory), are no run's.
+#   run_names_left NAME
+#       Returns 0 when NAME, of an entry in run_names_root's folder, is one
+#       that a program which knows no prefix gave what it left there, and 1
+#       of any other. People keep things of their own in that folder, and a
+#       name of ours that could be theirs too is not told from it here: it
+#       stays. So each name is known by all of its parts, the last of which
+#       nobody writes by hand:
+#         - a Rust test's, by its process's number of seven digits, which no
+#           date, pull request or post has (arca-3123475-2);
+#         - a Go test's and Go's own, by a random number of nine or ten
+#           digits that begins as no date by the hour does
+#           (TestPacks3274239642, go-build1002845377);
+#         - what mktemp and Chrome make, by six random letters that are
+#           no word, in the names of a stage's logs, an install-screen
+#           proof's evidence, a check at GitHub, the containment and the
+#           browser (cyfr-stage.save.Ab12Cd).
+#   run_names_free_port [ADDRESS]
 #       Prints a port between RUN_NAMES_PORT_FIRST and RUN_NAMES_PORT_LAST
 #       (20000 and 29999, set when this file is sourced; a test narrows
-#       them after) that a bind on 127.0.0.1 finds free, so nothing listens
-#       on it there or on the wildcard address. It tries consecutive ports
+#       them after) that a bind on ADDRESS (default 127.0.0.1) finds free, so
+#       nothing listens on it there or on the wildcard address. It tries consecutive ports
 #       from a random one, wrapping within the range, at most 50 of them.
 #       The range lies
 #       below the kernel's ephemeral ports (32768 and up on Linux), so a
@@ -94,6 +116,26 @@ run_names_prefix() {
   printf 'cyfr-%s-%s-\n' "$seed" "$$"
 }
 
+run_names_made() {
+  [[ $1 =~ $RUN_NAMES_PATTERN ]] || return 1
+  local commit="${BASH_REMATCH[1]}^{commit}"
+  case ${BASH_REMATCH[1]} in *[a-f]*) ;; *) return 1 ;; esac
+  # Only Git's own word that there is no such commit counts.
+  [ "$(git -C "${2:-.}" cat-file --batch-check <<<"$commit" 2>/dev/null)" = "$commit missing" ]
+}
+
+run_names_left() {
+  local LC_ALL=C pid='[1-4][0-9]{6}' random='([1-9]|1[0-9]|2[1-9]|3[0-9]|4[0-2])[0-9]{8}' of
+  of="^(arca(-b|-replica)?|cyfrd(-kills)?|opus-home|cyfr-(live|runner|triggers))-$pid(-[0-9]+)?$"
+  [[ $1 =~ $of ]] && return 0
+  of="^(opus-home-$pid-[0-9]+\\.(changes|log|told)|cyfr-(opus|seed)-$pid(-[a-z0-9.]+)*)$"
+  [[ $1 =~ $of ]] && return 0
+  of="^(cyfr-(access-test-locks|cmd-test-home|locus-build)-|go-build|hostd(\\.|-test)|runtime-test-|Test[A-Z][A-Za-z0-9_]*[A-Za-z_])$random$"
+  [[ $1 =~ $of ]] && return 0
+  of='^(cyfr-(evidence\.install-screen|github-check|stage\.(handoff|nightly|save))|contain(-registry)?|\.?com\.google\.Chrome(\.chrome_chrome_[A-Za-z_]+)?)\.[A-Za-z0-9]{6}$'
+  [[ $1 =~ $of ]] && [[ ${1##*.} =~ [A-Z] ]] && [[ ${1##*.} =~ [0-9]|[a-z][A-Z] ]]
+}
+
 run_names_free_port() {
   local status=0 tries=$((RUN_NAMES_PORT_LAST - RUN_NAMES_PORT_FIRST + 1))
   [ "$tries" -le 50 ] || tries=50
@@ -106,13 +148,14 @@ run_names_free_port() {
   python3 -I -c '
 import random, socket, sys
 first, last, tries = (int(a) for a in sys.argv[1:4])
+address = sys.argv[4]
 size = last - first + 1
 start = random.randrange(size)
 for i in range(tries):
     port = first + (start + i) % size
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        probe.bind(("127.0.0.1", port))
+        probe.bind((address, port))
     except OSError:
         continue
     finally:
@@ -120,7 +163,7 @@ for i in range(tries):
     print(port)
     sys.exit(0)
 sys.exit(3)
-' "$RUN_NAMES_PORT_FIRST" "$RUN_NAMES_PORT_LAST" "$tries" || status=$?
+' "$RUN_NAMES_PORT_FIRST" "$RUN_NAMES_PORT_LAST" "$tries" "${1:-127.0.0.1}" || status=$?
   case $status in
     0) return 0 ;;
     3) echo "run_names_free_port: no free port in $RUN_NAMES_PORT_FIRST-$RUN_NAMES_PORT_LAST after $tries tries" >&2 ;;

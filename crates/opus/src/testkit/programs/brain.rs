@@ -191,7 +191,6 @@ fn always(told: &Value) -> Vec<Value> {
             "version": "1.2.3", "account": "signed_in", "plan": "plus", "offers": ["update"] })],
         "update" => vec![json!({ "t": "updated", "id": id, "change": "changed",
             "before": "1.2.3", "after": "1.3.0" })],
-        "forget" => vec![json!({ "t": "forgot", "id": id, "session": told["session"] })],
         // Of a request of its program's. Nothing answers these.
         "more" | "response" | "body" | "over" => Vec::new(),
         _ => vec![accepted],

@@ -372,7 +372,8 @@ try {
   const adds = carried().filter(({ sent, op }) => sent && op === "crew.set");
   const brain = { model: { reagent: "r:local.openai", model: "gpt-5.2" } };
   assert.deepEqual(adds.map(({ args: { title, seen, brain } }) => ({ title, seen, brain })), [{ title: "OpenAI", seen: 0, brain }]);
-  assert.deepEqual(carried().filter(({ sent, op }) => sent && op === "crew.make_aqua"), [], "the first of a crew is the Aqua with nothing more asked");
+  const roles = carried().filter(({ sent, op }) => sent && op === "crew.make_aqua");
+  assert.deepEqual(roles.map(({ args, confirmation }) => [args, confirmation]), [[{ name: adds[0].args.name }, undefined]], "the first of a crew is the Aqua with nobody asked: the home is asked once whether they are, since another screen may have added one first");
   step("one press on Today has their Aqua use that key: the first of their crew is added, and is their Aqua");
 
   // ── 3. a message, and the key let go ────────────────────────

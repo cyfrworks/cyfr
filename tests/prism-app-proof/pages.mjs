@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { until } from "./waits.mjs";
+import { HAND_MS, until } from "./waits.mjs";
 
 /** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
 const SEEN_MS = 11_000;
@@ -36,9 +36,29 @@ export const SAYS = {
   /** The way on of the page that asks whoever signs out how, which leaves nothing of theirs there: the page is known by it, whatever its title says of what is not sent. */
   removes: "Sign out and remove everything from this computer",
   browser: "Continue in your browser",
+  /** The page that asks whoever is new here for their CYFR, by the way on for who has none yet. */
+  noneYet: "Sign in without one",
+  /** What is asked of whoever is new here once they come back from their browser, over whose passkey it was and for which CYFR. */
+  adds: "Let this computer in",
+  /** What the page of a CYFR that asks calls the code of this computer's key. */
+  itsCode: "This computer’s code",
+  /** The code of this computer's key, which the account's page says too. */
+  code: /[0-9a-f]{4}(?: [0-9a-f]{4}){3}/,
   /** Whose account it is: by its name, which is all that a foot says of one that has a name. */
   signedIn: (name) => new RegExp(`Signed in as @${name}`),
   first: "Add a CYFR",
+  // An account that is made in the app, and what its person is asked over the system's window for a passkey.
+  signingIn: (host) => `Signing in to ${host}`,
+  letsIn: "Let this computer in?",
+  where: "Where’s your passkey?",
+  making: "Making your passkey",
+  saved: "Did you save it?",
+  getting: (name) => `Getting @${name}`,
+  accepts: "Accepting the terms",
+  forName: "One touch of your passkey makes it yours.",
+  unreached: (accounts) => `Couldn’t reach ${accounts}`,
+  finish: (name) => `Finish getting @${name}`,
+  twoTouches: "Two touches of your passkey finish it: one for the terms, one for your name.",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
   /** The page that lists them all. */
@@ -82,11 +102,13 @@ export const SAYS = {
   // Notices of what CYFR asks or says itself, which say no more than this.
   word: "CYFR has something to tell you.",
   signedInAgain: "You’re signed in.",
+  letIn: "You’re in.",
   // An update.
   /** The page that asks whether the app becomes a newer one, by its title: of whichever version, and of one. */
   update: /^heading: CYFR \S+ is ready$/m,
   updateTo: (version) => `CYFR ${version} is ready`,
-  notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
+  notUpdated: "CYFR wasn’t updated",
+  notTaken: "Couldn’t verify the download, so it wasn’t installed. Try again later.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
 };
@@ -94,12 +116,12 @@ export const SAYS = {
 /** What their person does on the app's pages, with the hands of `desk`. */
 export function pages(desk) {
   const presses = (called) => desk.presses("button", called);
-  /** Types the link to a home where the page asks for it, which opens it once it has let this computer in. */
-  async function adds(host, link) {
+  /** Types the link to a home where the page asks for it, which has their browser open for their passkey. Answers the code of this computer that the page says then. */
+  async function gives(link) {
     await desk.types("entry", "Link", link);
     await presses("Add");
-    await desk.sees(SAYS.live(host));
-    await desk.sees(SAYS.keyless);
+    await desk.sees(SAYS.itsCode);
+    return SAYS.code.exec(await desk.shows())[0];
   }
   /** Leaves what shows them around, at whichever step of it they are. */
   async function skips() {
@@ -109,6 +131,13 @@ export function pages(desk) {
   const app = {
     async signsIn() {
       await presses("Sign in");
+      await desk.sees(SAYS.browser);
+    },
+    /** The same on a computer that knows nobody, as somebody who has no CYFR yet. */
+    async signsInWithoutOne() {
+      await presses("Sign in");
+      await desk.sees(SAYS.noneYet);
+      await presses(SAYS.noneYet);
       await desk.sees(SAYS.browser);
     },
     /** Has their Aqua use the key they stored, in one press on Today: that adds the first of their crew, who is their Aqua by that. */
@@ -174,13 +203,64 @@ export function pages(desk) {
       await desk.sees(SAYS.around);
       await skips();
     },
-    /** Adds their first home, for which the app asks as they have none. */
-    addsFirst: adds,
-    /** Adds another, by the menu. */
-    async adds(host, link) {
+    /** Gives the link of their first home, for which the app asks before they have said who they are. */
+    async givesLink(link) {
+      await presses("Sign in");
+      await desk.sees(SAYS.noneYet);
+      // The key that sends it there signs in: the page asks for their CYFR, and what their passkey signs for it says who they are.
+      await desk.types("entry", "Link", link);
+      await presses("Sign in");
+    },
+    /** The same where their browser opens for that, and the code of this computer that the page says then. */
+    async givesFirst(link) {
+      await app.givesLink(link);
+      await desk.sees(SAYS.itsCode);
+      return SAYS.code.exec(await desk.shows())[0];
+    },
+    /** Says that what came back from their browser is theirs: who it is, by `name`, and for the home at `host`. */
+    async addsComputer(name, host, code) {
+      await desk.sees(SAYS.adds);
+      const shown = await desk.shows();
+      for (const its of [`@${name}`, host, code]) assert.ok(shown.includes(its), `it does not say ${its}`);
+      await desk.picture("whose-it-is");
+      await presses(SAYS.adds);
+    },
+    /** Says, where the system has no passkey of theirs, that they have none yet. */
+    getsTheirName: () => presses("Get your @name"),
+    /** Chooses `name`, which the page says is free, and accepts the terms. */
+    async isCalled(name) {
+      await desk.types("entry", "Your @name", name);
+      await desk.sees(`@${name} is free.`);
+      await desk.presses("check box", "I accept the terms");
+      await desk.picture(`is-called-${name}`);
+      await presses("That’s me");
+    },
+    /** Reads the recovery code, as a screen reader says it, and has it copied. */
+    async readsCode() {
+      await desk.sees("Your recovery code");
+      await presses("Copy");
+      await desk.sees("Copied.");
+      const shown = await desk.shows();
+      return shown.slice(shown.indexOf("CYFR-")).match(/CYFR-|\b[0-9A-Z]{8}-?(?=$|\s)/gm).join("");
+    },
+    /** Says that they saved it, and once more as they are asked. */
+    async savesCode() {
+      await presses("I saved it");
+      await desk.sees(SAYS.saved);
+      await presses("Yes");
+    },
+    /** Goes on with the account that they began before. */
+    goesOn: () => presses("Continue"),
+    /** Gives another, by the menu. */
+    async gives(link) {
       await app.looksAtHomes();
       await desk.presses("menu item", SAYS.another);
-      await adds(host, link);
+      return gives(link);
+    },
+    /** Is at the home at `host`, which let this computer in. */
+    async isLetIn(host) {
+      await desk.sees(SAYS.live(host));
+      await desk.sees(SAYS.keyless);
     },
     /** Opens the home at `host`, which is not the one that is shown, by its line of the menu, which is `marked` where something is new there. */
     async opens(host, marked = "") {
@@ -229,7 +309,7 @@ export function pages(desk) {
     async asksToStore(name, secret) {
       await presses("Add a credential");
       await desk.types("entry", "Name", name);
-      await desk.types("password text", "Secret", secret);
+      await desk.types("password text", "API key", secret);
       await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
       await desk.keys("Return");
       await desk.sees(SAYS.store);
@@ -252,13 +332,16 @@ export function pages(desk) {
     /** Leaves a page of the app's own, which has no key that only closes it: by Escape, which does what the window's own button does. */
     leaves: () => desk.keys("Escape"),
 
+    /** Its page says that a card is open over it, to whoever hears that: it is looked for alone, and nothing is pressed again meanwhile. */
+    saysThatACardIsOpen: () => until("the page saying that a card is open", async () => (await desk.shows()).includes(SAYS.asks), 2 * HAND_MS),
     /** Has read that the app keeps running once its window is closed. */
     takesIt: () => presses("OK"),
     /** Goes on to what they were asked about, whatever is not sent. */
     quits: () => presses("Quit"),
     startsNewer: () => presses("Start"),
 
-    updates: () => presses("Update"),
+    /** The app becomes the newer one: the first time, or `again` once it did not. */
+    updates: (again = false) => presses(again ? "Try again" : "Update"),
     /** Reads that the app is of `version` now, which it says once, and puts that away. */
     async isUpdated(version) {
       await desk.sees(SAYS.updated(version));

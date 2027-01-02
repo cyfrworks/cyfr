@@ -83,6 +83,8 @@ export interface StubHome {
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
+  /** What each page that asked what to sign said of its computer. */
+  borrowed: unknown[];
   /** The canvas page returned for today's thread. */
   get canvas(): Json | undefined;
   set canvas(page: Json | undefined);
@@ -106,12 +108,12 @@ export interface StubHome {
   shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
+  /** Has the person answer the tile that is called `title` on another of their screens, with `words`. */
+  answersTile(title: string, words: string): void;
   /** Has the person answer the open card that is called `title` on another of their screens. */
   answers(title: string, verdict: string): void;
   /** The word of an invitation's link, which lets one person in. */
   invite(): string;
-  /** A device's one-time ticket, as its shell gets one over the device channel. */
-  ticket(): string;
   /** Its person's programs, where it was given any. */
   programs: StubPrograms | undefined;
   /** Ends every session: each kernel is told, and no cookie is one any more. */
@@ -238,6 +240,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const opened: Opened[] = [];
   const heard: string[] = [];
+  const borrowed: unknown[] = [];
   const invalidCalls: string[] = [];
   const invalid = (op: string, args: unknown) => {
     const why = callProblem(op, args);
@@ -267,7 +270,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** The one every socket is of where whoever asks is signed in. */
   const own = options.signedIn ? id("ses") : undefined;
   const challenges = new Set<string>();
-  const tickets = new Set<string>();
   const invitations = new Set<string>();
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
@@ -497,7 +499,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         fact("Called", args.program),
         fact("Command", args.command),
         fact("Can connect to", args.hosts?.join(", ") ?? "Every public host"),
-        fact("Folder", "kept" in args.folder ? `Kept, up to ${args.folder.kept.megabytes} megabytes` : "None kept"),
+        fact("Folder", "kept" in args.folder ? `Kept, up to ${args.folder.kept.megabytes.toLocaleString("en-GB")} megabytes` : "None kept"),
       ]);
       if (waits) return waits;
     }
@@ -511,7 +513,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           fact("Name", args.name),
           fact("Kind", args.kind === "api_key" ? "API key" : args.kind === "chat" ? "Chat bot token" : args.kind),
           ...(args.destination ? [fact("CYFR sends it only to", args.destination.hosts.join(", ")), fact("With these kinds of request", args.destination.methods.join(", ")), fact("At these paths, and all below them", args.destination.paths.length === 0 || args.destination.paths.includes("/") ? "Every path" : args.destination.paths.join(", "))] : []),
-          ...(args.placement ? [fact("Sent as, with {} for the secret", args.placement)] : []),
+          ...(args.placement ? [fact("Sent as, with {} for the credential", args.placement)] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
@@ -689,6 +691,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         seen.set(args.thread, Math.max(seen.get(args.thread) ?? 0, Math.min(args.seq, journalOf(args.thread).length)));
         listsChanged();
         return { ok: { seen: {} } };
+      case "run.start":
+        return { ok: { started: { run: (reads("run.list", {}) as Json).runs.runs[0].run } } };
       case "thread.create": {
         const made = { id: id("thr"), kind: args.member ? "crew" : "workspace", title: args.title, archived: false, at: Date.now(), ...(args.member ? { member: args.member } : {}) };
         threads.splice(1, 0, made);
@@ -860,7 +864,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const who = member !== undefined ? { name: member, title: titleOf(member), as_aqua: false } : is !== undefined ? { name: is, title: titleOf(is), as_aqua: true } : undefined;
     const by = who ? { by: who } : {};
     // Where nobody is the Aqua no turn begins: the home says so in its place, and what was said waits.
-    if (!who) return void say({ message: { at: Date.now(), author: { aqua: ME }, body: "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.", id: id("msg"), waits: "nobody" } }, of);
+    if (!who) return void say({ message: { at: Date.now(), author: { aqua: ME }, body: "Your Aqua isn’t set up yet. Set it up under Settings → Your Aqua. Your message is kept, and is answered then.", id: id("msg"), waits: "nobody" } }, of);
     mine.by = by;
     turn = mine;
     say({ turn: { id: mine.id, state: "working", ...by } }, of);
@@ -1041,8 +1045,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
     }
     if (request.method === "POST" && ["/auth/sign-in", "/auth/invite"].includes(pathname)) {
       if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
-      const { signed, code } = await body(request);
+      const { signed, code, ...said } = await body(request);
       if (signed === undefined) {
+        borrowed.push(said);
         const challenge = toBase64Url(randomBytes(32));
         challenges.add(challenge);
         const asked = { audience: origin, challenge, expires_at: Date.now() + 300_000, protocol: "cyfr-sign-in/v1", purpose: "sign_in", return: `${origin}/login` };
@@ -1083,20 +1088,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
       const next = from + ASSET_PIECE_BYTES;
       return send(200, { piece: { media: asset.media, size: bytes.length, base64: bytes.subarray(from, next).toString("base64"), ...(next < bytes.length ? { next } : {}) } });
     }
-    if (request.method === "GET" && pathname === "/auth/device/complete") {
-      return void response.writeHead(405, { ...shared, allow: "POST" }).end();
-    }
-    if (request.method === "POST" && pathname === "/auth/device/complete") {
-      // The ticket alone in a form, from this home's own page, spent by being read.
-      let form = "";
-      for await (const chunk of request) form += chunk;
-      const typed = request.headers["content-type"] === "application/x-www-form-urlencoded";
-      const spent = request.headers.origin === origin && typed && tickets.delete(new URLSearchParams(form).get("ticket") ?? "");
-      if (!spent) return void response.writeHead(403, shared).end();
-      const token = toBase64Url(randomBytes(32));
-      sessions.set(token, id("ses"));
-      return void response.writeHead(204, { ...shared, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` }).end();
-    }
     response.writeHead(404, shared).end();
   }
 
@@ -1132,6 +1123,7 @@ document.getElementById("sign").onclick = () => {
     signPage,
     opened,
     heard,
+    borrowed,
     probes,
     get canvas() {
       return canvas;
@@ -1158,6 +1150,11 @@ document.getElementById("sign").onclick = () => {
       const blob = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
       assets.set(blob, Buffer.from(bytes));
       return blob;
+    },
+    answersTile(title, words) {
+      const { thread: of, tile } = [...tiles.values()].find((held) => held.tile.title === title)!;
+      Object.assign(tile, { waits: false, answer: { picked: [], words, at: Date.now() }, revision: tile.revision + 1 });
+      tilesChanged(of);
     },
     say(data, of, files) {
       if (!files) return void say(data, of);
@@ -1188,11 +1185,6 @@ document.getElementById("sign").onclick = () => {
       const code = toBase64Url(randomBytes(32));
       invitations.add(code);
       return code;
-    },
-    ticket() {
-      const ticket = toBase64Url(randomBytes(32));
-      tickets.add(ticket);
-      return ticket;
     },
     signOut: ended,
     away(is) {

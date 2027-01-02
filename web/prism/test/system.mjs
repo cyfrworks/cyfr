@@ -34,8 +34,12 @@ const steps = exchanges.flatMap(({ steps }) => steps);
 const signed = () => ({ ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] });
 const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
+/** The address of a CYFR that takes two lines of a title by itself. */
+const LONG = "cyfr-of-the-whole-house-at-the-lake.example";
 /** The size of the app's window for it (`apps/prism/shell/src/windows.rs`). */
 const WINDOW = { width: 520, height: 640 };
+/** The most of the window's foot that the keys of a page under the system's window take up: a quiet line of two rows and the key under it. */
+const FOOT_PX = 140;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const step = (what) => console.log(`ok  ${what}`);
 
@@ -88,7 +92,8 @@ async function run(keep, pictures) {
       const face = dialog.getAttribute("data-face");
       if (!face || face === "list" || dialog.hasAttribute("data-under") || dialog.scrollHeight > dialog.clientHeight) return null;
       const foot = dialog.querySelector(".foot");
-      const parts = [...dialog.querySelectorAll("h2, p, button, input, dl, details, .mark, .chip, .trouble, .moving")].filter((made) => made.checkVisibility() && !foot?.contains(made) && getComputedStyle(made).position !== "absolute");
+      // What scrolls in a box of its own counts as that box, and not by what of it is out of sight.
+      const parts = [...dialog.querySelectorAll("h2, p, button, input, dl, details, .mark, .chip, .trouble, .moving, .terms")].filter((made) => made.checkVisibility() && !foot?.contains(made) && !made.parentElement.closest(".terms") && getComputedStyle(made).position !== "absolute");
       const boxes = parts.map((made) => made.getBoundingClientRect());
       const [top, bottom] = [Math.min(...boxes.map(({ top }) => top)), Math.max(...boxes.map(({ bottom }) => bottom))];
       const title = dialog.querySelector("h2").getBoundingClientRect();
@@ -177,19 +182,25 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "read", why: "answered" });
   step("nothing is answered from when the host says that another window is in front until it says that this one is, and each answer says under which of its words it was given");
 
-  /** What a page says of the passkey the system asks for stands above the system's window, in the strongest ink, and what can be pressed may lie under it. */
+  /** What a page says of the passkey the system asks for stands above the system's window, in the strongest ink. What can be pressed stands at the page's foot, clear of that window: the line that has the way by the browser, and what lets go. */
   const saidAbove = async (what) => {
     const measured = () => call(() => {
-      const words = [...document.querySelectorAll("dialog[open] :is(h1, h2, h3, p, dt, dd)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "");
-      const inks = new Set([getComputedStyle(document.querySelector("dialog[open]")).backgroundColor, ...words.map((said) => getComputedStyle(said).color)]);
-      return [Math.max(...words.map((said) => said.getBoundingClientRect().bottom)), [...inks]];
+      const dialog = document.querySelector("dialog[open]");
+      const words = [...dialog.querySelectorAll(":is(h1, h2, h3, p, dt, dd):not(.quiet-line)")].filter((said) => said.checkVisibility() && said.textContent.trim() !== "");
+      const inks = new Set([getComputedStyle(dialog).backgroundColor, ...words.map((said) => getComputedStyle(said).color)]);
+      const keys = [...dialog.querySelectorAll("button")].filter((key) => key.checkVisibility()).map((key) => key.getBoundingClientRect());
+      return [Math.max(...words.map((said) => said.getBoundingClientRect().bottom)), [...inks], dialog.clientHeight - Math.min(...keys.map(({ top }) => top)), dialog.clientHeight - Math.max(...keys.map(({ bottom }) => bottom)), dialog.getAttribute("data-face")];
     });
     for (const value of ["light", "dark"]) {
       await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
-      const [ends, inks] = await measured();
+      const [ends, inks, from, to, face] = await measured();
       assert.ok(ends > 0 && ends <= limits.passkey_room_px, `${what} ends at ${ends}`);
-      // The system dims all of it: black on white is the most there is, by night too.
-      assert.deepEqual(inks, ["rgb(255, 255, 255)", "rgb(0, 0, 0)"], `${what}, ${value}`);
+      // Every such page is of one frame, and its keys are the last of it: within the foot of the window, whatever stands above.
+      assert.deepEqual([face, from <= FOOT_PX, to >= 0], ["signin", true, true], `${what}: the keys stand ${from} to ${to} from the foot`);
+      // The system dims all of it: its own ground and its strongest ink are the most there is, black on white by day and white on its dark ground by night.
+      const [ground, ...ink] = inks;
+      const dark = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(ground).slice(1).every((part) => Number(part) < 64);
+      assert.deepEqual([value === "dark" ? dark : ground, ink], [value === "dark" ? true : "rgb(255, 255, 255)", [value === "dark" ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)"]], `${what}, ${value}: ${inks}`);
     }
     await page.devtools("Emulation.setEmulatedMedia", { features: [] });
   };
@@ -200,6 +211,8 @@ async function run(keep, pictures) {
     for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   };
   const presses = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  /** Has the window be of `size`. */
+  const sized = (size) => page.devtools("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 2, mobile: false });
   const escape = async () => {
     await presses("keyDown");
     await presses("keyUp");
@@ -227,13 +240,33 @@ async function run(keep, pictures) {
     "homes-asks-by-link": of("the same of one that is reached by a private link"),
     "homes-offered": of("a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person"),
     "homes-notes": of("what there is to say of a home"),
-    "homes-new-key": of("the homes of somebody whose computer has a new key: one that knew it by another, and one where nobody answers by its link, which may not know it"),
+    "homes-asked-anew": of("the homes of somebody after another was signed in here, whose computer has another key for each: one that has it wait, and one where nobody answers by its link, which may not know it"),
+    "homes-nobody-yet": of("the page that asks somebody whom this computer does not know for their CYFR: what their passkey signs for it says who they are"),
+    "homes-nobody-yet-offered": of("the same where a link to one was pressed elsewhere, and the system asks for a passkey itself"),
+    "homes-nobody-yet-asks": of("what the system asks their passkey for there"),
+    // A CYFR calls itself what it likes, in as many letters as a name may have: what is signed for stands above the system's window all the same.
+    "homes-nobody-yet-asks-longest": ((asks) => ({ ...asks, confirms: { ...asks.confirms, name: "W".repeat(limits.name_chars) } }))(of("what the system asks their passkey for there")),
+    "homes-nobody-yet-waits": of("the same before they used any"),
+    // As long as it gets: an address of three lines in the title, and two lines of what came of their passkey.
+    "homes-nobody-yet-waits-longest": ((waits) => ({ ...waits, adding: { ...waits.adding, name: LONG, home: `https://${LONG}` } }))(of("the same where the system's window went wrong, of somebody who is not known here")),
+    "homes-elsewhere": of("the one that asks for a home first, where the system had no passkey to give for it"),
+    "homes-named": of("the one that adds a home, for whoever has their @name since just now"),
+    "homes-computer": of("whose passkey signed it in a browser, and for which CYFR: nothing is done by that before they have said that it is theirs"),
+    "homes-computer-by-link": of("the same of somebody who has no name, for a CYFR that is reached by a private link"),
   };
   for (const [name, page] of Object.entries(lists)) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
     await arms(name);
     await picture(name);
     let token = name;
+    // Whoever has no account yet sees all that they can press there, without scrolling for it.
+    if (name.startsWith("homes-nobody-yet-waits")) {
+      const stands = await call(() => {
+        const dialog = document.querySelector("dialog[open]");
+        return { whole: dialog.scrollHeight <= dialog.clientHeight, keys: [...dialog.querySelectorAll("button")].filter((made) => made.checkVisibility()).map((made) => made.textContent) };
+      });
+      assert.deepEqual(stands, { whole: true, keys: ["Let this computer in", "Get your @name", "Sign in there", "Back"] }, name);
+    }
     if (page === first.page) {
       // Whoever pastes a link and goes on by Tab comes to what sends the address, and to nothing that signs out: no key of the page only closes it.
       await call(() => document.querySelector("dialog[open] input").focus());
@@ -265,10 +298,21 @@ async function run(keep, pictures) {
     }
     if (page.confirms) {
       await saidAbove(name);
+      // What is signed for stands apart from the word before it, in the app's smallest window too.
+      for (const size of [WINDOW, { width: 400, height: WINDOW.height }]) {
+        await sized(size);
+        const gaps = await call(() => [...document.querySelectorAll("dialog[open] .asked dt")].map((word) => Math.round(word.nextElementSibling.getBoundingClientRect().left - word.getBoundingClientRect().right)));
+        assert.ok(gaps.length === 2 && gaps.every((gap) => gap >= 12), `${name} at ${size.width}: ${gaps}`);
+      }
+      await sized(WINDOW);
+      // A window that changed holds its keys until the host says again that they count: it says so once the window has come to rest.
+      await sleep(200);
+      await says({ t: "arm", token, nth: 2 }).then(ready);
       // The end of an address is there however long it is.
       const said = await call(() => document.querySelector("dialog[open] .asked dd").textContent);
       assert.ok(page.confirms.by_link || page.confirms.origin.endsWith(said.replace("…", "")), said);
-      await press("Confirm in your browser");
+      // Whoever is not signed in yet signs in there, and whoever is confirms.
+      await press(page.first ? "Sign in there" : "Confirm there");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: page.confirms.home, in_browser: true } } }, token }]);
       // Whoever lets go of it, by the key or by Escape, has the page that they pressed on, and no list that closes.
       for (const way of ["key", "escape"]) {
@@ -289,8 +333,21 @@ async function run(keep, pictures) {
       assert.deepEqual((await asked()).at(-1), ["system_call", { t: "begins", token }]);
     }
     if (name === "homes-waiting") {
-      await press("Confirm with your passkey");
+      await press("Let this computer in");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: "https://carol.example" } } }, token }]);
+    }
+    if (name === "homes-nobody-yet") {
+      // Whoever has no CYFR signs in by their passkey alone.
+      await press("Sign in without one");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { sign_in: {} } }, token }]);
+    }
+    if (name === "homes-computer") {
+      // Return adds nothing: the dialog has the keyboard, and the press that says it is theirs is one they mean.
+      const before = (await asked()).length;
+      await types("\n");
+      assert.equal((await asked()).length, before);
+      await press("Let this computer in");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { add_computer: {} } }, token }]);
     }
     await says({ t: "close", token, why: "replaced" });
   }
@@ -298,7 +355,7 @@ async function run(keep, pictures) {
   // ── whose computer it is ────────────────────────────────────
   // Whoever comes in by an invitation is told that right under its link, whatever else the page says, and in the app's smallest window and with large letters too.
   const INVITATION = `https://cyfr.run/open#1/4030/tc${"A".repeat(60)}/${"k".repeat(43)}/invite/${"c".repeat(43)}`;
-  const RUNS = "Whoever runs the computer this CYFR is on could read what you keep here.";
+  const RUNS = "Anyone who runs the computer this CYFR is on could read what you keep here.";
   const gone = { home: "http://h-abc.localhost:4030", name: "CYFR", origin: "http://h-abc.localhost:4030", by_link: true, invited: true };
   const { adding: unreached } = lists["homes-invited"];
   const states = {
@@ -742,19 +799,19 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.touch ? `-${signIn.touch}` : ""}${signIn.passkey ? "-here" : ""}${signIn.instead ? "-instead" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.taken ? `-${signIn.taken.how}` : ""}${signIn.why ? `-${signIn.why}` : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.passkey ? "-here" : ""}${signIn.offered ? "-offered" : ""}${signIn.left ? `-${signIn.left}` : ""}${signIn.held_up ? "-held-up" : ""}${signIn.why ? `-${signIn.why}` : ""}`);
     if (signIn.step === "passkey") await saidAbove(token);
-    // Whoever did not sign out themselves has everything removed there, and may think better of it.
-    if (signIn.taken || signIn.why === "key_unopened") {
+    // Whoever has a key here that does not open has everything removed there, and may think better of it.
+    if (signIn.why === "key_unopened" || signIn.why === "unread") {
       await press("Remove everything from this computer");
       await ready();
       await press("Keep");
       await ready();
     }
-    // Return begins a sign-in, and does not call one off that is under way.
+    // Return begins a sign-in, and does not call one off that is under way. Where what is kept can't be read it begins none: the key that leads on there removes it, and is pressed by nobody who only meant to go on.
     const before = (await asked()).length;
     await page.type("\n");
-    assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), ["start", "failed"].includes(signIn.step) ? [{ start: {} }] : [], signIn.step);
+    assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), signIn.step === "start" || (signIn.step === "failed" && signIn.why !== "unread") ? [{ start: {} }] : [], signIn.step);
     if (signIn.step === "failed") await says({ t: "say", token, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "surface" } });
     // So it is in the app's smallest window, and with large letters, where the window has half its width and height for them: the page begins at its top then, and scrolls.
     for (const [look, size, scale] of [["small", { width: 400, height: WINDOW.height }, 2], ["large", { width: WINDOW.width / 2, height: WINDOW.height / 2 }, 4]]) {
@@ -767,6 +824,52 @@ async function run(keep, pictures) {
     await says({ t: "arm", token, nth: 2 }).then(ready);
   }
   step("each step of a sign-in is shown in the app's window as a column in its middle, in the smallest window and with large letters too, and Return begins one and ends none");
+
+  const makings = pages.filter(({ page }) => page.page === "making");
+  for (const [nth, { page: making, why }] of makings.entries()) {
+    const token = `making-${nth}`;
+    await says({ t: "page", showing: { token, seq: 40 + nth, home: null }, page: making });
+    await arms(token);
+    await picture(`making-${making.step}-${nth}`);
+    // Each is a page with something on it, in words of its own: nothing of what the host left unsaid is spelled out.
+    const [said, wide] = await call(() => [document.querySelector("dialog[open]").textContent, document.querySelector("dialog[open]").scrollWidth <= document.querySelector("dialog[open]").clientWidth]);
+    assert.deepEqual([said.length > 0, said.includes("undefined"), wide], [true, false, true], why);
+    if (making.step === "passkey") await saidAbove(token);
+    // Return makes nothing and drops nothing where the page has no field for it: only a name that is typed is sent by it.
+    if (making.step !== "name" && making.step !== "another" && making.step !== "finish" && making.step !== "failed" && making.step !== "terms" && making.step !== "saved") {
+      const before = (await asked()).length;
+      await page.type("\n");
+      assert.equal((await asked()).length, before, why);
+    }
+  }
+  // Terms as long as real ones, with what they are made of: the box that holds them scrolls, and what accepts them and sends the name stays in sight, in the app's smallest window too.
+  const manyWords = `# Terms\n\n${Array.from({ length: 12 }, (_, nth) => `## Part ${nth + 1}\n\nWhat **we** keep of an account, and what nobody but its person has: said in as many words as such a part takes, so that it runs over some lines of the box.\n\n- one thing\n- [another](https://cyfr.run/privacy)`).join("\n\n")}`;
+  const withTerms = makings.find(({ page }) => page.step === "name" && page.terms).page;
+  for (const [look, size] of [["window", WINDOW], ["small", { width: 400, height: WINDOW.height }]]) {
+    await page.devtools("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 2, mobile: false });
+    const token = `making-terms-${look}`;
+    await says({ t: "page", showing: { token, seq: 90, home: null }, page: { ...withTerms, terms: { ...withTerms.terms, text: manyWords } } });
+    await arms(token);
+    await picture(token, size);
+    const stands = await call(() => {
+      const dialog = document.querySelector("dialog[open]");
+      const terms = dialog.querySelector(".terms");
+      const seen = (made) => made.getBoundingClientRect().bottom <= innerHeight && made.getBoundingClientRect().top >= 0;
+      return { scrolls: terms.scrollHeight > terms.clientHeight, page: dialog.scrollHeight <= dialog.clientHeight, tick: seen(dialog.querySelector(".tick")), key: seen(dialog.querySelector("button.approve")), marks: /[#*[\]]|^- /m.test(terms.textContent) };
+    });
+    assert.deepEqual(stands, { scrolls: true, page: true, tick: true, key: true, marks: false }, look);
+    // Whoever has the keyboard alone reads all of them: Tab comes from the name to their box, whose keys scroll it, and goes on to the tick.
+    await call(() => document.querySelector("dialog[open] .named input").focus());
+    await tab();
+    assert.equal(await call(() => document.activeElement.className), "terms", look);
+    for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "PageDown", code: "PageDown", windowsVirtualKeyCode: 34 });
+    await sleep(200);
+    assert.ok((await call(() => document.querySelector("dialog[open] .terms").scrollTop)) > 0, `${look}: the box scrolls by its keys`);
+    await tab();
+    assert.equal(await call(() => document.activeElement.type), "checkbox", look);
+  }
+  await page.devtools("Emulation.setDeviceMetricsOverride", { ...WINDOW, deviceScaleFactor: 2, mobile: false });
+  step("each step of an account that is made in the app is a page in its window, the one under the system's window says what the passkey is for above it, and long terms scroll in their box while what accepts them stays in sight");
 
   const answers = {
     ...HELD,
@@ -803,7 +906,7 @@ async function run(keep, pictures) {
   const secret = await opens("secret", "Add a credential");
   const fills = (label, text) => call((label) => [...document.querySelectorAll("dialog[open] label")].find((made) => made.innerText.startsWith(label)).querySelector("input").focus(), label).then(() => page.type(text));
   await fills("Name", "Mine");
-  await fills("Secret", "sk-typed-here");
+  await fills("API key", "sk-typed-here");
   await fills("Hosts it may", "api.example.com\n");
   await until("the sealed secret", async () => (await answer(), (await asked()).some(([, { op }]) => op === "vault.put")));
   const sent = await asked();

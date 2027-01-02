@@ -47,9 +47,6 @@ with exactly its members.
   in it and not one it never had.
 - A resume of a thread Codex's whole listing lacks is `gone`, and a fresh
   start runs in the same driver.
-- `forget` has Codex delete that thread, touches nothing Codex leaves of it,
-  and leaves another thread's and the sign-in; asked again it is refused,
-  `uncertain`; the running thread is not forgotten.
 - Every command line the vectors refuse (their `refuse` lines from the
   holder) ends the driver, its one line its `ending`, `broken`; a start
   naming an access the driver does not list, fresh or resuming, ends it
@@ -70,12 +67,8 @@ import uuid
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
-from packs import held  # noqa: E402
-
-with open(os.path.join(ROOT, "contracts", "vectors", "brain_wire.json"), encoding="utf-8") as _vectors:
-    VECTORS = json.load(_vectors)
-EVENTS = VECTORS["events"]
+from driver import PACKS, TIMEOUT_S, VECTORS, Driver  # noqa: E402
+from harness import Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
 
 OWNER = owner_of("brain-openai-codex")
 HOME = "mcp_brain-openai-codex"
@@ -115,67 +108,10 @@ FILES = {
 }
 SYSTEM = "You are a crew member of this athanor."
 WORK = "trn_brain_1"
-TIMEOUT_S = 60
-# The person's packs switched on, as the keeper binds them at
-# /run/cyfr/scrolls: one named by its manifest, one by its folder, and one
-# holding no skill.
-PACKS = {
-    "notes/README.md": (b"a pack of no skill\n", False),
-    "pstack/.claude-plugin/plugin.json": (b'{"name": "pstack"}\n', False),
-    "pstack/skills/poteto-mode/SKILL.md": (b"---\nname: poteto-mode\ndescription: be exact\n---\nSay what changed, then stop.\n",
-                                           False),
-    "taste/skills/taste/SKILL.md": (b"Make it plain.\n", False),
-}
 
 
-class Driver:
-    """One run session of the driver, spoken to as the holder speaks to it."""
-
-    def __init__(self, c, key, packs=None):
-        """Opens a run session of `key`; given `packs`, with those packs held and named, as Opus opens one."""
-        self.c = c
-        lifetime, digest = held(c, OWNER, PROGRAM["name"], key, HOME, packs) if packs else (None, None)
-        status, opened = c.open(OWNER, PROGRAM["name"], key=key, argv=[], home_id=HOME, lifetime=lifetime,
-                                packs=digest)
-        expect(status == 200 and opened["resumed"] is False, "a run session of the brain row opens fresh", opened)
-        self.session = opened["session"]
-        self.after = 0
-        self.pending = []
-        self.lines = []
-
-    def send(self, command):
-        status, answer = self.c.send(OWNER, self.session, [json.dumps(command)])
-        expect(status == 200 and answer["status"] == "running", f"the driver takes {command['t']}", answer)
-
-    def event(self):
-        while not self.pending:
-            lines, self.after, running = self.c.lines_until(OWNER, self.session, lambda got: got, self.after,
-                                                            timeout_s=TIMEOUT_S)
-            expect(running or lines, "the driver still runs", self.session)
-            for line in lines:
-                self.lines.append(line)
-                event = json.loads(line)
-                spec = EVENTS.get(event.get("t"))
-                expect(spec is not None and set(spec["fields"]) <= set(event)
-                       and set(event) <= set(spec["fields"]) | set(spec["optional"]),
-                       "every line the driver writes is an event of the wire, with exactly its members", line)
-                self.pending.append(event)
-        return self.pending.pop(0)
-
-    def expect(self, t, what):
-        event = self.event()
-        expect(event["t"] == t, what, event)
-        return event
-
-    def until(self, t):
-        got = []
-        while True:
-            got.append(self.event())
-            if got[-1]["t"] == t:
-                return got
-
-    def close(self):
-        self.c.close(OWNER, self.session)
+def open_driver(c, key, packs=None):
+    return Driver(c, OWNER, HOME, PROGRAM["name"], key, packs)
 
 
 def harnesses(stack):
@@ -192,10 +128,6 @@ def home_has(c, path):
     word = json.loads(result["content"][0]["text"])["stdout"].strip()
     expect(word in ("present", "absent"), f"the probe of {path} answers", word)
     return word == "present"
-
-
-def rollout(thread):
-    return f".codex/sessions/2026/11/18/rollout-*-{thread}.jsonl"
 
 
 def snapshot(thread):
@@ -219,7 +151,7 @@ def main():
         expect(status == 200, "an owner of the brain row, kept, is synced", synced)
 
         # ————— hello, and a listing with no harness running —————
-        d = Driver(c, "brain-one")
+        d = open_driver(c, "brain-one")
         hello = d.expect("hello", "the driver's first line is its hello")
         expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-codex" and len(hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", hello)
@@ -301,7 +233,7 @@ def main():
         eventually(lambda: not harnesses(stack), "the closed session's app-server to end")
 
         # ————— the person's packs, loaded by the program as its own —————
-        d = Driver(c, "brain-packs", packs=PACKS)
+        d = open_driver(c, "brain-packs", packs=PACKS)
         d.expect("hello", "a process with the person's packs says hello")
         d.send({"t": "start", "gen": 4, "config": {}, "system": SYSTEM})
         d.expect("started", "a start with the packs answers started")
@@ -321,7 +253,7 @@ def main():
         eventually(lambda: not harnesses(stack), "the packs session's app-server to end")
 
         # ————— a new process resumes the thread —————
-        d = Driver(c, "brain-two")
+        d = open_driver(c, "brain-two")
         d.expect("hello", "a new process says hello")
         d.send({"t": "start", "gen": 4, "session": thread, "config": {"model": "fake-sol"}, "system": SYSTEM,
                 "pending": ["stp_post_1", "stp_never"], "tools": [{**FILES, "name": "notes"}]})
@@ -340,7 +272,7 @@ def main():
         # ————— a thread the folder does not hold —————
         seen += d.lines
         d.close()
-        d = Driver(c, "brain-three")
+        d = open_driver(c, "brain-three")
         d.expect("hello", "another process says hello")
         d.send({"t": "start", "gen": 5, "session": str(uuid.uuid4()), "config": {}})
         d.expect("gone", "a resume of a thread the folder does not hold is gone")
@@ -350,22 +282,6 @@ def main():
         d.expect("accepted", "its work is accepted")
         d.send({"t": "post", "id": "stp_post_6", "work": "trn_brain_3", "content": [{"type": "text", "text": "say hello"}]})
         d.until("idle")
-
-        # ————— forget —————
-        expect(home_has(c, rollout(thread)) and home_has(c, snapshot(thread)) and home_has(c, rollout(other))
-               and home_has(c, ".codex/auth.json"),
-               "both threads' rollouts, the first's snapshot and the sign-in are in the folder (a positive control)")
-        d.send({"t": "forget", "id": "obx_1", "session": thread})
-        expect(d.expect("forgot", "forget is answered") == {"t": "forgot", "id": "obx_1", "session": thread},
-               "by its id and the thread")
-        expect(not home_has(c, rollout(thread)) and home_has(c, snapshot(thread)),
-               "the forgotten thread's rollout is gone from the folder, and what Codex leaves of it is not the driver's to remove")
-        d.send({"t": "forget", "id": "obx_again", "session": thread})
-        expect(d.expect("refused", "a thread Codex lists no more is no removal it confirmed").get("why") == "uncertain", "it is uncertain")
-        expect(home_has(c, rollout(other)) and home_has(c, snapshot(other)) and home_has(c, ".codex/auth.json"),
-               "another thread and the sign-in stay")
-        d.send({"t": "forget", "id": "obx_2", "session": other})
-        expect(d.expect("refused", "the running thread is not forgotten")["id"] == "obx_2", "by its id")
 
         # ————— what Codex asks the person is their question —————
         def question(id, words):
@@ -383,8 +299,8 @@ def main():
         expect(turn[0] == {"t": "accepted", "id": "rpl_1"} and said == [{"decision": "accept"}],
                "the choice reaches Codex as its answer", turn)
         asked = question("stp_post_8", "form")
-        expect(asked["kind"] == "form" and asked["decline"] is True and [f["name"] for f in asked["form"]["fields"]] == ["colour", "name"],
-               "a server's form is the person's form", asked)
+        expect(asked["kind"] == "form" and asked["decline"] is True and asked["text"] == "Which colour shall the label be?" and "form" not in asked,
+               "a server's form goes out by its words alone", asked)
         d.send({"t": "reply", "id": "rpl_2", "question": asked["question"], "outcome": "declined"})
         turn = d.until("idle")
         said = [json.loads(e["text"][len("answered "):]) for e in turn if e["t"] == "said" and e["text"].startswith("answered ")]
@@ -407,7 +323,7 @@ def main():
 
         # ————— a command the wire refuses ends the driver —————
         for i, refused in enumerate(r for r in VECTORS["refuse"] if r["from"] == "holder"):
-            r = Driver(c, f"brain-refused-{i}")
+            r = open_driver(c, f"brain-refused-{i}")
             r.expect("hello", "a driver to refuse a command")
             status, answer = c.send(OWNER, r.session, [refused["line"]])
             expect(status == 200, f"the line is written: {refused['name']}", answer)
@@ -416,7 +332,7 @@ def main():
             r.close()
         for key, start in (("brain-unlisted-access", {"t": "start", "gen": 7, "config": {"access": "workspace-write"}, "tools": [FILES]}),
                            ("brain-unlisted-access-resumed", {"t": "start", "gen": 7, "session": other, "config": {"access": "default"}})):
-            r = Driver(c, key)
+            r = open_driver(c, key)
             r.expect("hello", f"{key}: a driver to refuse an unlisted access")
             status, answer = c.send(OWNER, r.session, [json.dumps(start)])
             expect(status == 200, f"{key}: the start is written", answer)

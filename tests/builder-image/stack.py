@@ -168,7 +168,7 @@ def build_canary():
         "docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}cyfr-canary-build-{os.getpid()}",
         "-v", f"{os.path.join(ROOT, 'tests', 'fixtures')}:/src:ro", "-v", f"{HERE}:/here:ro", "-v", f"{out}:/out",
         "-e", "CGO_ENABLED=0", "-e", "GOCACHE=/tmp/go-cache", "-e", "GOFLAGS=-buildvcs=false",
-        "-w", "/src", "golang:1.27.2-alpine", "sh", "-c",
+        "-w", "/src", imagesuite.image_pin("Dockerfile.locus", "golang"), "sh", "-c",
         "go build -o /out/canary residue-canary.go && go build -o /out/guard-role-space /here/guard-role-space.go",
     )
     return out
@@ -345,7 +345,7 @@ class Stack(imagesuite.Stack):
         except http.client.HTTPException as error:
             raise ConnectionError(f"the answer broke off: {error!r}") from error
 
-    def build_lines(self, sources, language, target_type, resolve=False, version=VERSION, athanor_id=None, home=None,
+    def build_lines(self, sources, language, target_type, version=VERSION, athanor_id=None, home=None,
                     key=None, libraries=None):
         """Signs and POSTs a build, and reads its answer: (HTTP status, progress lines, terminal line).
 
@@ -362,7 +362,6 @@ class Stack(imagesuite.Stack):
             "athanor_id": athanor_id or f"ath_{uuid.uuid4()}",
             "language": language,
             "target_type": target_type,
-            "resolve": resolve,
             # Past the builder's own ceiling, so the ceiling is the budget.
             "deadline": int(time.time() * 1000) + 900_000,
             "sources": [{"path": path, "base64": base64.b64encode(text.encode()).decode()} for path, text in sources.items()],

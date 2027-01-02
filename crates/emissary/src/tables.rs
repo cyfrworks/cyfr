@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Emissary's tables, of the home's own rows: how far each bot's queue was
-//! taken, how far each chat was told, what it is still owed of that, and which
-//! messages of it may not have arrived. No other domain reads them.
+//! taken, how far each chat was told, what it is still owed of that, which
+//! messages of it may not have arrived, and which stops met no turn. No other
+//! domain reads them.
 
 use arca::{Head, Lane, Record, Row, Store, StoreError, Value};
 use prima::digest::Digest;
@@ -20,6 +21,7 @@ arca::domain! {
         emissary_bridge_cursors: Home,
         emissary_bridge_owed: Home,
         emissary_bridge_sent: Home,
+        emissary_idle_stops: Home,
     }
 }
 
@@ -69,6 +71,11 @@ arca::statements! { EmissaryTables;
         where "channel = :channel AND said = :said AND seq = :seq";
     ENDS_PAST = delete emissary_bridge_sent where "channel = :channel AND until < :now";
     FORGET_SENT = delete emissary_bridge_sent where "channel = :channel";
+
+    IDLE_STOP = query "SELECT i.until FROM emissary_idle_stops i
+        WHERE i.message = :message AND i.until >= :now";
+    STOPS_NOTHING = insert emissary_idle_stops (message, until);
+    PAST_IDLE_STOPS = delete emissary_idle_stops where "until < :now";
 }
 
 /// Rises when a chat goes on in another thread (`follows`).
@@ -80,6 +87,15 @@ const fn corrupt(statement: &'static str) -> StoreError {
 
 fn number(seq: Seq) -> Result<i64, StoreError> {
     i64::try_from(seq.0).map_err(|_| corrupt("emissary_bridge_cursors"))
+}
+
+/// Until when a stop that the home has no decision of is known.
+struct Until;
+
+impl Record for Until {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        row.integer("until").map(|_| Self)
+    }
 }
 
 /// The platform's own place in a bot's queue.
@@ -335,9 +351,12 @@ pub(crate) async fn taken(store: &Store, bot: EntryId) -> Result<Option<String>,
     taken.await
 }
 
-/// Keeps that the queue of `bot` was taken up to `offset`.
+/// Keeps that the queue of `bot` was taken up to `offset`. It is written as a no to
+/// a card is, however full the disk: that no would come again and again otherwise,
+/// and whatever is pressed after it would wait behind it. It is a few bytes in the
+/// place of those before.
 pub(crate) async fn takes(store: &Store, bot: EntryId, offset: String) -> Result<(), StoreError> {
-    let takes = store.write(Lane::Normal, move |tx| {
+    let takes = store.write(Lane::Control, move |tx| {
         let (rows, bot) = (tx.home::<EmissaryTables>(), bot.to_string());
         let params = [("bot", Value::Text(&bot)), ("offset", Value::Text(&offset))];
         if rows.run(TAKES, params)?.0 == 0 {
@@ -346,6 +365,49 @@ pub(crate) async fn takes(store: &Store, bot: EntryId, offset: String) -> Result
         Ok(())
     });
     takes.await
+}
+
+/// `at` as a row of these stops has it.
+fn moment(at: u64) -> Result<Value<'static>, StoreError> {
+    let at = i64::try_from(at).map_err(|_| corrupt("emissary_idle_stops"))?;
+    Ok(Value::Integer(at))
+}
+
+/// Whether the stop that `message` is the key of came before, and was refused or
+/// met no thread. It is known for as long as `stops_nothing` was told.
+pub(crate) async fn stopped_nothing(store: &Store, message: String) -> Result<bool, StoreError> {
+    let ended = store.read(move |tx| {
+        let rows = tx.home::<EmissaryTables>();
+        let of = [
+            ("message", Value::Text(&message)),
+            ("now", moment(tx.now().0)?),
+        ];
+        let known: Option<Until> = rows.one(IDLE_STOP, of)?;
+        Ok(known.is_some())
+    });
+    ended.await
+}
+
+/// Keeps that it did, for `repeats` milliseconds, on a disk that is nearly full
+/// too: once there is room again, it would end what began since.
+pub(crate) async fn stops_nothing(
+    store: &Store,
+    message: String,
+    repeats: u64,
+) -> Result<(), StoreError> {
+    let ends = store.write(Lane::Control, move |tx| {
+        let (rows, now) = (tx.home::<EmissaryTables>(), tx.now().0);
+        let at = ("now", moment(now)?);
+        rows.run(PAST_IDLE_STOPS, [at])?;
+        let of = ("message", Value::Text(&message));
+        let known: Option<Until> = rows.one(IDLE_STOP, [of, at])?;
+        if known.is_none() {
+            let until = ("until", moment(now.saturating_add(repeats))?);
+            rows.run(STOPS_NOTHING, [of, until])?;
+        }
+        Ok(())
+    });
+    ends.await
 }
 
 /// Where the chat of `channel` goes on. None before its person wrote
@@ -459,7 +521,9 @@ fn owes(
 /// Keeps that the chat of `channel` was told of `said`, but for what it is
 /// still `owed` of it, and what it was `sent`. How far it was told of a thread
 /// only ever goes on, and only in the one it goes on in. What was said by then
-/// of the parts before the rest stands, and what is owed for that with it.
+/// of the parts before the rest stands, and what is owed for that with it. It is
+/// kept however full the disk: nothing else is said there before it is, and a card
+/// that waits behind it could not be said no to.
 pub(crate) async fn tells(
     store: &Store,
     channel: StandingId,
@@ -467,7 +531,7 @@ pub(crate) async fn tells(
     owed: Option<Owed>,
     sent: Option<Sent>,
 ) -> Result<(), StoreError> {
-    let tells = store.write(Lane::Normal, move |tx| {
+    let tells = store.write(Lane::Control, move |tx| {
         let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
         let (name, seq) = said.named()?;
         if let What::Item(_) = said {
@@ -610,13 +674,14 @@ pub(crate) async fn owed(
 }
 
 /// Drops all that is kept of `cards`, which wait no more, for the chat of
-/// `channel`.
+/// `channel`. It goes with the no to them, however full the disk: a chat is shown no
+/// card before those that are over are forgotten.
 pub(crate) async fn forget_cards(
     store: &Store,
     channel: StandingId,
     cards: Vec<CardId>,
 ) -> Result<(), StoreError> {
-    let forgotten = store.write(Lane::Normal, move |tx| {
+    let forgotten = store.write(Lane::Control, move |tx| {
         let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
         for card in cards {
             let (name, seq) = What::Card(card).named()?;
@@ -670,8 +735,11 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let clock = arca::testkit::clock();
-        arca::testkit::opening_with_domains(&clock, &[sanctum::DOMAIN, crate::DOMAIN]).store
+        store_by(&arca::testkit::clock())
+    }
+
+    fn store_by(clock: &arca::testkit::Clock) -> Store {
+        arca::testkit::opening_with_domains(clock, &[sanctum::DOMAIN, crate::DOMAIN]).store
     }
 
     #[test]
@@ -746,7 +814,8 @@ mod tests {
     /// home had taken and not followed yet does, and so does what they write.
     #[tokio::test]
     async fn a_chat_of_an_older_home_goes_back_nowhere() {
-        const OLDER: &str = "ALTER TABLE emissary_bridge_cursors DROP COLUMN said;
+        const OLDER: &str = "DROP TABLE emissary_idle_stops;
+            ALTER TABLE emissary_bridge_cursors DROP COLUMN said;
             DELETE FROM migrations WHERE domain = 'emissary_' AND number >= 3;";
         struct Folder(std::path::PathBuf);
         impl Drop for Folder {
@@ -1009,6 +1078,25 @@ mod tests {
         clock.advance_ms(1);
         assert_eq!(hears("b").await, Heard::NotIts);
         assert_eq!(hears("c").await, LOST);
+    }
+
+    /// It is known for as long as its platform may send it again, and no longer.
+    #[tokio::test]
+    async fn a_stop_that_met_nothing_is_known_until_it_comes_no_more() {
+        let clock = arca::testkit::clock();
+        let store = store_by(&clock);
+        let known = async |message: &str| stopped_nothing(&store, message.to_owned()).await;
+        for _ in 0..2 {
+            stops_nothing(&store, "a".to_owned(), 10).await.unwrap();
+        }
+        assert_eq!((known("a").await, known("b").await), (Ok(true), Ok(false)));
+        clock.advance_ms(10);
+        assert_eq!(known("a").await, Ok(true));
+        // No other stop has to come for that.
+        clock.advance_ms(1);
+        assert_eq!(known("a").await, Ok(false));
+        stops_nothing(&store, "b".to_owned(), 10).await.unwrap();
+        assert_eq!((known("a").await, known("b").await), (Ok(false), Ok(true)));
     }
 
     #[tokio::test]

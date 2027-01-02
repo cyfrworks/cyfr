@@ -28,6 +28,7 @@ use crate::Core;
 use crate::authority::StandingKind;
 use crate::cards::Arguments;
 use crate::custody::{NOT_SIGNED, Verified};
+use crate::deck;
 use crate::entropy;
 use crate::gate::{Caller, NOBODY, StandingCaller};
 use crate::live::whose;
@@ -38,6 +39,7 @@ use crate::ports::Chats;
 use crate::rates::{Client, Kind, Tried};
 use crate::rows::{
     Bridged, Carried, ChannelRow, EntryRow, PendingCode, StandingRow, StandingState,
+    Through as Place,
 };
 use crate::standings::{self, By, NO_SIGNING_SECRET, PAUSED, Turn, UNPAIRED};
 use crate::tables::Rows;
@@ -545,6 +547,12 @@ fn pending(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<bool, Refusal> {
     Ok(has_code && waits.is_some_and(|row| row.state == unpaired))
 }
 
+/// Whether a channel still waits for its code, whose time is up at `now`.
+fn is_late(rows: &Rows<'_, '_>, channel: &ChannelRow, now: u64) -> Result<bool, Refusal> {
+    let code = channel.bridged().and_then(|it| it.code.as_ref());
+    Ok(code.is_some_and(|code| now >= code.expires_at) && pending(rows, channel)?)
+}
+
 /// The chat `channel` is paired with, and whoever is spoken to there. None
 /// while it waits for its code, and once its standing acts no more.
 fn paired(rows: &Rows<'_, '_>, channel: &ChannelRow) -> Result<Option<Paired>, Refusal> {
@@ -720,7 +728,8 @@ pub(crate) fn only_takes_away(
 }
 
 /// Has the chat `id` allow once or not, and pauses it or has it go on. What
-/// is not said stays as it is.
+/// is not said stays as it is. What was allowed once there and nobody did yet ends as it
+/// may allow nothing more.
 pub(crate) fn update(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -737,6 +746,9 @@ pub(crate) fn update(
     if let Some(allow_once) = allow_once {
         row.allow_once = allow_once;
         rows.set_channel(&row)?;
+        if !allow_once {
+            deck::lapse_at(&rows, athanor, Place::Chat(id))?;
+        }
     }
     if let Some(paused) = paused {
         let turn = if paused {
@@ -933,25 +945,24 @@ impl Channels {
     }
 
     /// Every channel a bridge should be carrying now, paired or waiting for
-    /// its code. One whose code's time is up has ended, and is not among
-    /// them.
+    /// its code. One whose code's time is up ends here, and is not among
+    /// them. That only takes away, so all of it is so on a home whose storage is
+    /// depleted too.
     pub async fn live(&self) -> Result<Vec<Channel>, Refusal> {
         let core = self.core.clone();
-        let carried = self.core.store.write(Lane::Normal, move |tx| {
-            let (rows, now) = (core.rows_mut(tx), tx.now().0);
-            let mut live = Vec::new();
+        let carried = self.core.store.read(move |tx| {
+            let (rows, now) = (core.rows(tx), tx.now().0);
+            let (mut live, mut late) = (Vec::new(), false);
             for row in rows.channels()? {
-                let waits = pending(&rows, &row)?;
-                let Some(bridged) = row.bridged().cloned() else {
+                let Some(bridged) = row.bridged() else {
                     continue;
                 };
-                let late = |code: &PendingCode| now >= code.expires_at;
-                if waits && bridged.code.as_ref().is_some_and(late) {
-                    end(&core, tx, row)?;
+                if is_late(&rows, &row, now)? {
+                    late = true;
                     continue;
                 }
                 let paired = paired(&rows, &row)?;
-                if waits || paired.is_some() {
+                if paired.is_some() || pending(&rows, &row)? {
                     live.push(Channel {
                         channel: row.standing,
                         platform: bridged.platform,
@@ -960,9 +971,23 @@ impl Channels {
                     });
                 }
             }
-            Ok::<_, Refusal>(live)
+            Ok::<_, Refusal>((live, late))
         });
-        carried.await
+        let (live, late) = carried.await?;
+        if late {
+            let core = self.core.clone();
+            let ended = self.core.store.write(Lane::Control, move |tx| {
+                let (rows, now) = (core.rows_mut(tx), tx.now().0);
+                for row in rows.channels()? {
+                    if is_late(&rows, &row, now)? {
+                        end(&core, tx, row)?;
+                    }
+                }
+                Ok::<_, Refusal>(())
+            });
+            ended.await?;
+        }
+        Ok(live)
     }
 
     /// Who wrote `written`, as the rows have it now.

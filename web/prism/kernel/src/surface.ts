@@ -9,7 +9,7 @@
 
 import { account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
-import { CardDialog, howEnded, secondsTo } from "./card.ts";
+import { CardDialog, drawn, howEnded, secondsTo } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
@@ -17,6 +17,7 @@ import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
 import { NOT_CONFIRMED, type Outcome, undone } from "./outcome.ts";
 import { showOwn } from "./own.ts";
+import { making } from "./making.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
 import type { FormName, FromSurface, HomeFace, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
@@ -40,9 +41,9 @@ const LATE = "Your answer came too late";
 /** What is said of a provider's page that led back to nothing that is open here. */
 const NOT_FINISHED = ["Account not connected", "Connect it again under Settings → Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
-const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it isn’t saved before you close CYFR, that change will be gone next time." } as const;
-/** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */
-const unasked = (accounts: string) => ({ title: "This app didn’t ask for that sign-in", says: `Nothing was changed here. If someone sent you to that page, look through your devices at ${accounts}/account/devices.`, more: "They may have wanted to get into your account. Remove any device there that isn’t yours." });
+const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it isn’t saved before you close CYFR, that change will be gone next time.", browser: "Your browser can still sign you in here. Close its page if you don’t want that." } as const;
+/** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. */
+const unasked = (accounts: string) => ({ title: "This app didn’t ask for that sign-in", says: `Nothing was changed here. If someone sent you to that page, look through your passkeys at ${accounts}/account/passkeys.`, more: "They may have wanted to get into your account. Remove any passkey there that isn’t yours, and under Security in each of your CYFRs any computer that isn’t yours." });
 
 
 /** Every one of `names`, as they are said one after another. */
@@ -243,7 +244,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     // What the host tells again is shown again, though it is as it was.
     mine.under = mine.page ?? "";
     delete mine.page;
-    void form.ask(title, sentence, fields, () => sends(mine, submit()), { sends: yes, closes: no }).then(({ state }) => {
+    void form.ask(title, sentence, fields, () => sends(mine, submit()), { face: "asks", sends: yes, closes: no }).then(({ state }) => {
       if (state !== "closed" || mine !== now) return;
       mine.page = mine.under ?? "";
       delete mine.under;
@@ -257,7 +258,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
   const listed = (told: string | undefined) => !!told && (JSON.parse(told) as HostPage).page === "homes";
 
   /** What a page of the surface's own is drawn with. */
-  const draws: Draws<Presented> = { guard, sends, goes, aside };
+  const draws: Draws<Presented> = { guard, sends, goes, aside, calls: (mine, op, args) => asks(mine, { t: "call", op, args }) };
 
   /** Takes note of where its person is in the list of their CYFRs, and in the field for a link, before another page takes its place. */
   function marks(): void {
@@ -287,7 +288,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [aqua()] });
     // That the app is a newer one is read too, and its one key says so.
     if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [medal("update")] });
-    if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
+    if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more }), ...(notice.browser ? [el("p", {}, NOT_KEPT.browser)] : [])]);
     if (notice.notice === "unasked") {
       const { title, says, more: rest } = unasked(notice.accounts);
       return void form.ask(title, says, [more(rest)]);
@@ -343,8 +344,12 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
         const [older, unknown] = [page.older, page.unknown];
         const wont = older.length > 0 ? `${all(older)} won’t open in it until ${older.length > 1 ? "they are" : "it is"} updated too.` : "";
         const unsent = page.unsent.length > 0 ? [el("p", { class: "lead" }, notSent(page.unsent, "CYFR starts again"))] : [];
-        const rest = [`You have ${page.this}.`, ...(unknown.length > 0 ? [`${all(unknown)} ${unknown.length > 1 ? "haven’t said their version" : "hasn’t said its version"} yet.`] : []), `See what’s new at ${page.notes}.`];
-        return void form.ask(`CYFR ${page.newer} is ready`, wont, [...unsent, ...(page.why ? [trouble({ says: page.why })] : []), more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0, face: "update", names: `Update to CYFR ${page.newer}?`, above });
+        const rest = [page.why === null ? `You have ${page.this}.` : `You have ${page.this}, and ${page.newer} is ready.`, ...(unknown.length > 0 ? [`${all(unknown)} ${unknown.length > 1 ? "haven’t said their version" : "hasn’t said its version"} yet.`] : []), `See what’s new at ${page.notes}.`];
+        if (page.why !== null) {
+          const first = [trouble({ says: page.why }), ...(wont === "" ? [] : [el("p", { class: "lead" }, wont)])];
+          return void form.ask("CYFR wasn’t updated", "", [...first, ...unsent, more(rest.join(" "))], begins, { sends: "Try again", closes: "Not now", onward: page.unsent.length === 0, face: "update", above });
+        }
+        return void form.ask(`CYFR ${page.newer} is ready`, wont, [...unsent, more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0, face: "update", names: `Update to CYFR ${page.newer}?`, above });
       }
       case "fetching":
         return void form.ask(`Downloading CYFR ${page.newer}…`, "", [moving()], undefined, { closes: "Cancel", face: "update", above });
@@ -386,9 +391,6 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       holds: () => true,
       async visit(url) {
         if (await goes()) void forms.ask("Continue in your browser", `Allow it at ${new URL(url).host}. Your browser brings you back.`, []);
-      },
-      async devices() {
-        if (await goes()) forms.status.textContent = "It is open in your browser.";
       },
     };
     const forms: Forms = new Forms(its, () => false, guard, {
@@ -464,6 +466,8 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     else if (page.page === "unsent") unsent(mine, form, page);
     else if (page.page === "sign_out") signsOut(mine, form, page);
     else if (page.page === "stays") stays(mine, form, page);
+    // A step of the making that this document does not know is no page of it.
+    else if (page.page === "making" && making(draws, mine, form, page)) return;
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }
@@ -489,8 +493,7 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
       if (message.t === "ask") {
         const [mine, form] = begins(message.showing, plain);
         const [title, next, yes] = QUESTIONS[message.ask];
-        const facts = message.facts.flatMap(({ label, value, untrusted }) => [el("dt", {}, label), el("dd", untrusted ? { class: "untrusted" } : {}, value)]);
-        return void form.ask(title, next, [el("dl", {}, ...facts)], () => new Promise((resolve) => {
+        return void form.ask(title, next, [el("dl", {}, ...drawn(message.facts))], () => new Promise((resolve) => {
           mine.taken = resolve;
           say(mine, { t: "answer", yes: true });
         }), { sends: yes });

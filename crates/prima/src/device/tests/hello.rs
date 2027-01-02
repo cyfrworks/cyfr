@@ -6,26 +6,18 @@
 
 use std::num::NonZeroU16;
 
-use super::{Curve, Json, bytes, key, value};
+use super::{Curves, Json, bytes, key, value};
 use crate::device::Id;
 use crate::device::came::{Came, READS};
 use crate::device::hello::{self, PROTOCOL};
 use crate::device::proof::{Binding, Challenge, Purpose, Unproven};
 use crate::device::whose::{HomeKey, Question, Statement};
 use crate::device::{Signer, came};
+use crate::digest::Digest;
 use crate::identity::grammar::Home;
 use crate::identity::sign_in::{DeviceAnswer, Request, Unanswered};
-use crate::identity::{Key, State};
 use crate::link::{PeerKey, private_address};
 use crate::testkit::{Vectors, integer, text, vectors};
-
-/// The account of `sign_in.json`, which lists its `device_1`.
-fn account() -> State {
-    let vectors = vectors("sign_in");
-    let entries = vectors.section("identity")["entries"].as_array().unwrap();
-    let log: Vec<_> = entries.iter().map(value).collect();
-    State::walk(&log, &Curve).unwrap()
-}
 
 /// How a device came to `home`, as `case` has it.
 fn came_to(home: &Home, case: &Json) -> Came {
@@ -34,11 +26,7 @@ fn came_to(home: &Home, case: &Json) -> Came {
 }
 
 /// What `device` signs that is asked for `request` and came as it says.
-fn greets(
-    device: &dyn Signer,
-    kid: crate::digest::Digest,
-    asked: (&Request, &Came),
-) -> DeviceAnswer {
+fn greets(device: &dyn Signer, kid: Digest, asked: (&Request, &Came)) -> DeviceAnswer {
     let (request, came) = asked;
     DeviceAnswer {
         challenge: request.challenge,
@@ -49,10 +37,14 @@ fn greets(
 
 #[test]
 fn a_hello_is_signed_with_how_the_device_came() {
-    let (vectors, account) = (vectors("device"), account());
+    let vectors = vectors("device");
     let sign_in = crate::testkit::vectors("sign_in");
+    let public = |name: &str| {
+        let key = key(&sign_in.section("keys")[name]);
+        key.verifying_key().to_bytes()
+    };
     let device = key(&sign_in.section("keys")["device_1"]);
-    let public = device.verifying_key().to_bytes();
+    let kid = Digest::of(&public("device_1"));
     let hellos = vectors.section("hellos");
     let request = |name: &Json| Request::read(&value(&hellos[text(name)]["request"])).unwrap();
     for (name, case) in hellos.as_object().unwrap() {
@@ -63,7 +55,7 @@ fn a_hello_is_signed_with_how_the_device_came() {
         let asked = request(&name.as_str().into());
         let came = came_to(&asked.audience, case);
         assert_eq!(hello::signing_bytes(&asked, &came), text(signed), "{name}");
-        let made = greets(&device, Key::Device { public }.kid(), (&asked, &came));
+        let made = greets(&device, kid, (&asked, &came));
         assert_eq!(made.to_json(), value(&case["answer"]), "{name}");
     }
     for case in vectors.cases("hello_cases") {
@@ -72,13 +64,13 @@ fn a_hello_is_signed_with_how_the_device_came() {
         let given = DeviceAnswer::read(&value(given)).unwrap();
         let seen = came_to(&asked.audience, case);
         let now = integer(&case["now_ms"]);
-        let came = hello::verify(&given, (&asked, &seen), &account, now, &Curve);
-        let came = came.map(Key::kid).map_err(Unanswered::name);
+        let said = public(text(&case["key"]));
+        let came = hello::verify(&given, (&asked, &seen), &said, now, &Curves);
         let expected = match case.get("error") {
             Some(error) => Err(text(error)),
-            None => Ok(given.kid),
+            None => Ok(()),
         };
-        assert_eq!(came, expected, "{}", case["name"]);
+        assert_eq!(came.map_err(Unanswered::name), expected, "{}", case["name"]);
     }
 }
 
@@ -141,24 +133,23 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
     let stated = Statement::make(named, now + 1, &lasting);
     let shown = asked.answer(stated, READS, &stolen);
     let known = HomeKey::of(lasting.verifying_key().to_bytes());
-    assert_eq!(shown.is_of(&known, &asked, now, &Curve), Ok(()));
+    assert_eq!(shown.is_of(&known, &asked, now, &Curves), Ok(()));
 
     // So the device says hello, and signs in where it was asked to.
     let sign_in = vectors("sign_in");
     let device = key(&sign_in.section("keys")["device_1"]);
     let public = device.verifying_key().to_bytes();
-    let kid = Key::Device { public }.kid();
-    let (account, minted) = (account(), asks_at(&it.its));
+    let kid = Digest::of(&public);
+    let minted = asks_at(&it.its);
     assert_eq!(minted.audience, *asked.home());
     let signed = greets(&device, kid, (&minted, asked.came()));
     let seen = |peer| Came::to(&it.its, Some(peer), READS).unwrap();
     let lets_in = |by| {
         let now = minted.expires_at - 1;
-        let came = hello::verify(&signed, (&minted, &seen(by)), &account, now, &Curve);
-        came.map(Key::kid)
+        hello::verify(&signed, (&minted, &seen(by)), &public, now, &Curves)
     };
     assert_eq!(lets_in(it.thief), Err(Unanswered::BadSignature));
-    assert_eq!(lets_in(it.alice), Ok(kid));
+    assert_eq!(lets_in(it.alice), Ok(()));
 
     // Nor does the device connect or renew for them.
     for purpose in [Purpose::Connect, Purpose::Renew] {
@@ -180,7 +171,7 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
         let forged = asks(it.alice);
         assert!(forged.is_for(asked.home(), asked.came()));
         let proof = forged.prove(&device);
-        let why = proof.verify(Some(&held), now, &Curve).unwrap_err();
+        let why = proof.verify(Some(&held), now, &Curves).unwrap_err();
         assert_eq!(why, Unproven::ChallengeMismatch("peer"));
         // And writes their own key into what it signed.
         let mut passed = proof.to_json();
@@ -188,7 +179,7 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
             members.insert("peer".to_owned(), it.thief.hex().as_str().into());
         }
         let passed = crate::device::proof::Proof::read(&passed).unwrap();
-        let why = passed.verify(Some(&held), now, &Curve).unwrap_err();
+        let why = passed.verify(Some(&held), now, &Curves).unwrap_err();
         assert_eq!(why, Unproven::BadSignature);
     }
 }
@@ -203,8 +194,7 @@ fn a_sign_in_at_one_home_is_good_at_no_other() {
     let sign_in = vectors("sign_in");
     let device = key(&sign_in.section("keys")["device_1"]);
     let public = device.verifying_key().to_bytes();
-    let kid = Key::Device { public }.kid();
-    let account = account();
+    let kid = Digest::of(&public);
     let went_to = asks_at(&by_link(&it.vectors, "home_2"));
     let by = Came::to(&went_to.audience, Some(it.alice), READS).unwrap();
     for (home, peer) in [
@@ -219,7 +209,7 @@ fn a_sign_in_at_one_home_is_good_at_no_other() {
         let signed = greets(&device, kid, (&changed, &by));
         let seen = Came::to(&home, peer, READS).unwrap();
         let now = minted.expires_at - 1;
-        let came = hello::verify(&signed, (&minted, &seen), &account, now, &Curve);
+        let came = hello::verify(&signed, (&minted, &seen), &public, now, &Curves);
         assert_eq!(came, Err(Unanswered::BadSignature), "{home:?}");
     }
 }

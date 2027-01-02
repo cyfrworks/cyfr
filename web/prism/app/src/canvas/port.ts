@@ -6,9 +6,9 @@
 import { type Kernel, Refused } from "../kernel.ts";
 import type { CanvasPort } from "./types.ts";
 
-/** An asset read that can be attempted again once the home is reachable. */
+/** An asset read that can be attempted again once the home is reachable: by the reasons a host gives for one that it did not do for want of reach, of leave or of room. */
 export function assetInterrupted(error: unknown): boolean {
-  if (error instanceof Refused) return ["not_granted", "uncertain", "aborted", "interrupted", "offline", "disconnect", "disconnected", "epoch_over"].includes(error.refusal.reason);
+  if (error instanceof Refused) return ["not_granted", "uncertain", "epoch_over", "busy"].includes(error.refusal.reason);
   return error instanceof Error && error.name === "AbortError";
 }
 

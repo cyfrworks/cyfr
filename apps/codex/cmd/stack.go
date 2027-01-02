@@ -53,13 +53,15 @@ const (
 	declareByHand = access.CyfrService + " admin " + markRestoreExpr + " --description " + access.HomeDescription
 )
 
-// What a declared restore ends at the next start, what it suspends, and what its people
-// do then (architecture/modules/sanctum.md §4.13).
+// What a declared restore ends at the next start, what it suspends, whom it lets in
+// again, and what its people do then (architecture/modules/sanctum.md §4.13).
 const (
-	restoreTakesAway = "next start signs everyone out, and ends shared credentials and Always allow answers from the backup"
-	restoreSuspends  = "credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person chooses Use again for their own, under Settings → Security"
-	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Each device waits until its person confirms it with their passkey. " +
-		"The " + restoreSuspends + ". Someone you removed after the backup was made can sign in again: remove them again."
+	restoreTakesAway = "next start signs everyone out, and ends the backup's shares and Always allow answers"
+	restoreSuspends  = "credentials, connected chats and scripts, schedules, webhooks and feeds are suspended until each person presses Use again for their own, under Settings → Security"
+	restoreLoses     = "Afterwards everyone signs in again. Shares and Always allow answers are gone, and " + restoreSuspends + "."
+	restoreAdmits    = "Someone you removed after the backup was made can sign in again"
+	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Each device waits until its owner confirms it with their passkey. " +
+		"The " + restoreSuspends + ". " + restoreAdmits + ": remove them again."
 )
 
 // raisedMessage is the last line cyfrd ended with in streams, "cyfrd: " and

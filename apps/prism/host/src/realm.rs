@@ -20,9 +20,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::digest::Digest;
+use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::Request;
-use prima::identity::{self, Identifier};
 use prima::json::{Value, object};
 use prima::link::PlainLink;
 use prima::net::is_this_computer;
@@ -34,8 +34,8 @@ use zeroize::Zeroizing;
 
 use self::account::Trial;
 use self::adding::Adding;
+use self::adding::Silence;
 use self::confirming::Confirming;
-use self::held_back::{HeldBack, Silence};
 use self::leaving::Leaves;
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
@@ -51,9 +51,10 @@ use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
 use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
+use crate::making::Question;
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries, Wall};
-use crate::passkeys::Ask;
+use crate::passkeys::{Ask, Make};
 use crate::refusals::{Fault, refused};
 use crate::routes::{Places, Route, Routes};
 use crate::saving::Saving;
@@ -141,9 +142,25 @@ pub enum Act {
     /// Everything that the next start is to find, in the place of all before.
     /// `Homes::was_kept` is told what came of it.
     Keep(Box<Kept>),
+    /// Reads what is kept again, which could not be read. `Homes::found` is told it.
+    Find,
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
     Open(Text),
+    /// Has the system make a passkey. `Homes::made` is told what came of it.
+    Make(Make),
+    /// Asks the account service, as an account is made here.
+    /// `Homes::answered_by_accounts` is told what came, by that number.
+    Asks {
+        number: u64,
+        question: Question,
+    },
+    /// Puts what is theirs alone on the clipboard, for the page of this number.
+    /// `Homes::code_copied` is told whether it is there.
+    CopySecret {
+        page: u64,
+        text: Text,
+    },
     /// Has the system ask for a passkey, in the place of whatever a sign-in has
     /// open. `Homes::given` is told what came.
     Ask(Ask),
@@ -158,9 +175,6 @@ pub enum Act {
     Licences,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
-    /// Sends the entry to the account's directory, whatever that answers, and
-    /// then reads its log. `Homes::account_read` is told what came of that.
-    Append(Identifier, Box<identity::Entry>),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
     /// `Homes::returned`'s.
     Provider {
@@ -455,7 +469,7 @@ struct Enrolled {
     session: Option<SessionId>,
     /// Counts the home's sessions here.
     epoch: u64,
-    draft: Option<String>,
+    draft: Option<Text>,
     /// Where in the application its person is, as it last said, or where the
     /// host leads them.
     place: Option<Whereabouts>,
@@ -473,8 +487,6 @@ struct Enrolled {
     due: Option<Steady>,
     /// It has not answered, where it is there to.
     silence: Option<Silence>,
-    /// What came of it since the account began to be read for that.
-    held_back: Vec<HeldBack>,
 }
 
 impl Enrolled {
@@ -623,27 +635,8 @@ struct Open {
     follows: Option<&'static str>,
     /// Whether something was changed in it.
     changed: bool,
-    /// The page that its person may go on to from it.
-    visits: Option<Visits>,
-}
-
-/// A page beyond the program that a form leads to. The host has its address, and
-/// the form names none.
-#[derive(Clone)]
-enum Visits {
-    /// The provider's, which the last answer named and which leads back here.
-    Provider(Address),
-    /// That of their account's devices, from which nothing comes back.
-    Devices(Address),
-}
-
-impl Visits {
-    const fn provider(&self) -> Option<&Address> {
-        match self {
-            Self::Provider(page) => Some(page),
-            Self::Devices(_) => None,
-        }
-    }
+    /// The provider's page, which the last answer named and which leads back here.
+    provider: Option<Address>,
 }
 
 impl Open {
@@ -654,7 +647,7 @@ impl Open {
             form,
             follows: None,
             changed: false,
-            visits: None,
+            provider: None,
         }
     }
 
@@ -669,7 +662,7 @@ impl Open {
 
     /// Whether it sends its person to the provider's page of this grant.
     fn is_for(&self, grant: &GrantState) -> bool {
-        let provider = self.visits.as_ref().and_then(Visits::provider);
+        let provider = self.provider.as_ref();
         let state = provider.and_then(oauth::state_of);
         state.as_ref() == Some(grant)
     }
@@ -677,7 +670,7 @@ impl Open {
 
 /// A link to a home that was pressed elsewhere, and since when by the wall.
 struct Offered {
-    link: String,
+    link: Text,
     at: Wall,
 }
 
@@ -694,7 +687,7 @@ pub struct Homes {
     stands: DeviceState,
     /// What the system is asked for a passkey once that can be read
     /// (`has_asked`).
-    unasked: Option<Ask>,
+    unasked: Option<asking::Window>,
     /// What it asks now.
     asks: Option<Digest>,
     sign_in: SignIn,
@@ -724,6 +717,19 @@ pub struct Homes {
     step: Step,
     /// How its person just left, for the page that is there then.
     left: Option<Left>,
+    /// The account that is made here for somebody new, on that page (`making`).
+    making: Option<making::Makes>,
+    /// The number of the last question that was asked for one.
+    last_asked: u64,
+    /// The name of an account that was made here, whose person is to sign in: the page
+    /// says that it is theirs.
+    yours: Option<String>,
+    /// Whether whoever is signed in got their name just now, until the list that says so
+    /// is closed.
+    is_named: bool,
+    /// Whether the page that asks for a home stands for somebody who is not signed in,
+    /// and says by it who they are (`adding`).
+    is_first: bool,
     /// What the disk says is owed to them.
     owes: owed::Owes,
     trial: Trial,
@@ -828,6 +834,10 @@ impl Homes {
             asks: None,
             keys,
             sign_in,
+            making: None,
+            last_asked: 0,
+            yours: None,
+            is_named: false,
             sign_in_page: None,
             kept: Kept::default(),
             writes: (0, 0),
@@ -840,6 +850,7 @@ impl Homes {
             offering: None,
             step: Step::Start,
             left: None,
+            is_first: false,
             owes: owed::Owes::default(),
             trial: Trial::default(),
             dismissed: false,
@@ -1006,7 +1017,6 @@ impl Homes {
             wait: Retry::default(),
             due: None,
             silence: None,
-            held_back: Vec::new(),
         });
         Ok(())
     }
@@ -1206,7 +1216,7 @@ impl Homes {
             self.homes[at].session_over();
         }
         self.grants.over(home);
-        let is_begun = |open: &mut Open| matches!(open.visits, Some(Visits::Provider(_)));
+        let is_begun = |open: &mut Open| open.provider.is_some();
         let is_unfinished = again && self.forms_of(home).any(is_begun);
         let closed = self.surface.over(home, again, now.steady);
         self.surfaced(closed, now, acts);
@@ -2015,13 +2025,11 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let (visits, answer) = match answer {
+        let (provider, answer) = match answer {
             Ok(ok) if call.op == AUTHORIZE => match self.authorizing(home, &ok, now) {
-                Some(address) => (Some(Visits::Provider(address)), Ok(ok)),
+                Some(address) => (Some(address), Ok(ok)),
                 None => (None, Err(sync::frame::unreadable())),
             },
-            // Its account lists that device still.
-            Ok(ok) if call.op == REMOVE => (self.sign_in.devices().map(Visits::Devices), Ok(ok)),
             other => (None, other),
         };
         let changed = answer.is_ok();
@@ -2048,7 +2056,7 @@ impl Homes {
             None => self.follow_up(home, form, came, card, now, acts),
         };
         if let Some(Opened::Form(open)) = self.opened.get_mut(&number) {
-            open.visits = visits;
+            open.provider = provider;
             open.changed |= changed;
         }
     }
@@ -2130,6 +2138,7 @@ impl Homes {
         self.stays_by(number, acts);
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
+        self.is_named &= !matches!(opened, Opened::Homes);
         if let Opened::Form(open) = &opened
             && let Some(at) = self.at(&open.home)
         {
@@ -2220,13 +2229,14 @@ impl Homes {
                 system::Act::Call { asked, op, args } => {
                     self.called(asked, (&op, args), now, acts);
                 }
+                system::Act::Looks { asked, name } => self.looks_for_a_name(asked, &name, acts),
                 system::Act::Copy { asked, text } => {
                     let asker = Asker::Form(asked);
                     acts.push(Act::Copy { asker, text });
                 }
                 system::Act::Visit { asked } => {
                     let page = match self.opened.get(&asked.page) {
-                        Some(Opened::Form(open)) => open.visits.clone(),
+                        Some(Opened::Form(open)) => open.provider.clone(),
                         Some(
                             Opened::Homes
                             | Opened::Own
@@ -2238,8 +2248,7 @@ impl Homes {
                     };
                     let asker = Asker::Form(asked);
                     match page {
-                        Some(Visits::Provider(page)) => acts.push(Act::Provider { asker, page }),
-                        Some(Visits::Devices(page)) => acts.push(Act::Browse { asker, page }),
+                        Some(page) => acts.push(Act::Provider { asker, page }),
                         None => self.refuse(asker, Fault::Malformed, acts),
                     }
                 }
@@ -2278,7 +2287,12 @@ impl Homes {
                     }
                 }
                 system::Act::Closed { number } => {
-                    self.adds_no_more(number, now, acts);
+                    // Whoever is in their browser for that home is waited for, and
+                    // the page comes back with them.
+                    let goes_on = self.is_first_under_way();
+                    if !goes_on {
+                        self.adds_no_more(number, now, acts);
+                    }
                     let Some(opened) = self.unopen(number, now, acts) else {
                         continue;
                     };
@@ -2293,6 +2307,9 @@ impl Homes {
                             }
                             if signs_in || matches!(opened, Opened::Homes) {
                                 self.offered = None;
+                            }
+                            if matches!(opened, Opened::Homes) && !goes_on {
+                                self.comes_first_no_more(now, acts);
                             }
                             continue;
                         }
@@ -2373,12 +2390,28 @@ impl Homes {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
+            Submit::Homes(HomesAct::SignIn) => {
+                self.comes_first_no_more(now, acts);
+                let begun = self.sign_in.start(&*self.draw, now.wall);
+                self.signed(begun, now, acts);
+                self.close_page(number, FormEnd::Done, now, acts);
+            }
+            Submit::Homes(HomesAct::AddComputer) => self.adds_computer(now, acts),
+            Submit::Homes(HomesAct::Phone) => self.signs_elsewhere(now, acts),
+            Submit::Homes(HomesAct::Lost) => self.recovers(now, acts),
+            Submit::Homes(HomesAct::New) => {
+                let gave = self.given_first();
+                self.comes_first_no_more(now, acts);
+                self.makes_account(gave, now, acts);
+                self.close_page(number, FormEnd::Done, now, acts);
+            }
             Submit::Homes(HomesAct::SignOut) => {
                 // The list is there again where they stay.
                 self.show_rows(now, acts);
                 acts.extend(self.asks_to_sign_out(now));
             }
             Submit::SignIn(act) => self.signs_in(number, act, now, acts),
+            Submit::Making(act) => self.made_by(number, act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
             Submit::Leave { leaving } => self.leaves(Leaves::Ends(leaving), now, acts),
@@ -2527,7 +2560,8 @@ impl Homes {
             return;
         }
         let failed = self.surface.is_unmade();
-        if failed || self.dismissed && !self.sign_in.is_under_way() {
+        let is_in_browser = self.sign_in.is_under_way() || self.is_first_under_way();
+        if failed || self.dismissed && !is_in_browser {
             acts.push(Act::Quit { failed });
         } else if self.is_signed_in() {
             acts.extend(self.open_switcher(now));
@@ -2548,11 +2582,6 @@ impl Homes {
         let mut acts = Vec::new();
         self.tells(told, &mut acts);
         acts
-    }
-
-    /// A press on the surface, from a container that sees them.
-    pub fn system_input(&mut self, input: system::Input) {
-        self.surface.input(input);
     }
 
     /// What the prompt for a decision came to.
@@ -2581,6 +2610,9 @@ impl Homes {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
         } else {
+            if self.locks_making() {
+                self.follow_step(now, &mut acts);
+            }
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));
             // Nobody presses at a device that is locked or asleep, for which the
@@ -2946,9 +2978,8 @@ impl Homes {
                 Vec::new()
             }
             FromApp::Draft(draft) => {
-                let is_more =
-                    !draft.0.is_empty() && self.homes[at].draft.as_ref() != Some(&draft.0);
-                self.homes[at].draft = Some(draft.0);
+                let is_more = !draft.is_empty() && self.homes[at].draft.as_ref() != Some(&draft);
+                self.homes[at].draft = Some(draft);
                 if is_more {
                     self.writes_on(now, acts);
                 }
@@ -3374,8 +3405,10 @@ impl Homes {
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
+            .chain(self.owes.reads_at())
             .chain(self.silence_is_due())
-            .chain(self.confirming_is_due())
+            .chain(self.confirming_is_due(now))
+            .chain(self.making_is_due())
             .min()
     }
 
@@ -3391,7 +3424,12 @@ impl Homes {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        if self.owes.reads_at().is_some_and(|at| now.steady >= at) {
+            self.reads_what_is_kept(None, now, &mut acts);
+        }
         self.confirming_is_over(now, &mut acts);
+        self.reads_again(now, &mut acts);
+        self.tick_making(now, &mut acts);
         self.leaves_unanswered(now, &mut acts);
         self.offer_is_over(now, &mut acts);
         for home in self.origins() {
@@ -3544,8 +3582,8 @@ mod asking;
 mod choosing;
 mod confirming;
 mod door;
-mod held_back;
 mod leaving;
+mod making;
 mod news;
 mod owed;
 pub mod sight;

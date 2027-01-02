@@ -18,7 +18,8 @@ use prima::{Class, OpDecl, Operation, PersonId, Reason, Refusal, ScopeId, Seq, S
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
-use crate::devices::{begins, locks, may_ask, proves};
+use crate::deck;
+use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
@@ -27,9 +28,9 @@ use crate::ops::{
     SessionRevokeOthersAnswer, SessionUnlock, SessionUnlockAnswer, SessionWhose,
     SessionWhoseAnswer,
 };
-use crate::people::{SESSIONS, Sessions, end_session, end_sessions_where, held_of};
+use crate::people::{SESSIONS, Sessions, end_session, end_sessions_where};
 use crate::projection::{Picture, Telling, projects};
-use crate::rows::{DeviceState, Kept, SessionRow};
+use crate::rows::{DeviceState, Kept, SessionRow, Through};
 use crate::tables::Rows;
 use crate::{Admitted, Event, Grant, Repeat, Sanctum, Source};
 
@@ -59,7 +60,7 @@ const NOWHERE_ELSE: Refusal = Refusal::new(
 const UNSAID: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// The arguments of a call as the device's own protocol reads them.
@@ -75,38 +76,26 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// The devices of `person` that are let in, are suspended or are out, with when
-/// each was last here: `now`, if it `is_here`. One that waits is asked about
-/// elsewhere.
+/// The devices of `person`, with when each was last here: `now`, if it `is_here`.
 fn listed(
     rows: &Rows<'_, '_>,
     person: PersonId,
     is_here: impl Fn(&Digest) -> bool,
     now: u64,
 ) -> Result<Vec<Device>, Refusal> {
-    let Some(of) = rows.person(person)? else {
-        return Ok(Vec::new());
-    };
-    let account = held_of(&of)?;
-    let mut devices = Vec::new();
-    for row in rows.devices_of(person)? {
-        let state = match row.state {
-            DeviceState::Waiting => continue,
+    let devices = rows.devices_of(person)?.into_iter().map(|row| Device {
+        at: row.at,
+        calls_itself: row.calls_itself,
+        device: row.kid.to_string(),
+        here_at: if is_here(&row.kid) { now } else { row.here_at },
+        name: row.name,
+        state: match row.state {
             DeviceState::Admitted => State::Admitted,
-            DeviceState::Removed if row.suspended => State::Suspended,
-            DeviceState::Removed if may_ask(rows, &account, &row)? => State::KeyGone,
+            DeviceState::Suspended => State::Suspended,
             DeviceState::Removed => State::Removed,
-        };
-        devices.push(Device {
-            at: row.at,
-            calls_itself: row.calls_itself,
-            device: row.kid.to_string(),
-            here_at: if is_here(&row.kid) { now } else { row.here_at },
-            name: row.name,
-            state,
-        });
-    }
-    Ok(devices)
+        },
+    });
+    Ok(devices.collect())
 }
 
 /// The sessions of `person` that go on, as `held` knows of each, the newest
@@ -254,7 +243,12 @@ impl SessionHandlers for Sanctum {
             let at = (call.session().map(|it| it.id()), &*core.sessions);
             let session = call.args().session;
             let row = there(&core.rows(tx), call.person(), at, session)?;
+            let there = row.through();
             end_session(&core, tx, row)?;
+            // What was allowed once there and nobody did yet is asked about again. Whoever
+            // signs out there themselves leaves it as it is.
+            let (rows, athanor) = (core.rows_mut(tx), call.found().athanor);
+            deck::lapse_at(&rows, athanor, there)?;
             Ok(SessionRevokeAnswer::Revoked { session })
         }))
     }
@@ -286,6 +280,13 @@ impl SessionHandlers for Sanctum {
             // Also one whose time has come, so that no clock opens it again.
             let here = call.session().map(|it| it.id());
             end_sessions_where(&core, tx, call.person(), |row| Some(row.id) != here)?;
+            let (rows, found) = (core.rows_mut(tx), call.found());
+            // Nobody is signed out of a chat by it.
+            deck::lapse_where(&rows, found.athanor, |card| {
+                let at = card.allowed_once_at();
+                let at = at.filter(|at| !matches!(at, Through::Chat(_)));
+                Ok(at.is_some() && at != found.through)
+            })?;
             Ok(SessionRevokeOthersAnswer::RevokedOthers {})
         }))
     }
@@ -334,6 +335,7 @@ impl SessionHandlers for Sanctum {
             sessions.truncate(MAX_LISTED);
             let sessions = sessions.into_iter().map(|row| Session {
                 address: row.address,
+                at_latest: row.at_latest,
                 device: row.device.map(|kid| kid.to_string()),
                 expires_at: row.expires_at,
                 here: Some(row.id) == here,
@@ -381,7 +383,8 @@ impl SessionHandlers for Sanctum {
         call: Admitted<SessionUnlock>,
     ) -> BoxFuture<'_, Result<SessionUnlockAnswer, Refusal>> {
         let core = self.core.clone();
-        Box::pin(self.core.store.write(Lane::Normal, move |tx| {
+        // A home whose storage is depleted does it too, as it lets in whoever signs in.
+        Box::pin(self.core.store.write(Lane::Control, move |tx| {
             let (athanor, now) = (call.enter(tx)?.athanor(), tx.now().0);
             let asked = Unlock::read(&args(call.args().proof.as_ref()));
             match asked.map_err(|_| malformed())? {

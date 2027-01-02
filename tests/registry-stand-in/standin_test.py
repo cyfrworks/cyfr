@@ -13,8 +13,8 @@
 #     origin as its directory and registry, and its host in its name
 #     answers;
 #   - the account pages, served with --pages from the tree's built bundle
-#     (web/account/dist): each of the eight names answers its file's bytes
-#     with its type, the pages' three headers and its ETag, and a
+#     (web/account/dist): each name answers its file's bytes
+#     with its type, the pages' headers and its ETag, and a
 #     revalidation naming the ETag, weakly, strongly or as *, answers 304; any
 #     other /account/ name answers 404 with the headers; without --pages a page
 #     name answers 404 as any unowned route;
@@ -26,7 +26,7 @@
 #     and the next TLS client is answered; one started with --also-tls
 #     answers at both its addresses, of one state;
 #   - the directory: every scenario of contracts/vectors/directory_wire.json but
-#     the three of production limits, each step but those whose expected
+#     those of a rate, a quota or a log's limits, each step but those whose expected
 #     answer is `unverified` for a signature (the stand-in checks none, and
 #     a step refused that way changes nothing at a directory), a tombstone
 #     step made through the stand-in's own operator route;
@@ -34,12 +34,9 @@
 #     a claim signed by nothing (the stand-in checks no signature) after its
 #     identifier accepts the policy;
 #   - the account log's grammar: every chain of contracts/vectors/identity.json
-#     with an entry naming a passkey's maker (`aaguid`) is posted entry by
-#     entry, and its last entry is accepted, or refused with the field the
-#     chain names, and so is every chain of who changes an account, whatever a
-#     device's key signs refused; none of them turns on a signature. A log
-#     that a device changed before takes a recovery and nothing else, and the
-#     registry nothing that a device's key signs;
+#     whose last entry adds, removes or replaces passkeys, and that no signature
+#     decides (`decided`), is posted entry by entry, and its last entry is
+#     accepted, or refused as the chain says;
 #   - a route the stand-in does not own: a GET answers 404 and any other
 #     method 405;
 #   - a stop on SIGTERM, a restart from the state file, and a refusal to
@@ -66,11 +63,13 @@ REGISTRY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "registry_w
 DIRECTORY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "directory_wire.json"), encoding="utf-8"))
 PAGES = os.path.join(ROOT, "web", "account", "dist")
 IDENTITY = json.load(open(os.path.join(ROOT, "contracts", "vectors", "identity.json"), encoding="utf-8"))
-LIMITS = {"sixth genesis from one source", "identity capacity", "log capacity and recovery reserve"}
+# What cyfr.run counts and the stand-in does not: a rate, and every scenario with
+# settings of its own, which are quotas and the limits of a log.
+RATE = "sixth genesis from one source"
 
 failures = []
 checks = 0
-scratch = tempfile.mkdtemp(prefix="cyfr-standin-test.")
+scratch = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-standin-test.")
 running = []
 
 
@@ -159,10 +158,18 @@ def registry_checks():
     check(status == 200 and isinstance(version, str), "the registry answers its policy version", text)
 
     status, text, _ = own.request("GET", "/account/config.json")
-    want = jcs({"directory": base, "registry": base, "policy": {"version": version, "url": base + "/v1/legal/version"}})
+    want = jcs({"directory": base, "registry": base, "policy": {"version": version, "url": base + "/v1/legal/terms/" + version}})
     check(status == 200 and text == want,
           "the account service's configuration names its own directory, itself as the registry and its policy",
           (status, text, want))
+
+    status, text, _ = own.request("GET", "/v1/legal/terms/" + version)
+    terms = json.loads(text) if status == 200 else {}
+    check(sorted(terms) == ["content_markdown", "name", "policy_version", "title"] and terms["policy_version"] == version
+          and terms["title"].strip() and terms["content_markdown"].strip(),
+          "the address the configuration names has the terms' title and text, as cyfr.run serves them", (status, text))
+    status, _, _ = own.request("GET", "/v1/legal/terms/of-before")
+    check(status == 404, "and another version of them is not there", status)
 
     status, text, _ = own.request("GET", "/.well-known/cyfr-registry.json")
     said = json.loads(text) if status == 200 else {}
@@ -174,8 +181,13 @@ def registry_checks():
     check(status == 412 and code_of(text) == "POLICY_ACCEPTANCE_REQUIRED",
           "a claim before the policy's acceptance is refused for it", (status, text))
 
-    status, text, _ = own.request("POST", "/v1/legal/accept", request_of("policy_accept", policy_version=version))
-    check(status == 201, "the vectors' policy.accept, at the current version, is accepted", (status, text))
+    pinned = [row for row in REGISTRY["done"] if row["request"] == "birth_policy_accept" and "result" in row]
+    for row in pinned:
+        status, text, _ = own.request("POST", "/v1/legal/accept", request_of("policy_accept", policy_version=version))
+        said = json.loads(text)
+        check(status == row["status"] and sorted(said) == sorted(row["result"]) and said["policy_version"] == version
+              and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", said["accepted_at"]),
+              "the vectors' policy.accept, at the current version, is answered as they have it: " + row["name"], (status, text))
 
     status, text, _ = own.request("POST", "/v1/namespaces/personal/claim", claim)
     claimed = jcs({"handle": "alice", "identifier": claim["identifier"]})
@@ -234,7 +246,7 @@ def registry_checks():
     served = StandIn("registry-origin", "--origin", "https://dir.test")
     status, text, _ = served.request("GET", "/account/config.json")
     want = jcs({"directory": "https://dir.test", "registry": "https://dir.test",
-                "policy": {"version": version, "url": "https://dir.test/v1/legal/version"}})
+                "policy": {"version": version, "url": "https://dir.test/v1/legal/terms/" + version}})
     check(status == 200 and text == want,
           "a stand-in started with --origin names that origin as its directory and registry, its policy under it",
           (status, text, want))
@@ -265,9 +277,9 @@ def registry_checks():
 PAGE_NAMES = [
     ("new", "new.html", "text/html; charset=utf-8"),
     ("sign", "sign.html", "text/html; charset=utf-8"),
-    ("device", "device.html", "text/html; charset=utf-8"),
+    ("app", "app.html", "text/html; charset=utf-8"),
     ("recover", "recover.html", "text/html; charset=utf-8"),
-    ("devices", "devices.html", "text/html; charset=utf-8"),
+    ("passkeys", "passkeys.html", "text/html; charset=utf-8"),
     ("publishing", "publishing.html", "text/html; charset=utf-8"),
     ("sw.js", "sw.js", "text/javascript; charset=utf-8"),
     ("account.js", "account.js", "text/javascript; charset=utf-8"),
@@ -277,16 +289,17 @@ PAGE_NAMES = [
 PAGE_HEADERS = {
     "referrer-policy": "no-referrer",
     "cache-control": "public, max-age=0, must-revalidate",
-    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://dir.test",
+    "cross-origin-opener-policy": "same-origin",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://dir.test; "
+                               "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 }
 
 
 def token_checks():
     own = StandIn("tokens")
     ask = lambda operation, name, **body: own.request("POST", "/v1/tokens/" + operation, request_of(name, **body))
-    for operation in ["mint", "list", "revoke"]:
-        status, text, _ = ask(operation, "tokens_%s_by_device" % operation)
-        check(status == 401 and code_of(text) == "BAD_SIGNATURE", "tokens.%s signed by a device is refused" % operation, (status, text))
+    status, text, _ = ask("mint", "birth_tokens_mint")
+    check(status == 401 and code_of(text) == "BAD_SIGNATURE", "a key asked for by a recovery code is refused", (status, text))
     status, text, _ = ask("mint", "tokens_mint")
     check(status == 412 and code_of(text) == "POLICY_ACCEPTANCE_REQUIRED", "a key before the policy's acceptance is refused for it", (status, text))
     version = json.loads(own.request("GET", "/v1/legal/version")[1])["policy_version"]
@@ -320,6 +333,33 @@ def token_checks():
         if refused["error"] == "request_malformed" and isinstance(operation, str) and operation.startswith("tokens."):
             status, text, _ = own.request("POST", "/v1/tokens/" + operation.split(".")[1], refused["request"])
             check(status == 400 and code_of(text) == "REQUEST_MALFORMED", "refused as malformed: " + refused["name"], (status, text))
+    own.stop()
+    replacing_checks()
+
+
+def replacing_checks():
+    """Everything replaced, an account's keys for publishing end, and no other's."""
+    own = StandIn("tokens-replaced", "--directory", DIRECTORY["directory"])
+    entry = lambda name: json.loads(DIRECTORY["entries"][name])
+    account = lambda whose: "per_" + hashlib.sha256(DIRECTORY["entries"]["genesis-" + whose].encode("utf-8")).hexdigest()
+    version = json.loads(own.request("GET", "/v1/legal/version")[1])["policy_version"]
+    as_ = lambda whose, name, **body: dict(request_of(name, **body), identifier=account(whose))
+    listed = lambda whose: [t["label"] for t in json.loads(own.request("POST", "/v1/tokens/list", as_(whose, "tokens_list"))[1])["tokens"]]
+    for whose in ("alice", "bob"):
+        own.request("POST", "/directory/v1/register", entry("genesis-" + whose))
+        own.request("POST", "/v1/legal/accept", as_(whose, "policy_accept", policy_version=version))
+        own.request("POST", "/v1/namespaces/personal/claim", as_(whose, "handle_claim", handle=whose))
+        own.request("POST", "/v1/tokens/mint", as_(whose, "tokens_mint", namespace=whose, label="before"))
+    append = lambda name: own.request("POST", "/directory/v1/%s/append" % account("alice"), entry(name))
+    append("add-passkey")
+    check((listed("alice"), listed("bob")) == (["before"], ["before"]), "a passkey more ends no key for publishing")
+    append("recover-alice")
+    check((listed("alice"), listed("bob")) == ([], ["before"]), "everything replaced, its account's keys for publishing end, and no other's")
+    own.request("POST", "/v1/tokens/mint", as_("alice", "tokens_mint", namespace="alice", label="after"))
+    status, text, _ = append("recover-alice")
+    check(json.loads(text).get("result") == "exists" and listed("alice") == ["after"], "the same entry sent again ends none", (status, text))
+    append("add-recovery-after-recover")
+    check(listed("alice") == ["after"], "and a recovery code more ends none")
     own.stop()
 
 
@@ -381,7 +421,7 @@ def page_checks():
 
 def directory_checks():
     for scenario in DIRECTORY["scenarios"]:
-        if scenario["name"] in LIMITS:
+        if scenario["name"] == RATE or "settings" in scenario:
             continue
         name = scenario["name"]
         standin = StandIn("directory-%d" % DIRECTORY["scenarios"].index(scenario), "--directory", DIRECTORY["directory"])
@@ -534,15 +574,23 @@ def unsigned(registry, operation, identifier, body):
 
 def identity_checks():
     entries = IDENTITY["entries"]
-    makers = [c for c in IDENTITY["chains"] if any("aaguid" in entries[n]["entry"] for n in c["entries"])]
-    check(len(makers) >= 4, "identity.json holds the chains of a passkey's maker", [c["name"] for c in makers])
-    # Who changes an account: a passkey and the recovery key do, and a device nothing.
-    changing = [c for c in IDENTITY["chains"] if c["name"] in (
-        "a passkey added by the recovery key", "a passkey added by another passkey", "a passkey removed by another passkey",
-        "a device added by the passkey", "a device removed by the passkey")
-        or c["name"].endswith(("by a device", "by itself")) and not c["name"].startswith("genesis")]
-    check(len(changing) == 13, "identity.json holds the chains of who changes an account", [c["name"] for c in changing])
-    chains = makers + changing
+
+    def decided(chain):
+        """Whether the stand-in decides the chain by what its last entry says: one
+        that changes the passkeys, and is taken, or refused for a key that is none,
+        for its maker, or as listed already. Left out is what turns on a signature or
+        on who may sign (wrong_signer), on the log's order (the directory's own
+        scenarios have it), and a removal of a key that is not listed."""
+        last, error = entries[chain["entries"][-1]]["entry"], chain.get("error")
+        if last.get("kind") not in ("add_key", "remove_key", "recover"):
+            return False
+        return error is None or error["index"] == len(chain["entries"]) - 1 and (
+            error["reason"] == "duplicate_key" or error.get("field") in ("key", "keys", "aaguid"))
+
+    chains = [c for c in IDENTITY["chains"] if decided(c)]
+    kinds = lambda taken: {entries[c["entries"][-1]]["entry"]["kind"] for c in chains if ("error" not in c) == taken}
+    check(kinds(True) == {"add_key", "remove_key", "recover"} == kinds(False),
+          "identity.json holds chains that add, remove and replace the passkeys of an account, and some that are refused", [c["name"] for c in chains])
     for number, chain in enumerate(chains):
         standin = StandIn("identity-%d" % number, "--directory", IDENTITY["directory"])
         genesis, *rest = [entries[n]["entry"] for n in chain["entries"]]
@@ -555,46 +603,11 @@ def identity_checks():
         if error is None:
             held = held and last_status == 200 and json.loads(last_text).get("result") == "accepted"
         else:
-            want = {"error": "unverified", "reason": "wrong_signer"} if error["reason"] == "wrong_signer" \
-                else {"error": "invalid", "reason": error["reason"], "field": error["field"]}
-            held = held and last_status == 422 and json.loads(last_text) == want
+            twice = error["reason"] == "duplicate_key"
+            want = {"error": "duplicate_key"} if twice else {"error": "invalid", "reason": error["reason"], "field": error["field"]}
+            held = held and last_status == (409 if twice else 422) and json.loads(last_text) == want
         check(held, "identity: " + chain["name"], (status, text, answers))
         standin.stop()
-
-
-def spoiled_checks():
-    """A log that has an entry of a device's from before, as a directory of the
-    rule before took it: it takes a recovery and nothing else."""
-    entries = {name: entry["entry"] for name, entry in IDENTITY["entries"].items()}
-    log = [entries[n] for n in ("alice_genesis", "alice_add_device_1", "add_key_of_a_passkey_by_a_device", "add_key_by_a_passkey_a_device_added")]
-    hashes = ["sha256:" + hashlib.sha256(jcs(entry).encode()).hexdigest() for entry in log]
-    identifier = "per_" + hashes[0].removeprefix("sha256:")
-    spoiled = StandIn("spoiled", "--directory", IDENTITY["directory"])
-    spoiled.request("POST", "/directory/v1/register", log[0])
-    spoiled.request("POST", "/directory/v1/%s/append" % identifier, log[1])
-    spoiled.stop()
-    state = json.load(open(spoiled.state, encoding="utf-8"))
-    state["logs"][identifier] = {"entries": [jcs(entry) for entry in log], "hashes": hashes,
-                                 "kids": [entry["key"]["kid"] for entry in log[1:]]}
-    with open(spoiled.state, "w", encoding="utf-8") as file:
-        json.dump(state, file)
-    spoiled = StandIn("spoiled-again", "--directory", IDENTITY["directory"], state=spoiled.state)
-    append = lambda entry: spoiled.request("POST", "/directory/v1/%s/append" % identifier, entry)[:2]
-    on_top = lambda entry: dict(entry, prev=hashes[-1], seq=len(log))
-    for name in ("add_recovery_after_a_passkey_a_device_added", "alice_add_passkey_2_by_passkey", "remove_key_of_a_passkey_by_a_device"):
-        status, text = append(on_top(entries[name]))
-        check(status == 422 and json.loads(text) == {"error": "unverified", "reason": "wrong_signer"},
-              "a log that a device changed takes no " + name, (status, text))
-    status, text = append(entries["recover_after_a_passkey_a_device_added"])
-    check(status == 200 and json.loads(text)["result"] == "accepted", "it takes a recovery", (status, text))
-    status, text = append(entries["add_key_by_a_device_after_a_recovery"])
-    check(status == 422, "and nothing of a device's after that", (status, text))
-    # Nor does the registry take a device's signature, of a device it lists or did.
-    for operation, path, body in (("policy.accept", "/v1/legal/accept", {"policy_version": "v1"}), ("handle.claim", "/v1/namespaces/personal/claim", {"handle": "alice"})):
-        request = dict(unsigned("dir.test", operation, identifier, body), signer=log[1]["key"]["kid"])
-        status, text, _ = spoiled.request("POST", path, request)
-        check(status == 401 and code_of(text) == "BAD_SIGNATURE", "the registry takes no %s from a device" % operation, (status, text))
-    spoiled.stop()
 
 
 # ---- routes it does not own ----------------------------------------------------
@@ -716,7 +729,6 @@ try:
     grammar_checks()
     name_checks()
     identity_checks()
-    spoiled_checks()
     unowned_checks()
     page_checks()
     tls_checks()

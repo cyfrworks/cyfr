@@ -164,7 +164,7 @@ function shown({ file, unset = false, ready = false, keyed = false, shared, me =
     "program.status": { status: { program: "claude-code", revision: 1, installs: false, updates: true, is: "available", account: { is: "signed_in" } } },
     "entry.inspect": { entry: { described: { manifest: { needs: { key: { hosts: ["api.example.com"] } } } }, changes: {} } },
     "vault.list": { entries: { entries: keyed ? [{ entry: "ent_01a09fee-045b-770b-b745-a62792bb8790", name: "Model", kind: "api_key", state: "live", hosts: ["api.example.com"], revision: 1, disclosable: false }] : [], more: false } },
-    "share.list": { shares: { offered: shared === undefined ? [] : [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio", kind: "api_key", hosts: [shared], owner: "usr_mira" }], given: [] } },
+    "share.list": { shares: { yours: [], more: false, offered: shared === undefined ? [] : [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio", kind: "api_key", hosts: [shared], owner: "usr_mira" }], given: [] } },
   });
   const appearance = new Appearance(kernel.as);
   const went: Place[] = [];

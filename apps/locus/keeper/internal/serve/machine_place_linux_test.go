@@ -6,23 +6,27 @@ package serve
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/home"
+	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
 // A person's VM and the places that name it: a VM no place names is never
 // booted, and one whose places went while it booted and failed leaves
 // nothing behind, no charge and no VM in no map.
 
-// @Fable3's (4742 fail 4): a measure boots the person's VM for a place of
-// theirs, the place is dropped as it boots, and the boot fails.
+// A measure boots the person's VM for a place of theirs, the place is dropped
+// as it boots, and the boot fails.
 func TestAPlaceDroppedWhileAMeasureBootsLeavesNothingWhenTheBootFails(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -53,8 +57,8 @@ func TestAPlaceDroppedWhileAMeasureBootsLeavesNothingWhenTheBootFails(t *testing
 	}
 }
 
-// @Fable3's (4742 fail 4): a measure found the person's VM held by a place,
-// and the place's drop came before its boot.
+// A measure found the person's VM held by a place, and the place's drop came
+// before its boot.
 func TestAMeasureBootsNoVMItsPlacesDropLetGo(t *testing.T) {
 	idleFor(t, 0)
 	k := newVMKeeper(t)
@@ -87,11 +91,10 @@ func (k *vmKeeper) scratchReq(id, place string) *protocol.Request {
 }
 
 // A program with no kept folder runs in its person's VM like any other
-// session (ruling 1 of 4748). A person whose programs are all scratch has
-// no disk: their first session makes its record and its image, as a home's
-// first make does, with no home; the VM boots with it, and the guest is
-// sent a scratch spawn, with no home made, which its keeper runs in its own
-// pool on its own tmpfs.
+// session. A person whose programs are all scratch has no disk: their first
+// session makes its record and its image, as a home's first make does, with no
+// home; the VM boots with it, and the guest is sent a scratch spawn, with no
+// home made, which its keeper runs in its own pool on its own tmpfs.
 func TestAScratchSessionRunsInItsPersonsVMOnADiskMadeForIt(t *testing.T) {
 	if _, err := os.Stat(home.Mke2fs); err != nil {
 		t.Skipf("this host has no %s for the person's image: %v", home.Mke2fs, err)
@@ -162,8 +165,7 @@ func TestAScratchSessionsPlaceNeedsNoSecondVM(t *testing.T) {
 }
 
 // A scratch program's place is a start in its person's VM, so it needs the
-// VM's own room beside its allowance where the VM is not yet admitted; the
-// reviewer's test (4742 fail 1), inverted by ruling 1's shape (a): a pool
+// VM's own room beside its allowance where the VM is not yet admitted: a pool
 // smaller than both holds no start that boots a VM.
 func TestAPlaceOfAScratchSessionNeedsItsVMsRoom(t *testing.T) {
 	k := newVMKeeper(t)
@@ -177,10 +179,9 @@ func TestAPlaceOfAScratchSessionNeedsItsVMsRoom(t *testing.T) {
 	}
 }
 
-// A disk that has never held a kept home goes with its VM (ruled #5908):
-// a scratch-only person's first session makes it, marked so, and at its
-// VM's release its image, record and uid are retired; their next first
-// session makes it again.
+// A disk that has never held a kept home goes with its VM: a scratch-only
+// person's first session makes it, marked so, and at its VM's release its
+// image, record and uid are retired; their next first session makes it again.
 func TestAScratchOnlyPersonsDiskGoesWithItsVM(t *testing.T) {
 	if _, err := os.Stat(home.Mke2fs); err != nil {
 		t.Skipf("this host has no %s for the person's image: %v", home.Mke2fs, err)
@@ -392,5 +393,26 @@ func TestAStartItsVMHasNoRoomForIsRefusedForRoomWithWhatHoldsTheVM(t *testing.T)
 				t.Fatalf("the refusal for room held %s, want the guest's %s", got, want)
 			}
 		})
+	}
+}
+
+// A VM is told of the operator's private hosts as its kernel's command line names
+// them, and of as many as that takes where there are more, each whole.
+func TestAVMIsToldOfAsManyPrivateHostsAsItsCommandLineTakes(t *testing.T) {
+	log := &lockedLog{}
+	s := &server{log: logx.NewWriter(log, "cyfr-locus", false)}
+	if got := s.privateHosts([]string{"192.168.1.20", "10.9.0.0/16"}); got != "192.168.1.20,10.9.0.0/16" || s.privateHosts(nil) != "" {
+		t.Fatalf("two private hosts are told as %q, none as %q", got, s.privateHosts(nil))
+	}
+	hosts := make([]string, 200)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("192.168.%d.%d", i, 200-i)
+	}
+	told := strings.Split(s.privateHosts(hosts), ",")
+	if len(told) < 60 || !slices.Equal(told, hosts[:len(told)]) || len(strings.Join(hosts[:len(told)+1], ",")) <= vm.MaxPrivateBytes {
+		t.Fatalf("of 200 private hosts %d are told: %v", len(told), told)
+	}
+	if said := log.lines(fmt.Sprintf("the first %d of the 200 addresses that CYFR_PRIVATE_EGRESS_TARGETS names: not %s,", len(told), hosts[len(told)])); len(said) != 1 {
+		t.Fatalf("the log says %q", log.lines(""))
 	}
 }

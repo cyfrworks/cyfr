@@ -13,13 +13,11 @@ use std::time::{Duration, Instant};
 use ed25519_dalek::{Verifier as _, VerifyingKey};
 use prism_host::app::NAME;
 use prism_host::keys::{HolderError, PublicKey, SignInRequest, Unattended};
-use prism_host::links::AttemptId;
 use prism_host::lock::DeviceState;
-use prism_host::outside::{SystemClock, SystemDraw};
+use prism_host::outside::SystemClock;
 use prism_host::prima::device::came::{Came, READS};
 use prism_host::prima::identity::grammar::{Address, Home};
 use prism_host::prima::identity::sign_in::{Purpose, Request};
-use prism_host::signin::Attempt;
 use prism_platform::Platform;
 
 /// How long anything a proof waits for may take.
@@ -109,13 +107,6 @@ fn sign_in_request() -> SignInRequest {
     };
     let came = Came::to(&home, None, READS).unwrap();
     SignInRequest::of(request, &home, came).unwrap()
-}
-
-pub fn attempt() -> Attempt {
-    Attempt {
-        id: AttemptId::draw(&SystemDraw),
-        expires_at: 600_000,
-    }
 }
 
 /// The computer, with its person signed in at the screen.

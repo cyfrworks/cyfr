@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::authority::StandingKind;
 use crate::called::quoted;
+use crate::cards::Chain;
 use crate::ops::system::{AnsweredOn, Verdict};
 
 pub(crate) type Kept<T> = Result<T, StoreError>;
@@ -228,22 +229,27 @@ pub(crate) struct SessionRow {
     pub(crate) device: Option<Digest>,
     pub(crate) opened_at: u64,
     pub(crate) expires_at: u64,
+    /// On a computer that isn't its person's: when it is over though a page of it is
+    /// open. Until then it goes on with that.
+    pub(crate) at_latest: Option<u64>,
     pub(crate) ended: bool,
 }
 
-/// What a person calls by: a device of theirs, whichever session it is in, or
-/// one session of a browser's that no device unlocked.
+/// Where a person is: on a device of theirs, whichever session it is in, in one session
+/// of a browser's that no device unlocked, or in a chat, by its standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Through {
     Device(Digest),
     Session(SessionId),
+    Chat(StandingId),
 }
 
 impl Through {
     pub(crate) fn parse(kept: &str) -> Option<Self> {
         let session = || SessionId::parse(kept).ok().map(Self::Session);
+        let chat = || StandingId::parse(kept).ok().map(Self::Chat);
         let device = Digest::parse(kept).ok().map(Self::Device);
-        device.or_else(session)
+        device.or_else(session).or_else(chat)
     }
 }
 
@@ -252,60 +258,51 @@ impl fmt::Display for Through {
         match self {
             Self::Device(kid) => kid.fmt(f),
             Self::Session(id) => id.fmt(f),
+            Self::Chat(id) => id.fmt(f),
         }
+    }
+}
+
+impl SessionRow {
+    /// What its person calls by in it.
+    pub(crate) fn through(&self) -> Through {
+        self.device
+            .map_or(Through::Session(self.id), Through::Device)
     }
 }
 
 /// Where a device stands with its person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeviceState {
-    /// It asked to be let in, and waits for its person.
-    Waiting,
     Admitted,
+    /// A declared restore put it out, until its person lets it back in or removes it.
+    Suspended,
+    /// Its person removed it, or what it stood on ended.
     Removed,
 }
 
-/// One device of one person, by the id of its key.
+/// One device that was let in here, by the id of its key.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DeviceRow {
     pub(crate) kid: Digest,
+    /// Its public key, of which that is the digest.
+    pub(crate) key: [u8; 32],
     pub(crate) person: PersonId,
     /// What its person knows it by: what it called itself as they let it in.
     pub(crate) name: String,
     /// What it calls itself since, where that is another name.
     pub(crate) calls_itself: Option<String>,
-    /// The certificate the home issued it. None until it is let in.
+    /// The certificate the home issued it last. None while it is not let in.
     pub(crate) certificate: Option<String>,
-    /// The account key that let it in, or had until a restore put it out.
-    pub(crate) signer: Option<Digest>,
+    /// The passkey that let it in last.
+    pub(crate) signer: Digest,
     pub(crate) state: DeviceState,
-    /// Whether a declared restore put it out and it waits for its person since:
-    /// until they let it back in, with their passkey alone, or remove it.
-    pub(crate) suspended: bool,
+    /// Since when it stands so.
     pub(crate) at: u64,
     /// When it was last here, as far as the home wrote that down: as it was let
     /// in, connected, got another certificate, opened a window or was last
     /// connected. A device that is connected is here now, whatever this says.
     pub(crate) here_at: u64,
-    /// What it ended by, where that is known and it is let in no more.
-    pub(crate) ended_by: Option<EndedBy>,
-}
-
-/// What a device ended by.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum EndedBy {
-    /// Its person removed it, there.
-    Person(AnsweredOn),
-    /// Its own key, or the passkey that had let it in, is gone from their account.
-    Key,
-}
-
-impl DeviceRow {
-    /// Whether its person removed it, or it ended, and no restore suspended it.
-    pub(crate) fn is_out(&self) -> bool {
-        self.state == DeviceState::Removed && !self.suspended
-    }
 }
 
 /// The home's setup token, as it is kept: its digest alone.
@@ -332,15 +329,8 @@ pub(crate) struct NamedRow {
 pub(crate) struct LinkPeerRow {
     pub(crate) key: PeerKey,
     pub(crate) person: PersonId,
-    /// The device that said hello through it. None for one a browser alone
-    /// came through.
-    pub(crate) device: Option<Digest>,
-    /// Whether a declared restore suspended it, with its device.
-    pub(crate) suspended: bool,
-    /// Whether the computer whose installation it is was let in here, under this key
-    /// of its or another, and its person has not sent it away since
-    /// (`devices::end_places`).
-    pub(crate) was_let_in: bool,
+    /// The device that was let in through it last.
+    pub(crate) device: Digest,
     pub(crate) at: u64,
 }
 
@@ -630,6 +620,73 @@ pub(crate) enum CardState {
     Withdrawn,
 }
 
+/// A version whose code asks a line, or started what does, as the line's card keeps
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Asking {
+    pub(crate) manifest: Digest,
+    /// The tool it is, as it stands now (`cards::Code`).
+    pub(crate) tool: Option<Digest>,
+}
+
+impl Asking {
+    pub(crate) fn of(chain: &Chain) -> Vec<Self> {
+        let links = chain.links().iter();
+        links
+            .map(|link| Self {
+                manifest: link.code.manifest,
+                tool: link.code.tool,
+            })
+            .collect()
+    }
+}
+
+/// Whom something is always allowed: a tool, or one tool after another where each
+/// started the next. This is the one rule for whom an answer for good covers, and
+/// whoever looks one up, gives one, or takes one back goes by it.
+///
+/// It covers the very tools it was given to, in their order: what a tool may by
+/// itself it may not for another that started it, nor the other way round. A tool
+/// that starts itself is one tool. And nothing is always allowed where any of them is
+/// a version that nobody chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Grantee(Vec<Digest>);
+
+impl Grantee {
+    /// Of these tools, each started by the one before it.
+    pub(crate) fn of(tools: impl IntoIterator<Item = Option<Digest>>) -> Option<Self> {
+        let mut tools: Vec<_> = tools.into_iter().collect::<Option<_>>()?;
+        tools.dedup();
+        (!tools.is_empty()).then_some(Self(tools))
+    }
+
+    /// One that nothing else started, or what a signature gave something
+    /// (`cards::Defined::caller`).
+    pub(crate) fn one(tool: Digest) -> Self {
+        Self(vec![tool])
+    }
+
+    pub(crate) fn tools(&self) -> &[Digest] {
+        &self.0
+    }
+
+    /// As its row names it, in which each tool stands whole.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let tools = text.split(' ').map(|it| Digest::parse(it).ok());
+        Self::of(tools)
+    }
+}
+
+impl fmt::Display for Grantee {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (at, tool) in self.0.iter().enumerate() {
+            let before = if at == 0 { "" } else { " " };
+            write!(f, "{before}{tool}")?;
+        }
+        Ok(())
+    }
+}
+
 /// One card.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CardRow {
@@ -643,10 +700,9 @@ pub(crate) struct CardRow {
     pub(crate) number: Option<u64>,
     /// Of exactly what is asked.
     pub(crate) digest: Digest,
-    /// The code that asks a line, and the tool it is, which a standing answer
-    /// to it names (`cards::Code`).
-    pub(crate) manifest: Option<Digest>,
-    pub(crate) tool: Option<Digest>,
+    /// The code that asks a line, after all that it was started by
+    /// (`cards::Chain`). Nothing for any other card.
+    pub(crate) code: Vec<Asking>,
     pub(crate) line: Option<String>,
     /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
@@ -676,9 +732,32 @@ pub(crate) struct CardRow {
     pub(crate) put_away: Vec<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,
+    /// The device, the session or the chat that answered it.
+    pub(crate) answered_through: Option<Through>,
+    /// The key that signed it: a passkey of theirs, or a device's.
+    pub(crate) signed_by: Option<Digest>,
 }
 
 impl CardRow {
+    /// Whom what it asks is always allowed once its person says so, and by whose
+    /// answers it is allowed already. None for what nobody can always be allowed.
+    pub(crate) fn grantee(&self) -> Option<Grantee> {
+        Grantee::of(self.code.iter().map(|it| it.tool))
+    }
+
+    /// Whether the very code of `chain` asked it, whichever tool each was then.
+    pub(crate) fn is_by(&self, chain: &Chain) -> bool {
+        let asked = self.code.iter().map(|it| it.manifest);
+        asked.eq(chain.links().iter().map(|it| it.code.manifest))
+    }
+
+    /// Where its person allowed once what it asks, if they did. What they signed for is of
+    /// no place: it goes by the key that signed it.
+    pub(crate) fn allowed_once_at(&self) -> Option<Through> {
+        let is_once = self.verdict == Some(Verdict::AllowOnce);
+        self.answered_through.filter(|_| is_once)
+    }
+
     /// Whether what it asks may still come to be done by it at `now`: it waits
     /// for its person, or has their signature, which nothing has used.
     pub(crate) fn goes_on(&self, now: u64) -> bool {
@@ -722,9 +801,8 @@ pub(crate) struct AnswerRow {
     /// What its person names it by to take it back.
     pub(crate) id: String,
     pub(crate) athanor: AthanorId,
-    /// The tool that asks (`cards::Code`), or what a tool server or a program
-    /// is told by (`Defined::caller`). None for an answer to any caller.
-    pub(crate) caller: Option<Digest>,
+    /// None for an answer to any caller.
+    pub(crate) caller: Option<Grantee>,
     /// Exactly what it answers: the line as its card kept it.
     pub(crate) line: String,
     /// Which of the lines it is.

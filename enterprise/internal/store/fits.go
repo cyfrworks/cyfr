@@ -310,7 +310,11 @@ func fits(file *os.File, left bool) (isNew bool, err error) {
 }
 
 // reads fails unless a copy of the file, with these beside it, is of this layout.
-func reads(file *os.File, beside []string) error {
+func reads(file *os.File, beside []string) error { return looks(file, beside, isOfThis) }
+
+// looks has the question asked of a copy of the file, with these beside it: nothing of the
+// file, nor of what is beside it, is changed by that.
+func looks(file *os.File, beside []string, asks func(*sql.DB) error) error {
 	path := file.Name()
 	return aside(path, func(copied string) error {
 		if err := copies(io.NewSectionReader(file, 0, 1<<62), copied); err != nil {
@@ -332,8 +336,96 @@ func reads(file *os.File, beside []string) error {
 		if err != nil {
 			return err
 		}
-		return errors.Join(isOfThis(db), db.Close())
+		return errors.Join(asks(db), db.Close())
 	})
+}
+
+// Owners is whose the homes are of which something may be kept here, by what hostd.db has
+// written down. Of a home that is in none of these it has nothing.
+type Owners struct {
+	// Ours are this node's own, which nothing but a step of this node makes another's.
+	Ours []string
+	// Theirs are another node's, whether or not anything of them is here: this node stands by
+	// for it or awaits it, its programs are here by that node's word, or it went from here and
+	// has not come back.
+	Theirs []string
+	// Open are those with a row here that may be another node's by now, each with why.
+	Open map[string]string
+}
+
+// ErrBefore is of a hostd.db that is not the one that was left here (runs): what it has
+// written down was so before.
+var ErrBefore = errors.New("hostd.db was put back, or hostd.run beside it is lost")
+
+// OwnersIn is what the hostd.db at the path has written down, which whoever asks has idle
+// (Idle), of this node by its id. Its error is one that says nothing of now: it is damaged or
+// gone, or ErrBefore.
+func OwnersIn(path, node string) (is Owners, err error) {
+	said, err := numbersAt(numbersOf(path))
+	if err != nil {
+		return Owners{}, err
+	}
+	path, err = destination(path)
+	if err != nil {
+		return Owners{}, err
+	}
+	file, err := openRegular(path, os.O_RDONLY, nil)
+	if err != nil {
+		return Owners{}, err
+	}
+	defer file.Close()
+	number, _, err := numbered(file, said)
+	if err != nil {
+		return Owners{}, err
+	}
+	with := beside
+	if number == "" {
+		with = nil // What is beside it is of another.
+	}
+	is.Open = map[string]string{}
+	err = looks(file, with, func(db *sql.DB) error {
+		if err := isOfThis(db); err != nil {
+			return err
+		}
+		if number == "" {
+			return ErrBefore
+		}
+		rows, err := db.Query("SELECT id, state, "+theirs+`, EXISTS (SELECT 1 FROM standbys WHERE home_id = homes.id AND standbys.state NOT IN ('taken', 'cleared')) FROM homes
+			UNION SELECT home_id, '', 1, 0 FROM credentials WHERE node_id = ?1 AND home_id NOT IN (SELECT id FROM homes)
+			UNION SELECT home_id, '', 1, 0 FROM (SELECT home_id, had, max(started_at) FROM (
+				SELECT home_id, from_node AS had, started_at FROM transfers WHERE state = 'done'
+				UNION ALL SELECT home_id, primary_node, started_at FROM standbys WHERE state = 'taken') GROUP BY home_id)
+				WHERE had = ?1 AND home_id NOT IN (SELECT id FROM homes)
+			ORDER BY 1`, node)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var state State
+			var isTheirs, standsBy bool
+			if err := rows.Scan(&id, &state, &isTheirs, &standsBy); err != nil {
+				return err
+			}
+			switch why := (map[State]string{Moving: "it is on its way from one node to another", Removed: "it is removed, and something of it is still here",
+				Barred: "it is barred, as one is that turned out to be another node's", Standby: "this node is taking it over"})[state]; {
+			case isTheirs:
+				is.Theirs = append(is.Theirs, id)
+			case why != "":
+				is.Open[id] = why
+			case standsBy:
+				is.Open[id] = "another node stands by for it, and may have taken it over"
+			default:
+				is.Ours = append(is.Ours, id)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return Owners{}, err
+	}
+	return is, nil
 }
 
 // isOfThis is an error unless the database is of this layout: it says so, and

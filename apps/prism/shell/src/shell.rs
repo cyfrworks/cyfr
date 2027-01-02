@@ -18,20 +18,19 @@ use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
 use prism_host::kept::{Kept, Unread};
 use prism_host::keys::Presence;
-use prism_host::links::Sessions;
+use prism_host::links::{RELEASES, Sessions};
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
-use prism_host::passkeys::{Ask, Passkeys};
+use prism_host::passkeys::{Ask, Make, Passkeys};
 use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::sight::Closes;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Account, SignIn};
+use prism_host::signin::SignIn;
 use prism_host::store::Store;
 use prism_host::system::page::Seen;
 use prism_host::transport::{Program, Telling, Transport as _};
-use prism_host::update::PAGE as RELEASES;
 use prism_net::{Dial, Network};
 use prism_platform::Platform;
 use semver::Version;
@@ -190,7 +189,6 @@ impl Shell {
         clock: Arc<dyn Clock>,
         platform: Platform,
         store: Store<OnDisk>,
-        account: Option<Account>,
     ) -> Self {
         let Platform {
             holder,
@@ -210,7 +208,7 @@ impl Shell {
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
         let passkeys = prism_platform::passkeys(directory.home().host());
-        let sign_in = SignIn::new(holder, directory.clone(), account);
+        let sign_in = SignIn::new(holder, directory.clone());
         let sign_in = sign_in.with_passkeys(passkeys.is_some());
         let runtime = tauri::async_runtime::handle().inner().clone();
         let dial = Dial {
@@ -298,15 +296,32 @@ impl Shell {
 
     /// Has the system ask for a passkey, and says what came.
     fn asks(&self, ask: Ask) {
-        let Some(passkeys) = self.passkeys.clone() else {
-            return;
-        };
-        let app = self.app.clone();
-        let opened = tauri::async_runtime::spawn(async move {
+        self.opens_for_passkeys(move |app, passkeys| async move {
             let came = passkeys.ask(&ask).await;
             app.state::<Self>()
                 .with(|homes, now| homes.given(&ask.challenge, came, now));
         });
+    }
+
+    /// The same where it has its person make one.
+    fn makes(&self, make: Make) {
+        self.opens_for_passkeys(move |app, passkeys| async move {
+            let came = passkeys.make(&make).await;
+            app.state::<Self>()
+                .with(|homes, now| homes.made(&make.challenge, came, now));
+        });
+    }
+
+    /// The system's window is open for as long as this goes on. Nothing is asked where
+    /// it has none.
+    fn opens_for_passkeys<Goes>(&self, opens: impl FnOnce(AppHandle, Arc<dyn Passkeys>) -> Goes)
+    where
+        Goes: Future<Output = ()> + Send + 'static,
+    {
+        let Some(passkeys) = self.passkeys.clone() else {
+            return;
+        };
+        let opened = tauri::async_runtime::spawn(opens(self.app.clone(), passkeys));
         self.holds(Some(Session {
             opened,
             address: None,
@@ -585,14 +600,20 @@ impl Shell {
                 let there = self.store.keep(&kept);
                 self.with(|homes, now| homes.was_kept(there, now));
             }
+            Act::Find => {
+                let found = self.store.reads();
+                self.with(|homes, now| homes.found(found, now));
+            }
             Act::Open(address) => open::address(self, &address.0),
             Act::Ask(ask) => self.asks(ask),
+            Act::Make(make) => self.makes(make),
+            Act::Asks { number, question } => self.network.asks_accounts(number, question),
+            Act::CopySecret { page, text } => copy::secret(self, page, text),
             Act::Unask => self.holds(None),
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),
             Act::Licences => open::licences(self),
             Act::Read(account) => self.network.read(&account),
-            Act::Append(account, entry) => self.network.append(&account, &entry),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),

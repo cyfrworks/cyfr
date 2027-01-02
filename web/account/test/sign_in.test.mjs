@@ -7,7 +7,7 @@ import {describe, test} from "node:test"
 
 import {b64, unb64} from "../src/encoding.js"
 import {identifierForUserId, userId} from "../src/identity.js"
-import {answer, digest, fragment, parseFragment, readRequest} from "../src/sign_in.js"
+import {answer, digest, fragment, isText, parseFragment, readRequest} from "../src/sign_in.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/sign_in.json", import.meta.url), "utf8"))
 
@@ -38,6 +38,11 @@ describe("sign_in.json", () => {
     }
   })
 
+  test("takes as text what a person who reads it sees as it is written", () => {
+    for (const text of vectors.shown.shown) assert.equal(isText(text), true, JSON.stringify(text))
+    for (const text of vectors.shown.not_shown) assert.equal(isText(text), false, JSON.stringify(text))
+  })
+
   test("composes each answer the page makes from its assertion, and its fragment", async () => {
     let composed = 0
     for (const [name, v] of passkeyAnswers) {
@@ -55,7 +60,7 @@ describe("sign_in.json", () => {
       assert.equal(fragment(made), vectors.fragments.answers[name], name)
       composed++
     }
-    assert.equal(composed, 18)
+    assert.equal(composed, 24)
   })
 
   test("parses every answer's fragment back to the answer", () => {

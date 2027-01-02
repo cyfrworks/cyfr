@@ -125,9 +125,9 @@
     ]}
   ],
   "kernel_only": {
-    "operations": ["channel.update", "pairing.refuse", "session.end", "session.lock", "session.unlock", "session.whose", "system.answers", "system.card", "system.forget", "system.settle", "vault.intake"],
+    "operations": ["channel.update", "session.end", "session.lock", "session.unlock", "session.whose", "system.answers", "system.card", "system.forget", "system.settle", "vault.intake"],
     "streams": ["session.changes", "system.cards"],
-    "admitting": {"families": ["channel", "door", "invitation", "pairing"], "verbs": ["create", "expect", "pair"]}
+    "admitting": {"families": ["channel", "door", "invitation", "pairing"], "verbs": ["allow", "create", "expect", "pair"]}
   },
   "machines": {
     "standing": {

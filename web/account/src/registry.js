@@ -134,6 +134,13 @@ export function refusal(bytes) {
   return REFUSALS[first.code]
 }
 
+/** Whether the answer `bytes`, one that something was done, is that `request` was: it says again which version is accepted, or which name whose account has. */
+export function isDone(bytes, {operation, identifier, body}) {
+  const answer = parse(bytes)
+  const said = (name, value) => isObject(answer) && Object.hasOwn(answer, name) && answer[name] === value
+  return Object.entries(body).every(([name, value]) => said(name, value)) && (operation !== "handle.claim" || said("identifier", identifier))
+}
+
 /**
  * Read the registry's answer for the one name `identifier` holds, asked of
  * `registry`: as `handleAnswer`, an answer for another account refused.

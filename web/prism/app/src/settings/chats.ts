@@ -5,11 +5,13 @@
 
 import { el } from "../dom.ts";
 import type { Channel } from "../gen/channel.ts";
+import { ANOTHER_CHAT } from "../../../shared/src/called.ts";
+import { channelPlatform } from "../../../shared/src/gen/words.ts";
 import { type Ground, type Listing, type Page, asks, part, pill, row, when } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
 
 /** What each chat app is called. */
-const CHATS = { telegram: "Telegram", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp", external: "Another chat app" } as const satisfies Record<Channel["platform"], string>;
+const CHATS = { ...channelPlatform, external: ANOTHER_CHAT } as const satisfies Record<Channel["platform"], string>;
 /** How a chat stands, in words. */
 const STATES = { active: "Active", suspended: "Suspended", revoked: "Disconnected" } as const satisfies Record<Channel["state"], string>;
 /** Why a chat does not reach its Aqua, in words. */

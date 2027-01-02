@@ -20,11 +20,12 @@ use crate::authority::{self, CallerKind, Machine, StandingKind};
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Confirmed};
 use crate::channels;
+use crate::deck;
 use crate::entropy;
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::gate::{Basis, Found, NOBODY};
 use crate::live::{Live, whose};
-use crate::rows::{Carried, ChannelRow, EntryRow, EntryState, StandingRow, StandingState};
+use crate::rows::{Carried, ChannelRow, EntryRow, EntryState, StandingRow, StandingState, Through};
 use crate::tables::Rows;
 
 /// Why a standing is suspended, by the words `contracts/authority.json`
@@ -334,7 +335,8 @@ pub(crate) fn next(
 
 /// Moves the standing of `row` as `turn` says, in the commit that asks for
 /// it: whatever was admitted by it enters nothing afterwards, and what it
-/// started or opened ends.
+/// started or opened ends. So does what was allowed once in a chat that acts no more,
+/// where nobody did it yet.
 pub(crate) fn change(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -357,6 +359,9 @@ pub(crate) fn change(
     row.state = state;
     row.rev += 1;
     rows.set_standing(&row)?;
+    if !matches!(turn, Turn::GiveBack(_)) {
+        deck::lapse_at(&rows, row.athanor, Through::Chat(row.id))?;
+    }
     let moved = Moved {
         person,
         athanor: row.athanor,

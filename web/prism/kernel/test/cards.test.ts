@@ -179,12 +179,12 @@ test("a card to write a file shows what is written as the letters it has, all of
   assert.match(dialog.textContent, /What is written is a picture of 640 by 480 pixels\. It isn't shown here\./);
 });
 
-test("news says when it came by its reader's own clock, as it says until when it can be answered", () => {
+test("news says when it came by its reader's own clock, and not until when it can be answered, since it asks nothing", () => {
   const { layer, dialog } = layered();
   const asked_at = Date.UTC(2027, 0, 1, 8, 51, 53);
-  layer.take({ ...checklist, asked_at });
+  layer.take({ ...checklist, asked_at, deadline: Date.now() + 30 * 86_400_000 });
   assert.deepEqual(dialog.querySelectorAll("dl")[0]?.elements.slice(-2).map((made) => made.textContent), ["At", new Date(asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })]);
-  assert.doesNotMatch(dialog.textContent, /UTC/);
+  assert.doesNotMatch(dialog.textContent, /UTC|answered/);
 });
 
 test("the key that removes a device says which, by a name that is one name there whatever it is, and no longer than a key", () => {
@@ -272,6 +272,24 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
 const parts = (dialog: FakeElement) =>
   dialog.elements.filter(({ tagName }) => tagName !== "dl" && tagName !== "div").map((made) => [made.tagName, made.getAttribute("class"), made.textContent]);
 
+test("a card says which facts CYFR did not check, and has what nobody has to judge behind Details", () => {
+  const { layer, dialog } = layered();
+  const facts = [
+    { label: "Credential", value: "OpenAI", untrusted: false },
+    { label: "Path", value: "/v1/responses", untrusted: true },
+    { label: "Sent as", value: "authorization: Bearer {}", untrusted: false, aside: true },
+  ];
+  layer.take({ ...line, facts });
+  const said = (within: FakeElement) => within.querySelectorAll("dt, dd").map((made) => made.textContent);
+  const [open, shut] = dialog.querySelectorAll("dl") as [FakeElement, FakeElement];
+  assert.deepEqual([said(open), said(shut)], [["Credential", "OpenAI", "Path (not checked by CYFR)", "/v1/responses"], ["Sent as", "authorization: Bearer {}"]]);
+  const [more] = dialog.querySelectorAll("details");
+  assert.deepEqual([more?.querySelector("summary")?.textContent, more?.getAttribute("open")], ["Details", null]);
+  // A card with nothing of that kind has no such line.
+  layer.take({ ...line, revision: 2, facts: facts.slice(0, 2) });
+  assert.equal(dialog.querySelectorAll("details").length, 0);
+});
+
 test("each of the four kinds is shown as what it is, with its own answers and no markup", async () => {
   const { layer, dialog, button, home, document, wait } = layered();
   const settled = async (verdict: string, card: Card) => {
@@ -297,6 +315,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   assert.deepEqual(parts(dialog), [
     ["h2", null, "Send an email"],
     ["p", null, "Tell Sam the build is green"],
+    ["h3", null, "The request in full (not checked by CYFR)"],
     ["pre", "untrusted", ask.payload],
   ]);
   assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [ask.payload]);

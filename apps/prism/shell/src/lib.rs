@@ -101,15 +101,8 @@ pub fn run() {
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
             let (store, kept) = Store::open(OnDisk(folder));
-            let account = kept.as_ref().ok().and_then(|kept| kept.account.clone());
             rest::begin(app.handle())?;
-            app.manage(Shell::new(
-                app.handle().clone(),
-                clock,
-                platform,
-                store,
-                account,
-            ));
+            app.manage(Shell::new(app.handle().clone(), clock, platform, store));
             notice::begin(app.handle());
             #[cfg(windows)]
             windows::hears_the_front(app.handle());
@@ -137,7 +130,7 @@ pub fn run() {
         RunEvent::Exit if app.state::<Shell>().gives_way() => {
             #[cfg(target_os = "linux")]
             replaced::begins(app);
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "macos")]
             update::begins();
         }
         #[cfg(target_os = "macos")]

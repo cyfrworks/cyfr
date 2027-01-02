@@ -65,7 +65,7 @@
 #
 # Evidence goes under DIR (default a fresh
 # ${TMPDIR:-/tmp}/<run prefix>cyfr-evidence.install-screen.XXXXXX, printed,
-# which scripts/janitor.sh removes a week later, its rule 5), the guest's in
+# which scripts/janitor.sh removes a week later, its rule 4), the guest's in
 # clean/. The run's scratch directory, <run prefix>install-screen.XXXXXX under
 # ${TMPDIR:-/tmp}, holds the guest's SSH key and password and its people's
 # keys: the teardown removes it, and scripts/janitor.sh's rule 1 removes a

@@ -7,7 +7,7 @@
 use prima::json::{self, Members, Unreadable, Value};
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
-use zeroize::{Zeroize as _, Zeroizing};
+use zeroize::{Zeroize as _, ZeroizeOnDrop, Zeroizing};
 
 /// A document that is none of its seam's: the member at fault, and never
 /// what it holds.
@@ -131,9 +131,32 @@ fn wipe(value: Value) {
 }
 
 /// Text that is carried and never printed: a frame, an address with an
-/// attempt in it, or what a person wrote.
+/// attempt in it, a link that lets somebody in, or what a person wrote. Each copy
+/// is overwritten as it is let go of.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Text(pub String);
+
+impl std::ops::Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for Text {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Text {}
+
+impl Serialize for Text {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self)
+    }
+}
 
 /// How long it is and never what it says.
 impl std::fmt::Debug for Text {
@@ -193,7 +216,8 @@ mod tests {
 
     #[test]
     fn what_is_carried_on_is_overwritten_as_it_goes() {
-        fn is_overwritten<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        fn is_overwritten<T: ZeroizeOnDrop>(_: &T) {}
+        is_overwritten(&Text("t0ken".into()));
         let raw = Raw::parse(r#"{"token": "t0ken"}"#).unwrap();
         is_overwritten(&raw.0);
         is_overwritten(&Raw::of(&raw.value()).0);

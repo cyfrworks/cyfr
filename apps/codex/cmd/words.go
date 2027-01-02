@@ -63,7 +63,7 @@ WHAT IT DOES
 It stops CYFR, restores every part and starts CYFR again; with --no-start, CYFR stays stopped. If it refuses, nothing in the folder has changed. If it fails or is interrupted after it began to replace, CYFR cannot start until you run the same 'cyfr restore <backup>' again, which starts from the beginning.
 
 AFTERWARDS
-The people of the backup are back with everything of theirs, and everyone is signed out. Shared credentials and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. Credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person presses Use again for their own, under Settings → Security. Someone you removed after the backup was made can sign in again until an administrator removes them again.
+The people of the backup are back with everything of theirs, and everyone is signed out. Shares and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. The ` + restoreSuspends + `. ` + restoreAdmits + `, until an administrator removes them again. ` + restoredPrograms + `
 
 The private link stays as it is now if you made a new one with 'cyfr access link rotate' after the backup.
 
@@ -120,7 +120,7 @@ func proxyTrustLimit(publish string) string {
 // setupLinkLong is what `cyfr setup-link` says of itself.
 const setupLinkLong = `Make a new setup link for the CYFR in CYFR's folder, ~/cyfr or the full path that CYFR_FOLDER names, and print it once.
 
-Whoever opens it signs in with their account and becomes an administrator of this CYFR. So it is also the way back in if no administrator is left. The setup link before it stops working.
+Anyone who opens it signs in with their account and becomes an administrator of this CYFR. So it is also the way back in if no administrator is left. The setup link before it stops working.
 
 It opens in a browser on this computer and at CYFR's address if it has one. With the private link on, it also opens in the CYFR app on any computer (good for an hour). The way you chose is printed first. It works once and is not saved anywhere.
 
@@ -140,7 +140,7 @@ const (
 `
 	linkRotateHow = `  rotate  gives CYFR a new link, and the old one stops working. Use it if someone else may have a backup or the .env of this CYFR. Every computer that is let in stays let in. The ones that are connected are told the new link. One that is off or locked is not: it says how many need the link by hand. CYFR's addresses for a browser stay, and so do the sign-ins there
 `
-	linkExpectHow = `  expect [name]  prints the link for a new computer of a member who has no other computer to let it in with. For ten minutes that computer can ask to be let in. Only the member can let it in, on that computer, with their passkey. Leave the name out if there is only one member
+	linkExpectHow = `  expect [name]  prints the link for a new computer of a member who cannot open this CYFR anywhere to add it themselves. For ten minutes that computer can ask to be let in. Only the member can let it in, on that computer, with their passkey. Leave the name out if there is only one member
 `
 	linkRelayHow = `  relay <relay>  sends the link through your own relay, such as relay.example.com, which runs Tailscale's derper with a certificate that computers trust. If it is in your own network, the CYFR app reaches CYFR only from there, and the link also gives its address, as in derp.lan@10.0.0.5. 'cyfr access link relay tailscale' goes back to Tailscale's. This changes the link, and computers are told of it as with rotate
 `

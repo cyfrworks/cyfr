@@ -542,6 +542,11 @@ fn of_operations() -> Vec<Planted> {
             "done_unless names a boolean that its answer always has",
         ),
         (
+            "a write that gives room",
+            vec![op("gives_room", json!(true))],
+            "gives_room is for a destructive operation that takes no authority away",
+        ),
+        (
             "an unrecorded write",
             vec![op("recorded", json!(false)), op("replay", json!("never"))],
             UNRECORDED,
@@ -1181,7 +1186,6 @@ fn what_the_kernel_alone_sends_is_declared_so() {
         ("pairing", "pairing.create"),
         ("pairing", "pairing.pair"),
         ("invitation", "invitation.create"),
-        ("pairing", "pairing.refuse"),
         ("session", "session.end"),
         ("session", "session.lock"),
         ("session", "session.revoke"),

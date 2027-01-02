@@ -23,14 +23,15 @@ pub mod authority;
 mod called;
 pub mod cards;
 mod channels;
+mod clock;
 mod consumers;
 mod custody;
 mod deck;
-pub mod device;
 mod devices;
 mod door;
 mod entropy;
 mod events;
+pub mod fair;
 mod flow;
 mod follow;
 mod gate;
@@ -53,6 +54,7 @@ mod people;
 mod ports;
 mod projection;
 mod purge;
+mod questions;
 mod rates;
 mod reactions;
 mod readings;
@@ -70,6 +72,9 @@ mod tally;
 #[cfg(feature = "testkit")]
 pub mod testing;
 mod vault;
+#[cfg(test)]
+#[path = "../tests/vectors/mod.rs"]
+mod vectors;
 mod ways;
 mod whose;
 mod witness;
@@ -101,8 +106,7 @@ pub use deck::{
     CARD_SETTLED, CardAnswer, CardSettled, DENIED_BY_PERSON, TURN_USE_MS, UNANSWERED, WAITS_MS,
 };
 pub use devices::{
-    ANSWERS_WITHIN, Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Settled, Stands,
-    Waits,
+    ANSWERS_WITHIN, Asking, Connection, Devices, Greeted, LetIn, Proving, Stands, Waits,
 };
 pub use events::{
     ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, PERSON_RESUMED, SEAT_CHANGED,
@@ -190,8 +194,8 @@ struct Core {
     tallies: tally::Tallies,
     /// How many calls and subscriptions of nobody were refused.
     nobodys: AtomicU64,
-    /// The sign-ins that wait for their answer.
-    waiting: people::Waiting,
+    /// What was asked to be signed with a passkey, and waits for its answer.
+    questions: questions::Questions,
     /// What ends with each session, and with each right to read.
     sessions: Arc<people::Sessions>,
     rights: Arc<live::Rights>,
@@ -199,8 +203,6 @@ struct Core {
     /// the devices' certificates are signed with.
     connections: Arc<devices::Connections>,
     unlocking: Arc<devices::Unlocking>,
-    /// What the devices that wait asked for.
-    letting: letting::Letting,
     installation: devices::Installation,
     /// What this opening shows devices that it is the home's by.
     answering: whose::Answering,
@@ -317,11 +319,10 @@ impl Sanctum {
             counts: rates::Counts::default(),
             tallies: tally::Tallies::default(),
             nobodys: AtomicU64::new(0),
-            waiting: people::Waiting::default(),
+            questions: questions::Questions::default(),
             rights: Arc::default(),
             connections: Arc::default(),
             unlocking: Arc::default(),
-            letting: letting::Letting::default(),
             installation: devices::Installation::default(),
             answering: whose::Answering::default(),
             link: Arc::default(),

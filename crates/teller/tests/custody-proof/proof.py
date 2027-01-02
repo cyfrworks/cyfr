@@ -54,7 +54,8 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-IMAGE = "node:22-slim"
+PIN = [ROOT / "scripts/lib/image-pin.sh", "Dockerfile", "node"]
+IMAGE = subprocess.run(PIN, check=True, capture_output=True, text=True).stdout.strip()
 HOME, TELLER, STRANGER, BROWSER, UPSTREAM, RUNNER = 10001, 10002, 10003, 10004, 10005, 10006
 PORT = 443
 # How many seconds after its last job a warm teller ends.

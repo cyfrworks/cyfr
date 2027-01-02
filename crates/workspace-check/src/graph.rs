@@ -161,7 +161,6 @@ const RULES_HAVE: [(&str, &[Given]); 2] = [
         &[
             given("aes-gcm", &["aes", "alloc", "zeroize"]),
             given("base64", &["alloc"]),
-            given("hkdf", &[]),
             given("hmac", &["zeroize"]),
             given("ipnet", &["std"]),
             whole("serde", &["derive"]),

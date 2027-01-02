@@ -13,7 +13,7 @@ use prism_host::keys::{HolderError, PresenceKind};
 use prism_host::lock::DeviceState;
 use prism_host::outside::SystemClock;
 
-use crate::person::{attempt, step};
+use crate::person::step;
 
 /// What this program is told where it runs with neither bus.
 pub const NOTHING: &str = "nothing";
@@ -36,7 +36,7 @@ pub fn holds() {
     let refused = platform.watch.watch(Box::new(|_| ())).unwrap_err();
     assert!(refused.0.contains("login manager"), "{refused}");
     assert_eq!(platform.watch.state(), DeviceState::Unknown);
-    let made = platform.holder.create_pending(&attempt());
+    let made = platform.holder.create_pending();
     assert_eq!(made, Err(HolderError::Unavailable));
     assert_eq!(platform.holder.key(), None);
     assert_eq!(platform.presence.available(), PresenceKind::None);

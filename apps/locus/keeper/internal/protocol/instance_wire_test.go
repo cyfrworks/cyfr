@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// The ids CYFR sends name their CYFR (Prima.Instance.Wire): to the keeper
-// they stay opaque, and each must still be an athanor's id it takes.
+// The ids CYFR sends name their CYFR (crates/prima/src/locus/instance.rs): to
+// the keeper they stay opaque, and each must still be an athanor's id it takes.
 type instanceWireVectors struct {
 	Encode []struct {
 		Name     string `json:"name"`

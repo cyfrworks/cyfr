@@ -469,7 +469,7 @@ func (c *Client) route(reply any) {
 		c.answered(r.ID, r, nil)
 	case protocol.HomeRetired:
 		c.answered(r.ID, r, nil)
-	case protocol.Homes:
+	case protocol.Disks:
 		c.answered(r.ID, r, nil)
 	case protocol.Reported:
 		c.answered(r.ID, r, nil)
@@ -747,8 +747,8 @@ func (c *Client) Rest(id string, rests bool) {
 // id with a reply of their own.
 var askable = map[string]bool{
 	protocol.TypeAssign: true, protocol.TypeMeasure: true, protocol.TypePool: true, protocol.TypeReport: true,
-	protocol.TypeHomeMake: true, protocol.TypeHomeMeasure: true, protocol.TypeHomeReset: true,
-	protocol.TypeHomeRetire: true, protocol.TypeHomeList: true,
+	protocol.TypeHomeMake: true, protocol.TypeHomeMeasure: true,
+	protocol.TypeHomeRetire: true, protocol.TypeDiskList: true,
 	protocol.TypePacksHold: true, protocol.TypePacksPut: true, protocol.TypeDiskRemove: true,
 	protocol.TypeIdentity: true, protocol.TypeHomeKey: true, protocol.TypeVouch: true, protocol.TypeCertify: true,
 	protocol.TypeAttest: true,

@@ -194,7 +194,7 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
 	keeper := dialRaw(t, ts.path)
-	admitted := keeper.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":[
+	admitted := keeper.send(t, []byte(`{"v":7,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":[
 		{"name":"api.example.com","addresses":["1.2.3.4","1.2.3.5","2606:4700::1111"]},{"name":"six.example.com","addresses":["2606:4700::1111"]}]}`), netns, udp, tcp)
 	if admitted.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", admitted)
@@ -232,7 +232,7 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 			t.Errorf("the keeper is told %+v, want %+v of the spawn", m, want)
 		}
 	}
-	if m := keeper.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); m.Type != TypeCleared {
+	if m := keeper.send(t, []byte(`{"v":7,"type":"clear","spawn_id":"`+testSpawn+`"}`)); m.Type != TypeCleared {
 		t.Errorf("a name was told twice: %+v", m)
 	}
 }
@@ -296,7 +296,7 @@ func TestEachAdmittedHostResolvesAgainInAVM(t *testing.T) {
 	files := four(t)
 	machine := askerOf(t, files[1], files[2])
 	r := dialRaw(t, ts.path)
-	if m := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","machine_uid":30201,"reach":"hosts","hosts":[
+	if m := r.send(t, []byte(`{"v":7,"type":"admit","spawn_id":"`+testSpawn+`","machine_uid":30201,"reach":"hosts","hosts":[
 		{"name":"both.example.com","addresses":["1.2.3.4","2606:4700::1111"]},{"name":"six.example.com","addresses":["2606:4700::1111"]}]}`), files...); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
@@ -326,7 +326,7 @@ func TestARouteOfTheIslandsRuleAsksItsResolver(t *testing.T) {
 	ts := startServer(t, "net:[1]", func(s *server) { s.upstream = island.addr })
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
-	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), netns, udp, tcp); m.Type != TypeAdmitted {
+	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":7,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), netns, udp, tcp); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	for _, network := range []string{"udp", "tcp"} {
@@ -351,7 +351,7 @@ func TestAMachinesNamesFollowItsReach(t *testing.T) {
 	files := four(t)
 	machine := askerOf(t, files[1], files[2])
 	r := dialRaw(t, ts.path)
-	if m := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), files...); m.Type != TypeAdmitted {
+	if m := r.send(t, []byte(`{"v":7,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), files...); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	says := func(want string) {
@@ -370,7 +370,7 @@ func TestAMachinesNamesFollowItsReach(t *testing.T) {
 		{`"island"`, "Success 192.0.2.7"},
 		{`"none"`, "NameError"},
 	} {
-		if m := r.send(t, []byte(`{"v":6,"type":"change","spawn_id":"`+testSpawn+`","reach":`+c.reach+`}`)); m.Type != TypeChanged {
+		if m := r.send(t, []byte(`{"v":7,"type":"change","spawn_id":"`+testSpawn+`","reach":`+c.reach+`}`)); m.Type != TypeChanged {
 			t.Fatalf("the change to %s answered %+v", c.reach, m)
 		}
 		says(c.want)
@@ -391,7 +391,7 @@ func TestAnAnswerTooLongForUDPIsWholeOverTCP(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
-	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":`+string(hosts)+`}`), netns, udp, tcp); m.Type != TypeAdmitted {
+	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":7,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":`+string(hosts)+`}`), netns, udp, tcp); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	for _, edns := range []bool{false, true} {

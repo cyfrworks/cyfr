@@ -265,7 +265,7 @@ class PlacesClient(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        marks = tempfile.mkdtemp(prefix="cyfr-marks-")
+        marks = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-marks-")
         parent, child = socket.socketpair()
         script = namespace.places_client(namespace.RUNNER_ENV, marks=marks, client_marks=marks)
         process = subprocess.Popen(["/bin/sh", "-c", f"exec 3<&{child.fileno()}\n{script}"], pass_fds=(child.fileno(),),
@@ -386,7 +386,7 @@ class AfterPlaced(unittest.TestCase):
 
     def ran(self, memtotal_kb, placed):
         stdout = (f"memtotal:{memtotal_kb}\nreply:{json.dumps(placed)}\n"
-                  + 'reply:{"v": 21, "type": "spawned", "id": "1", "spawn_id": "x", "uid": 1, "pid": 2}\n')
+                  + 'reply:{"v": 22, "type": "spawned", "id": "1", "spawn_id": "x", "uid": 1, "pid": 2}\n')
         return subprocess.CompletedProcess([], 0, stdout, "")
 
     def test_the_place_placed_with_half_the_machine_passes_and_the_rest_is_answered(self):
@@ -440,12 +440,9 @@ class Work(unittest.TestCase):
 
     ATTEMPT = {"execution_id": "exec_measured"}
 
-    def served(self, clean=True, entered=True):
-        execution_id = self.ATTEMPT["execution_id"]
-        event = {"v": 1, "type": "event", "name": "engine.authority_entered", "measurements": {},
-                 "metadata": {"execution_id": execution_id, "reference": namespace.PROBE_REF}}
-        complete = {"v": 1, "type": "complete", "execution_id": execution_id, "clean": clean}
-        control = [json.dumps(frame, separators=(",", ":")) for frame in ([event] if entered else []) + [complete]]
+    def served(self, clean=True):
+        complete = {"v": namespace.CONTROL_VERSION, "type": "complete", "execution_id": self.ATTEMPT["execution_id"], "clean": clean}
+        control = [json.dumps(complete, separators=(",", ":"))]
         return {"relay": list(namespace.WORK_CALLS), "control": control, "stderr": b""}
 
     def calls(self, let=True):
@@ -464,11 +461,6 @@ class Work(unittest.TestCase):
         with self.assertRaises(SystemExit) as failed:
             namespace.judge_work(self.served(clean=False), self.calls(), self.ATTEMPT)
         self.assertIn("complete and clean", str(failed.exception.code).splitlines()[0])
-
-    def test_a_control_stream_without_the_authoritys_event_fails(self):
-        with self.assertRaises(SystemExit) as failed:
-            namespace.judge_work(self.served(entered=False), self.calls(), self.ATTEMPT)
-        self.assertIn("entered the work's authority", str(failed.exception.code).splitlines()[0])
 
     def test_an_answer_that_is_not_the_holding_calls_fails(self):
         for output in ({"results": [{"ok": "nothing"}, {"ok": {"size": namespace.HOLD_BYTES // 2 - 1}}, {"ok": "nothing"}],

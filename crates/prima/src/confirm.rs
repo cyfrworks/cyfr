@@ -20,6 +20,7 @@ use crate::identity::grammar::{
 };
 use crate::identity::sign_in::MAX_FRAGMENT_BYTES;
 use crate::json::{Members, Value};
+use crate::mask::{names_a_secret, words_of};
 use crate::op::OpName;
 
 /// The protocol a record names.
@@ -362,7 +363,7 @@ impl Detail {
 }
 
 fn read_details(members: &Members) -> Result<BTreeMap<String, Detail>, Unconfirmable> {
-    if members.names().any(names_a_secret) {
+    if members.names().any(would_show_a_secret) {
         return Err(Unconfirmable::SecretInPreview);
     }
     let read = |(name, value): (&str, &Value)| {
@@ -408,72 +409,14 @@ fn labels(value: &Value, details: &BTreeMap<String, Detail>) -> Option<Vec<(Stri
     (!labels.is_empty() && each_once).then_some(labels)
 }
 
-/// Whether a detail of this name would show a secret, by the words such
-/// names are made of.
-fn names_a_secret(name: &str) -> bool {
-    const WHOLE: [&str; 7] = [
-        "code",
-        "state",
-        "key",
-        "fields",
-        "invitationurl",
-        "browserurl",
-        "fragment",
-    ];
-    const WORDS: [&str; 21] = [
-        "password",
-        "secret",
-        "token",
-        "apikey",
-        "auth",
-        "bearer",
-        "credential",
-        "credentials",
-        "passwd",
-        "pwd",
-        "authorization",
-        "jwt",
-        "stripe",
-        "cookie",
-        "signature",
-        "proof",
-        "ticket",
-        "keyring",
-        "keystore",
-        "passphrase",
-        "confirmationid",
-    ];
-    // Words run together, of a name with its separators dropped.
-    const WITHIN: [&str; 21] = [
-        "apikey",
-        "accesstoken",
-        "refreshtoken",
-        "privatekey",
-        "secretkey",
-        "sessiontoken",
-        "sessionid",
-        "registrytoken",
-        "cosignkey",
-        "signingkey",
-        "clientsecret",
-        "devicecode",
-        "basicauth",
-        "codeverifier",
-        "confirmationid",
-        "recoverycode",
-        "masterkey",
-        "encryptionkey",
-        "hmackey",
-        "derivedkey",
-        "keymaterial",
-    ];
-    let lower = name.to_ascii_lowercase();
-    let joined: String = lower.chars().filter(|c| !matches!(c, '-' | '_')).collect();
-    WHOLE.contains(&joined.as_str())
-        || WITHIN.iter().any(|words| joined.contains(words))
-        || lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| WORDS.contains(&word))
+/// Whether a detail of this name would show a secret. Four are one here that
+/// are none elsewhere: `state` and `fragment` are of signing in, `fields` are those
+/// of a bundle, and `stripe` is whose key it is.
+fn would_show_a_secret(name: &str) -> bool {
+    let words = words_of(name);
+    names_a_secret(name)
+        || ["state", "fragment", "fields"].contains(&&*words.concat())
+        || words.iter().any(|word| word == "stripe")
 }
 
 #[cfg(test)]
@@ -673,8 +616,23 @@ mod tests {
         ] {
             assert_eq!(preview(details.clone()), Err(why), "{details}");
         }
-        for name in ["key_names", "keyboard", "error_code", "author"] {
-            assert!(!names_a_secret(name), "{name}");
+        for name in [
+            "key_names",
+            "keyboard",
+            "error_code",
+            "author",
+            "state_before",
+        ] {
+            assert!(!would_show_a_secret(name), "{name}");
+        }
+        for name in [
+            "state",
+            "stripe_id",
+            "fields",
+            "session_token",
+            "accessAuth",
+        ] {
+            assert!(would_show_a_secret(name), "{name}");
         }
     }
 

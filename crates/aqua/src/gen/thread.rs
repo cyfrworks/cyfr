@@ -59,6 +59,7 @@ pub mod thread {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: None,
             labels: &[("member", "With"), ("title", "Title")],
@@ -148,6 +149,7 @@ pub mod thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[("archived", "Archived"), ("before", "Before")],
@@ -220,6 +222,7 @@ pub mod thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
@@ -290,8 +293,9 @@ pub mod thread {
             kernel_only: false,
             door: ::prima::op::Door::Sync,
             fresh: None,
-            replay: ::prima::op::Replay::Safe,
+            replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
@@ -321,6 +325,7 @@ pub mod thread {
             Some(::prima::ThreadRef::Own(args.thread))
         }
     }
+    impl ::prima::op::Keyed for ThreadStop {}
     /// Which of your threads have something you haven't seen.
     pub struct ThreadUnread;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -374,6 +379,7 @@ pub mod thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
@@ -452,6 +458,7 @@ pub mod thread {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
@@ -961,6 +968,8 @@ pub mod thread {
         ReagentMissing,
         #[serde(rename = "reagent_off")]
         ReagentOff,
+        #[serde(rename = "reagent_unusable")]
+        ReagentUnusable,
         #[serde(rename = "program_missing")]
         ProgramMissing,
         #[serde(rename = "program_not_ready")]
@@ -1046,6 +1055,11 @@ pub mod thread {
         fn stop(
             &self,
             call: ::sanctum::Admitted<ThreadStop>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ThreadStopAnswer, ::prima::Refusal>>;
+        /// What `stop` answered the same call before, from the caller's own rows.
+        fn stop_repeat(
+            &self,
+            call: ::sanctum::Repeat<ThreadStop>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadStopAnswer, ::prima::Refusal>>;
         /// Which of your threads have something you haven't seen.
         fn unread(

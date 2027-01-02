@@ -8,9 +8,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
 // The service's own reports: their bytes as host_api.json's report vectors
@@ -27,7 +25,6 @@ func TestEveryReportOfTheVectorsIsTheBytesTheServiceWrites(t *testing.T) {
 			Memory   report   `json:"memory"`
 			Refusals []report `json:"refusals"`
 		} `json:"report"`
-		Events report `json:"events_report"`
 	}
 	vector(t, "host_api.json", &v)
 	for _, c := range append(v.Report.Refusals, v.Report.report, v.Report.Memory) {
@@ -48,42 +45,9 @@ func TestEveryReportOfTheVectorsIsTheBytesTheServiceWrites(t *testing.T) {
 			t.Fatalf("the exit report's body is %s, %v; want %s", got, err, c.Body)
 		}
 	}
-	var batch struct {
-		Args struct {
-			Events []struct {
-				Name         string            `json:"name"`
-				Measurements map[string]uint64 `json:"measurements"`
-				Metadata     json.RawMessage   `json:"metadata"`
-			} `json:"events"`
-		} `json:"args"`
-	}
-	if err := json.Unmarshal([]byte(v.Events.Body), &batch); err != nil {
-		t.Fatal(err)
-	}
-	var events []runnerwire.Event
-	for _, e := range batch.Args.Events {
-		metadata, err := wirejson.Object(e.Metadata)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for k, val := range metadata {
-			if n, isNumber := val.(wirejson.Number); isNumber {
-				metadata[k], _ = wirejson.Uint(n, wirejson.MaxSafeInteger)
-			}
-		}
-		events = append(events, runnerwire.Event{Name: e.Name, Measurements: e.Measurements, Metadata: metadata})
-	}
-	// The batch carries one event of each the roster names.
-	if len(events) != len(runnerwire.Roster()) {
-		t.Fatalf("the batch carries %d events", len(events))
-	}
-	got, err := eventsBody(events)
-	if err != nil || string(got) != v.Events.Body {
-		t.Fatalf("the batch's body is %s, %v; want %s", got, err, v.Events.Body)
-	}
 }
 
-func exited(o *Opening, refusal string, memory *string) (reported, string) {
+func exited(o *Opening, refusal string, memory *string) error {
 	return o.runnerExited(context.Background(), "runner_1", []string{o.Home + "/att_1"}, refusal, memory, &testLog{})
 }
 
@@ -92,8 +56,8 @@ func exited(o *Opening, refusal string, memory *string) (reported, string) {
 func TestAnExitReportGoesToTheOpeningThatStartedTheRunner(t *testing.T) {
 	host := runtimetest.Start(t)
 	o := openingOf(t, host)
-	if outcome, why := exited(o, "", nil); outcome != reportedOK {
-		t.Fatalf("the report came to %d (%s)", outcome, why)
+	if err := exited(o, "", nil); err != nil {
+		t.Fatalf("the report came to %v", err)
 	}
 	seen := host.Requests("runner_exited")
 	if len(seen) != 1 {
@@ -101,8 +65,8 @@ func TestAnExitReportGoesToTheOpeningThatStartedTheRunner(t *testing.T) {
 	}
 	equal(t, "the report's args", seen[0].Args, map[string]any{"member": host.Member, "runner": "runner_1", "attempts": []any{host.ID("att_1")}})
 	host.Answer("runner_exited", runtimetest.Status(503, nil))
-	if outcome, _ := exited(o, "", nil); outcome != reportedNot {
-		t.Fatalf("a report that was refused came to %d", outcome)
+	if err := exited(o, "", nil); err == nil || err.Error() != "lost" {
+		t.Fatalf("a report that was refused came to %v", err)
 	}
 	if n := len(host.Requests("runner_exited")); n != 3 {
 		t.Fatalf("a refused report was made %d times", n-1)
@@ -136,12 +100,11 @@ func TestAnExitReportCarriesTheRefusalsCodeAndTheMemoryLimit(t *testing.T) {
 	}
 }
 
-// A report of an opening that is over is sent to nobody: kept, never
-// answered lost.
+// A report of an opening that is over is sent to nobody, which is said.
 func TestAReportNobodyIsThereForIsUnsent(t *testing.T) {
 	o := unreached(t, runtimetest.Start(t))
 	o.close()
-	if outcome, why := exited(o, "", nil); outcome != reportedKept || why != "the home had no stream" {
-		t.Fatalf("the report came to %d (%s)", outcome, why)
+	if err := exited(o, "", nil); err == nil || err.Error() != "the home had no stream" {
+		t.Fatalf("the report came to %v", err)
 	}
 }

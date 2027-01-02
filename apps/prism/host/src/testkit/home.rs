@@ -44,10 +44,15 @@ pub const CERTIFICATE_MS: u64 = 3_600_000;
 /// What a home says where its person signed too late.
 pub const TOO_LATE: &str = "That took too long. Confirm with your passkey once more.";
 
+/// What it says to somebody whom nobody invited.
+pub const NOT_INVITED: &str = "You need an invitation to this CYFR.";
+
 /// What a home does with a device that says hello.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lets {
+    /// It let it in before.
     In,
+    /// It has it wait for a passkey's word.
     Wait,
     Nobody,
     /// It cannot now, and says so.
@@ -63,11 +68,8 @@ pub struct FakeHome {
     called: Option<Home>,
     /// The address it takes itself to be at, by what stands before it.
     pub goes_by: Home,
-    /// The device's key, by which it says hello.
+    /// The device's key, as its last hello said it.
     key: PublicKey,
-    /// The keys it had before. Its account lists them still, and the home
-    /// lets each in that says it is there.
-    before: Vec<PublicKey>,
     installation: SigningKey,
     /// The key it is known by, and the one that answers for it now.
     lasting: SigningKey,
@@ -89,15 +91,18 @@ pub struct FakeHome {
     pub is_mute: bool,
     /// What the device called itself last.
     pub device_name: String,
+    /// Who let the device in, by their passkey.
     account: Option<Identifier>,
-    /// Whether the last hello brought what lets a new person in, and whether
-    /// somebody came in by that: it is good once.
+    /// Whether it lets in nobody but who brings what lets a new person in.
+    pub is_by_link_alone: bool,
+    /// Whether the last hello brought that.
     is_brought: bool,
-    is_spent: bool,
     drawn: u8,
     asked: Option<Request>,
     /// What the device's person signs to let it in, which was asked last.
     pub confirms: Option<Request>,
+    /// The number that the device's app drew for that.
+    pub attempt: [u8; 32],
     renewing: Option<Challenge>,
     unlocking: Option<Challenge>,
     ticket: Option<Ticket>,
@@ -174,7 +179,6 @@ impl FakeHome {
             peer,
             reads: READS,
             key,
-            before: Vec::new(),
             installation: SigningKey::from_bytes(&[9; 32]),
             lets: Lets::In,
             tells: None,
@@ -184,11 +188,12 @@ impl FakeHome {
             is_mute: false,
             device_name: String::new(),
             account: None,
+            is_by_link_alone: false,
             is_brought: false,
-            is_spent: false,
             drawn: 0,
             asked: None,
             confirms: None,
+            attempt: [0; 32],
             renewing: None,
             unlocking: None,
             ticket: None,
@@ -266,27 +271,17 @@ impl FakeHome {
         client_of(&self.key)
     }
 
-    /// The device has another key from here on, which its account lists too.
-    pub fn meets(&mut self, key: PublicKey) {
-        let before = std::mem::replace(&mut self.key, key);
-        self.before.push(before);
-    }
-
     fn draws(&mut self) -> [u8; 32] {
         self.drawn += 1;
         drawn()
     }
 
     fn binding(&self) -> Binding {
-        self.binding_of(self.key)
-    }
-
-    fn binding_of(&self, key: PublicKey) -> Binding {
         Binding {
             home: self.goes_by.clone(),
             athanor: id("ath_1"),
-            client_id: client_of(&key),
-            device_key: key.0,
+            client_id: self.client(),
+            device_key: self.key.0,
         }
     }
 
@@ -340,12 +335,12 @@ impl FakeHome {
         self.heard.push(message.kind().to_owned());
         let said = match message {
             FromDevice::Hello(hello) => {
-                assert_eq!(hello.kid, self.key.kid());
+                self.key = PublicKey(hello.key);
                 self.is_brought = hello.admission.is_some();
                 if let Some(admission) = &hello.admission {
                     self.heard.push(format!("{admission:?}"));
                 }
-                (self.account, self.device_name) = (Some(hello.identifier), hello.display_name);
+                self.device_name = hello.display_name;
                 let return_to = Address::parse(&format!("{}/login", self.goes_by.as_str()));
                 let request = Request {
                     audience: self.goes_by.clone(),
@@ -362,16 +357,8 @@ impl FakeHome {
                 let message = hello::signing_bytes(&request, &self.came());
                 let signed = Curves.ed25519(&self.key.0, message.as_bytes(), &answer.signature);
                 assert!(signed && answer.challenge == request.challenge);
-                let refuses = |class, message: &str| {
-                    let message = message.to_owned();
-                    vec![FromHome::Refused { class, message }]
-                };
                 match self.lets {
-                    Lets::In | Lets::Unheard if self.is_brought && self.is_spent => {
-                        refuses(Class::Forbidden, "This link was used.")
-                    }
                     Lets::In | Lets::Unheard => {
-                        self.is_spent |= self.is_brought;
                         let is_heard = self.lets == Lets::In;
                         let told = self.tells.clone().map(FromHome::Ways);
                         let told = told.iter().map(written);
@@ -381,22 +368,15 @@ impl FakeHome {
                     Lets::Wait => vec![FromHome::Waits(
                         "Confirm with your passkey, on this device, to let it in.".to_owned(),
                     )],
-                    Lets::Nobody => refuses(Class::Forbidden, "This CYFR lets nobody in."),
+                    Lets::Nobody => vec![refused(Class::Forbidden, "This CYFR lets nobody in.")],
                     Lets::Later => vec![self.cannot_now()],
                 }
             }
             FromDevice::Renew { .. } if self.lets == Lets::Later => vec![self.cannot_now()],
             FromDevice::Renew { client_id, .. } => {
-                // It asks for the key that the name is of, whoever says it.
-                let is_its = |key: &&PublicKey| client_of(key) == client_id;
-                let key = *[self.key]
-                    .iter()
-                    .chain(&self.before)
-                    .find(is_its)
-                    .expect("a device that is let in");
-                let binding = self.binding_of(key);
-                let nonce = self.draws();
-                let challenge = Challenge::issue(binding, Purpose::Renew(self.came()), nonce, NOW);
+                assert_eq!(client_id, self.client(), "a device that is let in");
+                let (purpose, nonce) = (Purpose::Renew(self.came()), self.draws());
+                let challenge = Challenge::issue(self.binding(), purpose, nonce, NOW);
                 self.renewing = Some(challenge.clone());
                 vec![FromHome::Challenge(Box::new(challenge))]
             }
@@ -415,8 +395,13 @@ impl FakeHome {
                 let outcome = Ok(self.called(&intent));
                 vec![FromHome::Answer { id, outcome }]
             }
-            FromDevice::LetIn | FromDevice::LetInAnswer(_) if self.is_mute => Vec::new(),
-            FromDevice::LetIn => {
+            FromDevice::LetIn { attempt } if self.is_mute => {
+                self.attempt = attempt;
+                Vec::new()
+            }
+            FromDevice::LetInAnswer(_) if self.is_mute => Vec::new(),
+            FromDevice::LetIn { attempt } => {
+                self.attempt = attempt;
                 let request = Request {
                     audience: self.goes_by.clone(),
                     challenge: self.draws(),
@@ -424,6 +409,7 @@ impl FakeHome {
                     return_to: None,
                     purpose: sign_in::Purpose::LetIn {
                         kid: self.key.kid(),
+                        attempt,
                         removed: false,
                     },
                 };
@@ -432,13 +418,16 @@ impl FakeHome {
             }
             FromDevice::LetInAnswer(answer) => {
                 let asked = self.confirms.take().map(|it| it.challenge);
-                if asked == Some(answer.challenge) {
-                    return vec![self.admits()];
+                if asked != Some(answer.challenge) {
+                    return vec![written(&refused(Class::Stale, TOO_LATE))];
                 }
-                vec![FromHome::Refused {
-                    class: Class::Stale,
-                    message: TOO_LATE.to_owned(),
-                }]
+                if self.is_by_link_alone && !self.is_brought {
+                    return vec![written(&refused(Class::Forbidden, NOT_INVITED))];
+                }
+                self.account = Some(answer.identifier);
+                let told = self.tells.clone().map(FromHome::Ways);
+                let told = told.iter().map(written);
+                return [self.admits()].into_iter().chain(told).collect();
             }
             FromDevice::Tunnel(own) => {
                 self.heard.push(own.hex());
@@ -457,10 +446,10 @@ impl FakeHome {
 
     /// Its word for a device that it lets in another time.
     fn cannot_now(&self) -> FromHome {
-        FromHome::Refused {
-            class: Class::Unavailable,
-            message: "Your account could not be read just now.".to_owned(),
-        }
+        refused(
+            Class::Unavailable,
+            "Your account could not be read just now.",
+        )
     }
 
     fn called(&mut self, intent: &Intent) -> Value {
@@ -520,6 +509,11 @@ impl FakeHome {
     }
 }
 
+fn refused(class: Class, message: &str) -> FromHome {
+    let message = message.to_owned();
+    FromHome::Refused { class, message }
+}
+
 fn written(message: &FromHome) -> String {
     json::write(&message.to_json())
 }
@@ -558,10 +552,10 @@ pub fn at_the_doors(
             at.expect("a home there is").called = Some(home.clone());
         }
         let door = door_of(doors, &home).expect("a home there is");
-        next.extend(match net {
+        next.extend(match &net {
             Net::Look | Net::Dial(_) if door.is_away => {
-                let socket = match net {
-                    Net::Dial(socket) => Some(socket),
+                let socket = match &net {
+                    Net::Dial(socket) => Some(*socket),
                     _ => None,
                 };
                 match (door.unmet, socket) {
@@ -571,28 +565,28 @@ pub fn at_the_doors(
                 }
             }
             Net::Look => homes.looked(&home, door.names.clone(), now),
-            Net::Dial(socket) if socket.line == Line::Device => {
+            &Net::Dial(socket) if socket.line == Line::Device => {
                 homes.opened(&home, socket, door.met(now.wall), now)
             }
             // What came with the channel is held to it by the host itself.
             Net::Knows(key) => {
-                assert_eq!(key, door.home_key(), "{home:?}");
+                assert_eq!(*key, door.home_key(), "{home:?}");
                 left.push(Act::Net { home, net });
                 continue;
             }
             Net::Send(socket, Text(text)) if socket.line == Line::Device => {
-                let said = door.hears(&text, now.wall).into_iter();
-                said.flat_map(|it| homes.text(&home, socket, &it, now))
+                let said = door.hears(text, now.wall).into_iter();
+                said.flat_map(|it| homes.text(&home, *socket, &it, now))
                     .collect()
             }
             Net::Redeem {
                 number,
                 ticket: Text(ticket),
             } if !door.is_slow => {
-                let came = door.redeems(&ticket);
-                homes.redeemed(&home, number, came, now)
+                let came = door.redeems(ticket);
+                homes.redeemed(&home, *number, came, now)
             }
-            net => {
+            _ => {
                 left.push(Act::Net { home, net });
                 continue;
             }

@@ -10,6 +10,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN};
 use hyper::{HeaderMap, Uri};
@@ -362,16 +363,22 @@ fn is_secure(origin: &str) -> bool {
     origin.starts_with("https://")
 }
 
-/// The header that has a browser at `origin` keep `token`. No script reads
-/// it, and no other site's page has it sent.
-pub(crate) fn keeps(token: &SessionToken, origin: &str) -> Option<HeaderValue> {
+/// The header that has a browser at `origin` keep `token` for as long as it `lasts`,
+/// or for none until it is closed. No script reads it, and no other site's page has it
+/// sent.
+pub(crate) fn keeps(
+    token: &SessionToken,
+    lasts: Option<Duration>,
+    origin: &str,
+) -> Option<HeaderValue> {
     let (name, secure) = if is_secure(origin) {
         (SECURE_COOKIE_NAME, "; Secure")
     } else {
         (COOKIE_NAME, "")
     };
     let token = token.expose_secret();
-    let cookie = format!("{name}={token}; HttpOnly; SameSite=Strict; Path=/{secure}");
+    let lasts = lasts.map_or_else(String::new, |it| format!("; Max-Age={}", it.as_secs()));
+    let cookie = format!("{name}={token}; HttpOnly; SameSite=Strict; Path=/{secure}{lasts}");
     let mut cookie = HeaderValue::from_str(&cookie).ok()?;
     cookie.set_sensitive(true);
     Some(cookie)
@@ -568,7 +575,7 @@ mod tests {
         }
         for other in [
             "http://localhost",
-            "http://localhost:4001",
+            "http://localhost:4002",
             "http://127.0.0.1:4000",
             "http://localhost:4000/",
             "http://localhost:4000.evil.example",
@@ -680,7 +687,7 @@ mod tests {
         }
         // By another port it is the proxy that came, which writes where it goes to
         // as the host, whatever else it says. Without one it is port 80.
-        for host in ["127.0.0.1:4001", "localhost:4001", "127.0.0.1", "localhost"] {
+        for host in ["127.0.0.1:4001", "localhost:4002", "127.0.0.1", "localhost"] {
             assert_eq!(at(host, &[]), Err(HOST_UNSAID), "{host}");
             for said in &passed_on {
                 assert_eq!(at(host, said), Err(HOST_UNSAID), "{host} {said:?}");
@@ -780,16 +787,17 @@ mod tests {
         assert!(session_token(&split, open).is_none());
 
         let token = Secret::new("t0k-en_".to_owned());
-        let kept = |origin| keeps(&token, origin).unwrap();
+        let lasts = Duration::from_millis(90_500);
+        let kept = |lasts, origin| keeps(&token, lasts, origin).unwrap();
         assert_eq!(
-            kept(open),
+            kept(None, open),
             "cyfr_session=t0k-en_; HttpOnly; SameSite=Strict; Path=/"
         );
         assert_eq!(
-            kept(secure),
-            "__Host-cyfr_session=t0k-en_; HttpOnly; SameSite=Strict; Path=/; Secure"
+            kept(Some(lasts), secure),
+            "__Host-cyfr_session=t0k-en_; HttpOnly; SameSite=Strict; Path=/; Secure; Max-Age=90"
         );
-        assert!(!format!("{:?}", kept(open)).contains("t0k"));
+        assert!(!format!("{:?}", kept(None, open)).contains("t0k"));
         // What forgets one is what kept it, with nothing in it and no time
         // left.
         assert_eq!(

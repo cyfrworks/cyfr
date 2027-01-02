@@ -24,7 +24,6 @@ use prima::confirm::Record;
 use prima::device::came::Came;
 use prima::device::hello;
 use prima::digest::Digest;
-use prima::identity::Key;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Purpose, Request, fragment, parse_fragment};
 use prima::task::BoxFuture;
@@ -36,7 +35,6 @@ pub use prima::device::wire::Holder as HolderKind;
 
 use crate::outside::{Draw, Millis, Steady};
 use crate::proof::ProofRequest;
-use crate::signin::Attempt;
 
 /// How long a person's presence lasts for the one card it was given for.
 pub const ATTENDED_MS: Millis = 30_000;
@@ -46,9 +44,9 @@ pub const ATTENDED_MS: Millis = 30_000;
 pub struct PublicKey(pub [u8; 32]);
 
 impl PublicKey {
-    /// The key's name (`identity.json`).
+    /// The key's name, by which a home lists the device (`device.json`).
     pub fn kid(&self) -> Digest {
-        Key::Device { public: self.0 }.kid()
+        Digest::of(&self.0)
     }
 }
 
@@ -344,11 +342,11 @@ pub trait Holder: Send + Sync {
     fn kind(&self) -> HolderKind;
     /// The device's own key, whether or not the device is locked.
     fn key(&self) -> Option<PublicKey>;
-    /// Makes a fresh key for `attempt`, beside the device's own if it has
-    /// one.
-    fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
-    /// Puts the pending key, which the account's log lists, in the place of
-    /// the device's own.
+    /// Makes a fresh key, beside the device's own if it has one. It is pending
+    /// until it is adopted, or destroyed.
+    fn create_pending(&self) -> Result<PublicKey, HolderError>;
+    /// Puts the pending key in the place of the device's own, for whoever it is
+    /// theirs from now on.
     fn adopt(&self) -> Result<(), HolderError>;
     /// Destroys the pending key, and never the device's own. It is pending no
     /// more, whether or not that can be done by now.
@@ -358,8 +356,8 @@ pub trait Holder: Send + Sync {
     /// be destroyed again.
     fn destroy_device(&self) -> Result<(), HolderError>;
     /// Has the device be without its own key, whether or not that can be
-    /// destroyed by now. Only that it is of use to nobody is a reason to: its account's
-    /// log lists it no more, or it does not open and its person has all removed.
+    /// destroyed by now. Only that it is of use to nobody is a reason to: it is nobody's
+    /// any more, or it does not open and its person has all removed.
     fn disown_device(&self) {
         let _ = self.destroy_device();
     }

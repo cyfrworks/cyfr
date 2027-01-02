@@ -68,8 +68,7 @@ export const kid = (pub) => digestOf(pub)
 export const recoverySigner = async (pub) => "recovery:" + (await kid(pub))
 
 /**
- * The Ed25519 key a 32-byte seed is (a recovery code's secret, or a
- * device's seed): `{pub, sign}`, `sign` resolving to the 64-byte
+ * The Ed25519 key a 32-byte seed is (a recovery code's secret): `{pub, sign}`, `sign` resolving to the 64-byte
  * signature of the bytes it is given. Null for a seed of another size.
  */
 export async function ed25519Key(seed) {
@@ -92,16 +91,9 @@ export function identifierForUserId(bytes) {
   return bytes instanceof Uint8Array && bytes.length === 32 ? "per_" + hex(bytes) : null
 }
 
-/** A listed key's JSON map from its public bytes: a device's Ed25519 key, or a passkey's point and credential id. */
-export async function keyOf({pub, credentialId}) {
-  return credentialId
-    ? {kid: await kid(pub), alg: "es256", kind: "passkey", pub: b64(pub), credential_id: b64(credentialId)}
-    : {kid: await kid(pub), alg: "ed25519", kind: "device", pub: b64(pub)}
-}
-
-/** A passkey's `add_key` fields: its key and, when its creation reported one, its maker's `aaguid`. */
+/** A passkey's `add_key` fields: its key, as a log lists it, and, when its creation reported one, its maker's `aaguid`. */
 export async function passkeyAdded({pub, credentialId, aaguid}) {
-  const key = await keyOf({pub, credentialId})
+  const key = {kid: await kid(pub), alg: "es256", kind: "passkey", pub: b64(pub), credential_id: b64(credentialId)}
   return aaguid ? {key, aaguid} : {key}
 }
 
@@ -150,37 +142,20 @@ export async function identifier(genesisEntry) {
 /**
  * Walk a log from its genesis. Resolves to `{state}`, the state its head
  * reaches, or `{error: {index, reason}}` naming the first entry refused,
- * with the field or kind the refusal names. A log that a device's key spoiled
- * is refused at the last entry that did.
+ * with the field or kind the refusal names.
  */
 export async function walk(entries) {
-  const {error, state, spoiled} = await follow(entries)
-  if (error) return {error}
-  return spoiled === undefined ? {state} : {error: {index: spoiled, reason: "wrong_signer"}}
-}
-
-/**
- * The same for who may mend a log. An entry that a listed device's key signed
- * spoils it until a later `recover`, which replaces every key: `spoiled` is
- * then the last such entry's index beside the `state`, on which nothing but a
- * `recover` may be made.
- */
-export async function follow(entries) {
   if (!Array.isArray(entries) || entries.length === 0) return {error: {index: 0, reason: "empty"}}
   let state
-  let spoiled
   for (const [index, entry] of entries.entries()) {
     try {
-      const by = index > 0 && listed(state, entry?.signer)?.kind
       state = index === 0 ? await begin(entry) : await extend(state, entry)
-      if (entry.kind === "recover") spoiled = undefined
-      else if (by === "device") spoiled = index
     } catch (error) {
       if (error instanceof Refusal) return {error: {index, ...error.toJSON()}}
       throw error
     }
   }
-  return {state, spoiled}
+  return {state}
 }
 
 /** One more entry on a walked state: throws its `Refusal`. */
@@ -188,8 +163,7 @@ async function extend(state, map) {
   const entry = await read(map)
   if (entry.kind === "genesis") refuse("unexpected_genesis")
   if (map.prev !== state.head || map.seq !== state.seq + 1) refuse("broken_link")
-  await authorized(map, state)
-  await signed(entry, await signerKey(map.signer, state), state.directory)
+  await signed(entry, await authorized(map, state), state.directory)
   const after = await applied(map, state)
   return {...after, head: await hash(map), seq: map.seq}
 }
@@ -209,14 +183,15 @@ async function begin(map) {
   }
 }
 
-// A code alone recovers or adds a code, and a key never removes itself. What a
-// device's key adds or removes is followed, and spoils the log (`follow`).
+// What signs `map`, where it may: a code alone recovers or adds a code, and a passkey never removes itself.
 async function authorized(map, state) {
   const {kind, signer} = map
   if (signer.startsWith("recovery:")) {
-    if (await listedRecovery(state.recovery, signer)) return
+    const pub = await listedRecovery(state.recovery, signer)
+    if (pub) return {recovery: pub}
   } else if (kind === "add_key" || (kind === "remove_key" && signer !== map.kid)) {
-    if (listed(state, signer)) return
+    const key = listed(state, signer)
+    if (key) return {key}
   }
   refuse("wrong_signer")
 }
@@ -224,25 +199,18 @@ async function authorized(map, state) {
 const listed = (state, kidValue) => state.keys.find((key) => key.kid === kidValue)
 
 async function listedRecovery(recovery, signer) {
-  for (const pub of recovery) if ((await recoverySigner(unb64(pub, KEY_BYTES))) === signer) return unb64(pub, KEY_BYTES)
-  return null
-}
-
-async function signerKey(signer, state) {
-  if (signer.startsWith("recovery:")) {
-    const pub = await listedRecovery(state.recovery, signer)
-    return pub && {recovery: pub}
+  for (const text of recovery) {
+    const pub = unb64(text, KEY_BYTES)
+    if ((await recoverySigner(pub)) === signer) return pub
   }
-  const key = listed(state, signer)
-  return key && {key}
+  return null
 }
 
 async function signed(entry, signer, directory) {
   const sig = entry.sig
   let ok = false
   if (signer?.recovery && sig instanceof Uint8Array) ok = await ed25519(entry.map, sig, signer.recovery)
-  else if (signer?.key?.alg === "ed25519" && sig instanceof Uint8Array) ok = await ed25519(entry.map, sig, unb64(signer.key.pub, KEY_BYTES))
-  else if (signer?.key?.alg === "es256" && sig && !(sig instanceof Uint8Array)) {
+  else if (signer?.key && sig && !(sig instanceof Uint8Array)) {
     const {origin, host} = directoryOrigin(directory)
     ok = (await verifyAssertion(sig, unb64(signer.key.pub, POINT_BYTES), await challenge(entry.map), origin, host)) === "ok"
   }
@@ -250,6 +218,7 @@ async function signed(entry, signer, directory) {
 }
 
 async function ed25519(map, sig, pub) {
+  if (isSmallOrder(sig.subarray(0, KEY_BYTES))) return false
   try {
     const key = await crypto.subtle.importKey("raw", pub, {name: "Ed25519"}, false, ["verify"])
     return await crypto.subtle.verify("Ed25519", key, sig, signingBytes(map))
@@ -298,8 +267,8 @@ async function read(map) {
     recovery(map)
   } else if (kind === "add_key") {
     if (!(await decodeKey(map.key))) invalid("key")
-    // A passkey's maker, absent or in its one spelling; a device key has none.
-    if (Object.hasOwn(map, "aaguid") && !(map.key.kind === "passkey" && typeof map.aaguid === "string" && AAGUID.test(map.aaguid))) invalid("aaguid")
+    // The passkey's maker, absent or in its one spelling.
+    if (Object.hasOwn(map, "aaguid") && !(typeof map.aaguid === "string" && AAGUID.test(map.aaguid))) invalid("aaguid")
   } else if (kind === "remove_key") {
     check(map, "kid", isDigest)
   } else if (kind === "recover") {
@@ -311,10 +280,28 @@ async function read(map) {
   return {map, kind, sig: signature(map.sig)}
 }
 
+// Each encoding of an Ed25519 point of small order, its highest bit cleared.
+// Verifiers differ about what such a key or signature is good for.
+const SMALL_ORDER = [
+  "00".repeat(32),
+  "01" + "00".repeat(31),
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+  "ec" + "ff".repeat(30) + "7f",
+  "ed" + "ff".repeat(30) + "7f",
+  "ee" + "ff".repeat(30) + "7f"
+]
+
+function isSmallOrder(point) {
+  const cleared = Uint8Array.from(point)
+  cleared[31] &= 0x7f
+  return SMALL_ORDER.includes(hex(cleared))
+}
+
 function recovery(map) {
   const list = map.recovery
   if (!Array.isArray(list) || list.length === 0 || list.length > MAX_RECOVERY) invalid("recovery")
-  if (list.some((pub) => !unb64(pub, KEY_BYTES)) || new Set(list).size !== list.length) invalid("recovery")
+  if (list.some((pub) => isSmallOrder(unb64(pub, KEY_BYTES) ?? invalid("recovery"))) || new Set(list).size !== list.length) invalid("recovery")
 }
 
 async function keys(map) {
@@ -323,25 +310,17 @@ async function keys(map) {
   for (const key of list) if (!(await decodeKey(key))) invalid("keys")
 }
 
-/** Whether `map` is a key in one of its two shapes, its kid its public key's. */
-export async function decodeKey(map) {
-  if (!isObject(map)) return false
+/** Whether `map` is a passkey's key, its kid its public key's. */
+async function decodeKey(map) {
+  if (!isObject(map) || map.alg !== "es256" || map.kind !== "passkey") return false
   try {
-    if (map.alg === "ed25519" && map.kind === "device") {
-      fields(map, ["kid", "alg", "kind", "pub"])
-      const pub = unb64(map.pub, KEY_BYTES)
-      return pub !== null && map.kid === (await kid(pub))
-    }
-    if (map.alg === "es256" && map.kind === "passkey") {
-      fields(map, ["kid", "alg", "kind", "pub", "credential_id"])
-      const pub = unb64(map.pub, POINT_BYTES)
-      return pub !== null && pub[0] === 4 && unb64(map.credential_id, 1, MAX_CREDENTIAL_ID_BYTES) !== null && map.kid === (await kid(pub))
-    }
+    fields(map, ["kid", "alg", "kind", "pub", "credential_id"])
   } catch (error) {
     if (error instanceof Refusal) return false
     throw error
   }
-  return false
+  const pub = unb64(map.pub, POINT_BYTES)
+  return pub !== null && pub[0] === 4 && unb64(map.credential_id, 1, MAX_CREDENTIAL_ID_BYTES) !== null && map.kid === (await kid(pub))
 }
 
 function signature(sig) {

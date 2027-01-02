@@ -97,6 +97,18 @@ const DOORS: Record<string, (args: Json) => Json> = {
   "door.expect": ({ open, account }) => ({ ok: open ? { expected: { account, links: { app: PLAIN }, expires_at: UNTIL } } : { called_off: { account } } }),
 };
 
+const [CAROL, DAN, ERIN, EVE] = ["ca", "da", "e1", "e0"].map((of) => `per_${of.repeat(32)}`) as [string, string, string, string];
+/** A home with people who were removed, each with another thing left of what they had, and an account that never came in and is blocked. */
+const OUT: Record<string, (args: Json) => Json> = {
+  ...DOORS,
+  "door.list": ({ show }) => {
+    const gone = (account: string, name: string, state: string, revision: number) => ({ account, name, admitted: false, administrator: false, person: fixtureId("usr", revision), revision, state, bytes: 0, erasable: false });
+    const here = { ...gone(BOB, "bob", "live", 1), admitted: true };
+    return { ok: show === "rules" ? { rules: { rules: [{ account: BOB, person: fixtureId("usr", 1), rule: "allow" }, { account: CAROL, person: fixtureId("usr", 7), rule: "deny" }, { account: EVE, rule: "deny" }], more: false } } : { people: { people: [here, gone(CAROL, "carol", "archived", 7), gone(DAN, "dan", "erased", 9), gone(ERIN, "erin", "purging", 4)], more: false } } };
+  },
+  "door.allow": ({ account }) => ({ ok: { allowed: { account } } }),
+};
+
 /** What a script's token came to, which is shown once. */
 const TOKEN = { op: "channel.create", args: { label: "My script" }, title: "My script", ok: { created: { channel: "std_1", token: "a-token" } } };
 
@@ -104,7 +116,7 @@ const TOKEN = { op: "channel.create", args: { label: "My script" }, title: "My s
 const WAYS: Record<string, () => Promise<Json[]>> = {
   async secret() {
     const key = await opened("secret");
-    key.types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+    key.types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
     await key.press("Continue");
     await until(() => key.calls.length === 2);
     const account = await opened("secret");
@@ -153,7 +165,11 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
     await theirs.choose(BOB);
     await theirs.press("Get a link");
     await theirs.press("Cancel the link");
-    const calls = [...first.calls, ...linked.calls, ...own.calls, ...theirs.calls];
+    const again = await opened("security", { answers: OUT });
+    await again.press("Allow someone again");
+    await again.choose(CAROL);
+    await again.press("Allow again");
+    const calls = [...first.calls, ...linked.calls, ...own.calls, ...theirs.calls, ...again.calls];
     for (let row = 0; row < rows; row++) {
       for (let nth = 0; nth < 2; nth++) {
         const page = await opened("security");
@@ -215,7 +231,7 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(words(own), ["Open this link on the new computer", "It opens in the CYFR app, or says where to get the app.", PLAIN, TO_YOURSELF, `One new computer of yours can ask to be let in with this link until ${at}.`]);
   assert.deepEqual(own.form().querySelectorAll("button").map((made) => made.textContent), ["Cancel the link", "Close", "Copy"]);
   await own.press("Cancel the link");
-  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Cancelled", "The link for adding your computer was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
+  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Cancelled", "The link for adding your computer was cancelled."]]);
 
   const theirs = await opened("security", { answers: DOORS });
   await theirs.press("Let someone add a computer");
@@ -227,7 +243,44 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args), [{ account: BOB, open: true }]);
   assert.deepEqual(words(theirs), ["Send them this link", "They open it on their new computer. It opens in the CYFR app, or says where to get the app.", PLAIN, `One new computer of @bob (…b0b0b0b0) can ask to be let in with this link until ${at}.`, "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it."]);
   await theirs.press("Cancel the link");
-  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Cancelled", "The link for adding a computer of @bob (…b0b0b0b0) was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
+  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Cancelled", "The link for adding a computer of @bob (…b0b0b0b0) was cancelled."]]);
+});
+
+test("somebody who was removed or blocked is allowed again on the Security page alone, as they stood when it was said what comes of that", async () => {
+  const words = (page: Awaited<ReturnType<typeof opened>>) => page.form().querySelectorAll("h2, p").filter((made) => !made.hidden && made.textContent !== "").map((made) => made.textContent);
+  const asked = (page: Awaited<ReturnType<typeof opened>>) => page.calls.filter(({ op }) => op === "door.allow").map(({ args }) => args);
+  const page = await opened("security", { answers: OUT });
+  await page.press("Allow someone again");
+  // Whoever is here is not offered, nor is somebody while what they kept is being erased.
+  assert.deepEqual(page.fields("option").map((made) => made.textContent), ["Choose one", "@carol (…cacacaca)", "@dan (…dadadada)", "(…e0e0e0e0)"]);
+  await page.press("Allow again");
+  assert.deepEqual([asked(page), words(page)], [[], ["Allow someone again"]]);
+  for (const [who, says] of [[EVE, /^They can sign in to this CYFR/], [DAN, /^What they had here was erased, and they start again\./], [CAROL, /^They get back their threads, files, memory and credentials/]] as const) {
+    await page.choose(who);
+    assert.match(words(page)[1] ?? "", says);
+  }
+  await page.press("Allow again");
+  assert.deepEqual([asked(page), words(page)], [[{ account: CAROL, seen: 7 }], ["@carol (…cacacaca) is allowed again", "They can sign in here again."]]);
+
+  const never = await opened("security", { answers: OUT });
+  await never.press("Allow someone again");
+  await never.choose(EVE);
+  await never.press("Allow again");
+  assert.deepEqual(asked(never), [{ account: EVE, seen: 0 }]);
+
+  // Somebody else did something about them meanwhile: nothing that was said of them is done.
+  const late = await opened("security", { answers: { ...OUT, "door.allow": () => ({ ok: { changed: { revision: 8 } } }) } });
+  await late.press("Allow someone again");
+  await late.choose(CAROL);
+  await late.press("Allow again");
+  assert.deepEqual([late.status(), words(late)[0]], ["Something about them changed since you opened this page. Nothing was done. Open it again.", "Allow someone again"]);
+
+  const nobody = await opened("security", { answers: { ...OUT, "door.list": ({ show }) => ({ ok: { [show]: { [show]: [], more: false } } }) } });
+  await nobody.press("Allow someone again");
+  assert.deepEqual(words(nobody), ["Allow someone again", "Nobody here is removed or blocked."]);
+  const unread = await opened("security", { answers: { ...OUT, "door.list": () => refused("busy") } });
+  await unread.press("Allow someone again");
+  assert.equal(unread.status(), "Who was removed or blocked couldn’t be read. Open this page again.");
 });
 
 test("Security says each way a new computer comes by: the address where there is one, the private link's door where there may be one, and no door where the home says that it has no link", async () => {
@@ -258,16 +311,16 @@ test("Security says each way a new computer comes by: the address where there is
 
 test("a door that stands open is said on Security with the way to call it off, whoever opened it, and a page whose door's time is up says so and has nothing left to call off", async () => {
   const expected = { at: UNTIL - 600_000, until: UNTIL, by: "administrator" };
-  const page = await opened("security", { answers: { ...DOORS, "pairing.waiting": () => ({ ok: { waiting: { devices: [], expected } } }) } });
+  const page = await opened("security", { answers: { ...DOORS, "pairing.expected": () => ({ ok: expected ? { expected } : { nobody: {} } }) } });
   const row = page.form().all.filter((made) => made.getAttribute("class") === "row").find((made) => /made a link/.test(made.textContent))!;
   assert.deepEqual([row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)], [`An administrator made a link for a new computer of yours. It works until ${new Date(UNTIL).toLocaleTimeString(undefined, { timeStyle: "short" })}.`, ["Cancel the link"]]);
   // Where the home refuses, the page says so: its person did not ask for that link, and has to know that it still works.
-  const busy = await opened("security", { answers: { ...DOORS, "pairing.waiting": () => ({ ok: { waiting: { devices: [], expected } } }), "pairing.expect": () => ({ refusal: { class: "unavailable", reason: "busy", message: "Try again in a moment.", stage: "room" } }) } });
+  const busy = await opened("security", { answers: { ...DOORS, "pairing.expected": () => ({ ok: expected ? { expected } : { nobody: {} } }), "pairing.expect": () => ({ refusal: { class: "unavailable", reason: "busy", message: "Try again in a moment.", stage: "room" } }) } });
   await busy.press("Cancel the link");
   assert.deepEqual([busy.status(), busy.form().querySelectorAll("h2")[0]?.textContent, busy.form().textContent.includes("made a link for a new computer of yours")], ["Try again in a moment.", "Security", true]);
   await page.press("Cancel the link");
   // Its person's own press closes whatever anybody opened for their account.
-  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Cancelled", "The link for adding your computer was cancelled. If a computer already asked, it’s still waiting to be let in."]]);
+  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Cancelled", "The link for adding your computer was cancelled."]]);
 
   const over = await opened("security", { answers: { ...DOORS, "pairing.expect": () => ({ ok: { expected: { links: { app: PLAIN }, expires_at: Date.now() - 1 } } }) } });
   await over.press("Add another computer");
@@ -298,7 +351,7 @@ test("no page that has to do with a new computer says door: that is our own name
   const reads = (page: Awaited<ReturnType<typeof opened>>) => void said.push(page.form().textContent);
   const expected = { at: UNTIL - 600_000, until: UNTIL, by: "server" };
   for (const ways of [{ app: true, browser: "https://cyfr.example" }, { app: false, browser: "https://cyfr.example" }, { app: false }, undefined]) {
-    const page = await opened("security", { answers: { ...DOORS, "settings.ways": () => (ways ? { ok: { ways } } : refused("not_found")), "pairing.waiting": () => ({ ok: { waiting: { devices: [], expected } } }) } });
+    const page = await opened("security", { answers: { ...DOORS, "settings.ways": () => (ways ? { ok: { ways } } : refused("not_found")), "pairing.expected": () => ({ ok: expected ? { expected } : { nobody: {} } }) } });
     reads(page);
     if (ways?.app === false) continue;
     await page.press("Add another computer");
@@ -358,7 +411,7 @@ test("an app that came by the private link names no address of its own to a prov
 
 test("a secret is sealed in this window: the host is handed what is sealed and never what was typed, and nothing is left of it", async () => {
   const { types, press, says, calls, answered, form, token } = await opened("secret");
-  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
   const field = form().querySelectorAll("input").find((made) => made.getAttribute("type") === "password") as FakeElement;
   // No browser is there that would offer to keep it.
   assert.equal(field.getAttribute("autocomplete"), "off");
@@ -402,20 +455,13 @@ test("an account is connected by a page that brings its person back to the app, 
   assert.deepEqual(signed.answered.at(-1), { t: "closed", token: signed.token });
 });
 
-test("whoever removed a device hears where else one that is lost has to be shut out, and is led to their account's devices, whose address the host alone has", async () => {
+test("whoever removed a device hears where else one that is lost has to be shut out, and the page leads nowhere", async () => {
   const device = "sha256:4985612640f088a1ffffffffffffffffffffffffffffffffffffffffffffffff";
   const done = { op: "pairing.remove", args: { device }, title: "Remove this device", ok: { removed: { device } } };
-  const { form, press, answered, says, token } = await opened("security", { more: { done } });
-  const words = /That device can’t open this CYFR anymoreIs it lost or stolen\? Then remove it everywhere:At accounts\.example, under “Your devices”, remove 4985 6126 40f0 88a1 too\. Then it can’t open any of your CYFRs, usually within five minutes\.Sign it out of your Google or Apple account or password manager\. Your passkey may be in there, and would let it in again\./;
-  assert.match(form().textContent, words);
-  await press("Open “Your devices”");
-  const visit = answered.at(-1)!;
-  assert.deepEqual({ ...visit, id: 0 }, { t: "visit", id: 0, token });
-  says({ t: "ret", token, id: visit.id, ok: {} });
-  await settle();
-  // The steps stand there still: the second is for after it.
-  assert.match(form().textContent, words);
-  assert.match(form().textContent, /It is open in your browser\./);
+  const { form } = await opened("security", { more: { done } });
+  assert.match(form().textContent, /That device can no longer open this CYFRIs it lost or stolen\? Then remove it everywhere:If it had a passkey of its own, remove that passkey at accounts\.example, under Your passkeys\. That signs out every browser and device it let in, usually within five minutes\.Sign it out of your Google or Apple account or password manager\. Your passkey may be in there, and would let it in again\.Sign out its browsers here: open Security and press “Sign out everywhere else”\.In each of your other CYFRs, open Security: remove the device, which has the code 4985 6126 40f0 88a1 there too, and press “Sign out everywhere else”\./);
+  // A computer is on no account: the one key is the one that closes the page.
+  assert.deepEqual(form().querySelectorAll("button").map((key) => key.textContent), ["Close"]);
 });
 
 test("what a signed call came to is said in the browser's words, at the home's own address, and copied by the host", async () => {
@@ -486,13 +532,13 @@ test("a form says that it reads, is called off meanwhile, and says so where its 
   await reading.press("Cancel");
   assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, true]);
   const none = await opened("pair", { answers: { "vault.list": () => refused("unavailable") } });
-  assert.match(none.form().textContent, /Couldn’t read this CYFR\. Close this and try again\./);
+  assert.match(none.form().textContent, /Your credentials couldn’t be read\. Close this and try again\./);
 });
 
 test("what a form began is asked under its own token, and of nobody once it is gone", async () => {
   const { types, press, calls, silence, says, token, answered, shows, form } = await opened("secret");
   silence();
-  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
   await press("Continue");
   const [{ id }] = calls as [Json];
   // Its session is over before the key to seal to came, and another form stands there by then.
@@ -517,7 +563,7 @@ test("a form that holds what its person typed says so before it is closed, by it
       await settle();
       wait(GUARD_MS);
     };
-    types({ Name: "OpenAI", Secret: KEY });
+    types({ Name: "OpenAI", "API key": KEY });
     await leaves();
     assert.deepEqual([form().open, closed(answered)], [true, 0], by);
     assert.match(form().textContent, says);
@@ -596,7 +642,7 @@ test("whoever goes on with a form that they were about to close is told so no mo
   const came: Json = { refusal: busy };
   const { form, status, types, press, button, answered, calls } = await opened("secret", { answers: { "vault.put": () => came } });
   const isClosed = () => answered.some(({ t }) => t === "closed");
-  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
   await press("Cancel");
   assert.equal(status(), warning);
   types({ Name: "OpenAI 2" });
@@ -625,7 +671,7 @@ test("whoever goes on with a form that they were about to close is told so no mo
 
 test("a card takes the place of the form whose call it is for, and what was signed for is at work until it is said how it ended", async () => {
   const { types, press, says, token, card, form, shows, answered } = await opened("secret", { answers: { "vault.put": () => undefined } });
-  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  types({ Name: "OpenAI", "API key": KEY, Hosts: "api.openai.com" });
   await press("Continue");
   await until(() => answered.some(({ op }) => op === "vault.put"));
   const asked = form();

@@ -17,12 +17,10 @@ use prima::net::is_credential;
 use crate::locus::brain::reason::CUT;
 
 /// The credentials a value alone tells: what each begins with, and how many
-/// characters of base64url follow, no more and no fewer.
-const SHAPES: [(&str, usize); 3] = [("cyfr_sk_", 32), ("whsec_", 32), ("cnf_", 43)];
-/// A signed token: this, its payload, a dot and its signature.
-const SIGNED: &str = "SFMyNTY.";
-const MAX_PAYLOAD: usize = 1_024;
-const SIGNATURE: usize = 43;
+/// characters of base64url follow, no more and no fewer. The first is what a
+/// person publishes with (`registry_wire.json`, `tokens`), the second what signs a
+/// webhook at many a service.
+const SHAPES: [(&str, usize); 2] = [("cyfr_pt_", 52), ("whsec_", 32)];
 
 /// The headers whose value is a credential, whatever stands before their name and
 /// before a dash, beside those that Teller lets nobody else set
@@ -99,28 +97,14 @@ fn shape_at(text: &str, at: usize) -> Option<usize> {
     let rest = &bytes[at..];
     let starts = |at: usize| {
         let rest = bytes.get(at..).unwrap_or_default();
-        let shaped = SHAPES.iter().map(|(prefix, _)| *prefix);
-        shaped
-            .chain([SIGNED])
-            .any(|prefix| rest.starts_with(prefix.as_bytes()))
+        let mut shapes = SHAPES.iter();
+        shapes.any(|(prefix, _)| rest.starts_with(prefix.as_bytes()))
     };
     let ends = |at: usize| bytes.get(at).is_none_or(|b| !is_base64url(*b)) || starts(at);
-    let drawn = |at: usize, length: usize| {
-        (run(bytes, at, length, is_base64url) == length && ends(at + length)).then_some(at + length)
-    };
-    let shaped = SHAPES.iter().find(|it| rest.starts_with(it.0.as_bytes()));
-    let end = if let Some((prefix, length)) = shaped {
-        drawn(at + prefix.len(), *length)?
-    } else if rest.starts_with(SIGNED.as_bytes()) {
-        let payload = at + SIGNED.len();
-        let length = run(bytes, payload, MAX_PAYLOAD + 1, is_base64url);
-        let dot = payload + length;
-        let stands = (1..=MAX_PAYLOAD).contains(&length) && bytes.get(dot) == Some(&b'.');
-        drawn(stands.then_some(dot + 1)?, SIGNATURE)?
-    } else {
-        return None;
-    };
-    Some(end - at)
+    let (prefix, length) = SHAPES.iter().find(|it| rest.starts_with(it.0.as_bytes()))?;
+    let whole = prefix.len() + length;
+    let is_drawn = run(bytes, at + prefix.len(), *length, is_base64url) == *length;
+    (is_drawn && ends(at + whole)).then_some(whole)
 }
 
 fn shapes(text: &str) -> String {
@@ -128,7 +112,7 @@ fn shapes(text: &str) -> String {
     let (mut kept, mut at) = (0, 0);
     while at < text.len() {
         // Each begins with one of these letters, so little else is looked at.
-        let may_begin = matches!(text.as_bytes()[at], b'c' | b'w' | b'S');
+        let may_begin = matches!(text.as_bytes()[at], b'c' | b'w');
         match may_begin.then(|| shape_at(text, at)).flatten() {
             Some(length) => {
                 out.push_str(&text[kept..at]);
@@ -310,11 +294,13 @@ mod tests {
 
     #[test]
     fn a_credential_of_a_shape_is_masked_whole_and_no_other_run_is() {
-        let key = format!("cyfr_sk_{}", sample('a', 32));
+        // As the registry gives one.
+        let wire = prima::testkit::vectors("registry_wire");
+        let given = wire.cases("tokens").iter();
+        let mut given = given.filter_map(|it| it["result"]["token"].as_str());
+        let key = given.next().unwrap().to_owned();
         let hook = format!("whsec_{}", sample('b', 32));
-        let confirms = format!("cnf_{}", sample('-', 43));
-        let token = format!("SFMyNTY.{}.{}", sample('p', 200), sample('s', 43));
-        for one in [&key, &hook, &confirms, &token] {
+        for one in [&key, &hook] {
             assert_eq!(masked(one), MASK);
             assert_eq!(
                 masked(&format!("it was {one}, or so")),
@@ -327,13 +313,7 @@ mod tests {
             &key[..key.len() - 1],
             &format!("{key}a"),
             &format!("whsec_{}!{}", sample('b', 16), sample('b', 15)),
-            &format!("SFMyNTY..{}", sample('s', 43)),
-            &format!(
-                "SFMyNTY.{}.{}",
-                sample('p', MAX_PAYLOAD + 1),
-                sample('s', 43)
-            ),
-            "cyfr_sk_",
+            "cyfr_pt_",
         ] {
             assert_eq!(masked(not_one), *not_one);
         }
@@ -497,15 +477,7 @@ mod tests {
             let once = masked(text);
             assert_eq!(masked(&once), once);
         }
-        for piece in [
-            "cyfr_sk_",
-            "SFMyNTY.a",
-            "bearer ",
-            "a:",
-            "a://",
-            "cookie",
-            " \t",
-        ] {
+        for piece in ["cyfr_pt_", "bearer ", "a:", "a://", "cookie", " \t"] {
             let long = piece.repeat((1 << 20) / piece.len());
             assert!(masked(&long).len() <= long.len() * 4, "{piece}");
         }

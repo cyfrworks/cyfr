@@ -65,6 +65,7 @@ type stackEngine interface {
 	ForgetJoin() error
 	Start(ctx context.Context, cause string) (access.Receipt, error)
 	StartWithin(ctx context.Context, cause string, health time.Duration) (access.Receipt, error)
+	EndedSaying(ctx context.Context) (service, why string)
 	Stop(ctx context.Context, cause string, all bool) (access.Receipt, error)
 	CloseServe(ctx context.Context) error
 }
@@ -326,12 +327,12 @@ func joinRequestID(id string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// The terminal a first run and a change of how CYFR is reached ask on: whether there is
-// one (--no-interactive and CYFR_NO_INTERACTIVE say there is not) and its
-// input. Tests stand in for both.
+// askInput is what a question's answer is read from, and drawsAtTerminal whether
+// what cyfr draws, as a QR code or a line that it takes back, comes out at the
+// terminal of a person. Tests stand in for both.
 var (
-	askTerminal           = func() bool { return prompt.IsInteractive(flagNoInteractive) }
-	askInput    io.Reader = os.Stdin
+	askInput        io.Reader = os.Stdin
+	drawsAtTerminal           = func() bool { return prompt.IsInteractive(flagNoInteractive) }
 )
 
 // accessOptions are the inputs of the browser address `cyfr access
@@ -624,13 +625,15 @@ func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptio
 			}
 			what = fmt.Sprintf("This joins this machine to your tailnet as `%s`, after removing its current tailnet identity, %s", joinName(o), removed)
 		}
-		fmt.Fprintln(out, what+".")
-		fmt.Fprintln(out, tailnetNamePublic)
-		fmt.Fprintln(out, tailnetNeeds)
+		at, done := askedAt(out, true)
+		defer done()
+		fmt.Fprintln(at, what+".")
+		fmt.Fprintln(at, tailnetNamePublic)
+		fmt.Fprintln(at, tailnetNeeds)
 		if means != "" {
-			fmt.Fprintln(out, means)
+			fmt.Fprintln(at, means)
 		}
-		a, err := ask(ctx, in, out, "Join it? (yes/no)", "no")
+		a, err := ask(ctx, in, at, "Join it? (yes/no)", "no")
 		if err != nil {
 			return interruption{errQuestionInterrupted}
 		}
@@ -844,7 +847,7 @@ At a terminal, cyfr access shows how your CYFR is reached and asks what the firs
 		if err := cobra.NoArgs(cmd, args); err != nil {
 			return err
 		}
-		if resume, _ := cmd.Flags().GetBool("resume"); !resume && !askTerminal() {
+		if resume, _ := cmd.Flags().GetBool("resume"); !resume && !personAt(cmd.OutOrStdout()) {
 			return errors.New("say what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address; cyfr access link on, off, show, rotate, relay or expect is for the private link; and cyfr access status shows how CYFR is reached")
 		}
 		return nil
@@ -955,10 +958,11 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if browser == access.BrowserDomain {
 		if taken := takenPorts(ctx); taken != "" {
 			http, https := domainPorts()
-			fmt.Fprintln(out, taken+" used by another program on this machine, and to serve a domain itself CYFR needs ports "+http+" and "+https+".")
-			if !yes && askTerminal() && access.PublicDomain(o.domain) {
-				return offerProxy(ctx, in, out, o)
+			taken += " used by another program on this machine, and to serve a domain itself CYFR needs ports " + http + " and " + https + "."
+			if !yes && personAt(out) && access.PublicDomain(o.domain) {
+				return offerProxy(ctx, in, out, taken, o)
 			}
+			fmt.Fprintln(out, taken)
 		}
 	}
 	target := access.Target{Browser: browser, Domain: o.domain, ACMEEmail: o.acmeEmail, Publish: o.publish, Hops: o.proxyHops}
@@ -970,7 +974,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if err != nil {
 		return err
 	}
-	if !yes && !askTerminal() {
+	if !yes && !personAt(out) {
 		return showUnconfirmed(ctx, target, o, out)
 	}
 	choice := joinChoice{optionsGiven: o.hostname != "" || o.keyFile != "", onAuthURL: openJoinLink(o.noOpen, out)}
@@ -984,7 +988,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 				return accessChange{}, err
 			}
 		}
-		if target.Link = defaultLink(); target.Link == access.LinkOn {
+		if target.Link = defaultLink(out); target.Link == access.LinkOn {
 			if err := linkable(o.again); err != nil {
 				return accessChange{}, err
 			}
@@ -1000,10 +1004,14 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			return accessChange{}, err
 		}
 		c := accessChange{target: target, p: p, join: join, fresh: neverBooted()}
+		// A first start's change was asked for by its answer.
+		asks := !yes && o.first == nil
+		shown, done := askedAt(out, asks)
+		defer done()
 		if o.first == nil {
-			printPreview(out, p, c.consequences())
+			printPreview(shown, p, c.consequences())
 		} else if browser != access.BrowserNone {
-			printPreview(out, besideLink(p), c.consequences())
+			printPreview(shown, besideLink(p), c.consequences())
 		}
 		// The images the new head starts and this machine lacks are
 		// pulled, each said, once the change is confirmed and before it
@@ -1020,10 +1028,10 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			}
 			return c, nil
 		}
-		if yes || o.first != nil {
+		if !asks {
 			return pulled()
 		}
-		a, err := ask(ctx, in, out, "Make this change? (yes/no)", "no")
+		a, err := ask(ctx, in, shown, "Make this change? (yes/no)", "no")
 		if err != nil {
 			// What the join before the question did stands; the
 			// change is not made.
@@ -1352,14 +1360,14 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 	}
 	words, err := e.Words()
 	printReached(out, words, err)
-	fmt.Fprint(out, "\n"+waysAsked)
+	fmt.Fprintln(out)
 	in := bufio.NewReader(askInput)
 	chosen, err := askWay(ctx, in, out, "Choose, or press Enter to keep it as it is", "")
 	if err != nil || chosen == 0 {
 		return err
 	}
 	was, err := e.Head()
-	if err == nil && chosen == appOnly && !was.Link() && defaultLink() == "" && (was.Browser == access.BrowserNone || neverBooted()) {
+	if err == nil && chosen == appOnly && !was.Link() && defaultLink(out) == "" && (was.Browser == access.BrowserNone || neverBooted()) {
 		// Where an address goes, the preview's list says it.
 		fmt.Fprintln(out, access.LinkStaysOff)
 	}

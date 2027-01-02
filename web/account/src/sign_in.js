@@ -16,10 +16,11 @@ export const CHALLENGE_BYTES = 32
 export const MAX_FRAGMENT_BYTES = 32768
 
 const REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at"]
-// That a device is let in has no return: the answer goes to the app on that computer.
-const BY_PURPOSE = {sign_in: ["return"], confirm: ["return", "subject"], let_in: ["kid"]}
+// That a computer is let in has no return: the answer goes to the app on that
+// computer, which put a number of its own into the request.
+const BY_PURPOSE = {sign_in: ["return"], confirm: ["return", "subject"], let_in: ["kid", "attempt"]}
 // What a confirm request may carry: the confirmation's record, whose
-// digest is its subject, and its title. And what one that lets a device in
+// digest is its subject, and its title. And what one that lets a computer in
 // says of one that was removed there, and of no other.
 const OPTIONAL = {sign_in: [], confirm: ["record", "title"], let_in: ["removed"]}
 const MAX_TITLE_BYTES = 255
@@ -39,6 +40,7 @@ export function readRequest(map) {
   check(map, "expires_at", isMs)
   if (map.purpose === "let_in") {
     check(map, "kid", isDigest)
+    binary(map, "attempt", CHALLENGE_BYTES)
     if (Object.hasOwn(map, "removed")) check(map, "removed", (value) => value === true)
     return map
   }
@@ -52,9 +54,8 @@ export function readRequest(map) {
 
 const isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES
 
-export function isText(value) {
-  return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
-}
+/** Whether a person who is shown `value` sees what it says (Prima's `is_shown`): it is text, and holds no control character and none that has what is around it read in another order. */
+export const isText = (value) => typeof value === "string" && /^[^\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/u.test(value)
 
 /**
  * The change a confirm request signs, in its own words, once the record it

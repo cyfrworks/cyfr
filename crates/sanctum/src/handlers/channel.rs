@@ -125,7 +125,8 @@ impl ChannelHandlers for Sanctum {
             let athanor = call.enter(tx)?.athanor();
             let rows = core.rows(tx);
             let after = call.args().after.map(|after| after.to_string());
-            let mut page = rows.channels_after(athanor, after.as_deref().unwrap_or_default())?;
+            let after = after.as_deref().unwrap_or_default();
+            let mut page = rows.channels_after(athanor, after, PAGE + 1)?;
             let more = page.len() > PAGE;
             page.truncate(PAGE);
             let mut told = Vec::with_capacity(page.len());

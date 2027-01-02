@@ -383,7 +383,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	fetchManifest = func(ctx context.Context, v string) (*release.Manifest, error) {
 		return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaRelease}, nil
 	}
-	fetchScaffold = func(v string) (scaffoldRelease, error) {
+	fetchScaffold = func(_ context.Context, v string) (scaffoldRelease, error) {
 		s.scaffold++
 		s.logLine("SCAFFOLD FETCH " + v)
 		return fakeScaffold{s, v}, nil
@@ -988,11 +988,22 @@ func (s *updateScenario) backupScaffold() {
 // with no terminal when terminal is false, for the test.
 func askWith(t *testing.T, terminal bool, answer io.Reader) {
 	t.Helper()
-	savedTerminal, savedPerson, savedInput := askTerminal, personAtTerminal, askInput
-	t.Cleanup(func() { askTerminal, personAtTerminal, askInput = savedTerminal, savedPerson, savedInput })
-	askTerminal = func() bool { return terminal }
-	personAtTerminal = askTerminal
+	keepTerminal(t)
+	atTerminal(terminal)
 	askInput = answer
+}
+
+// atTerminal has a person at the terminal that cyfr runs on, or none.
+func atTerminal(person bool) {
+	personAtTerminal = func() bool { return person }
+	drawsAtTerminal, ownTerminal = personAtTerminal, personAtTerminal
+}
+
+// keepTerminal puts the terminal and its input back as they are once t ends.
+func keepTerminal(t *testing.T) {
+	t.Helper()
+	person, draws, own, input := personAtTerminal, drawsAtTerminal, ownTerminal, askInput
+	t.Cleanup(func() { personAtTerminal, drawsAtTerminal, ownTerminal, askInput = person, draws, own, input })
 }
 
 // treeOf is every path under dir with its bytes, mode and owner, so a test

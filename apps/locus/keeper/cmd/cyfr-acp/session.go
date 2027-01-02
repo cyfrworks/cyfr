@@ -18,11 +18,10 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// What a command asks of the program beside its running session: a listing
-// of its models, a removal. Each runs a process of its own, beside the
-// driver's loop (apart), and leaves none. What a listing leaves to be tidied
-// up after its answer goes on beside the loop too (tidying), until the driver
-// closes.
+// What a command asks of the program beside its running session, a listing of
+// its models: in a process of its own, beside the driver's loop (apart), which
+// leaves none. What it leaves to be tidied up after its answer goes on beside
+// the loop too (tidying), until the driver closes.
 
 // apart runs `work` beside the driver's loop and hands the loop what it
 // answers. Close stops it, and returns once it has ended its program.
@@ -283,37 +282,10 @@ func (o *oneOff) heard(m rpc) {
 	}
 }
 
-// listed says whether the program lists the session, among those of the
-// folder `cwd` or, for "", among all it has. Only a listing read to its last
-// page says it does not.
-func (o *oneOff) listed(session, cwd string) (bool, error) {
-	seen, deadline := map[string]bool{}, time.Now().Add(o.wait)
-	for cursor := ""; ; {
-		m, err := o.call("session/list", listParams(cwd, cursor))
-		if err == nil && m.Error != nil {
-			err = errors.New("it refused to list its sessions")
-		}
-		if err != nil {
-			return false, err
-		}
-		here, next, err := readPage(m.Result, session)
-		if err != nil || here || next == "" {
-			return here, err
-		}
-		if seen[next] || time.Now().After(deadline) {
-			return false, errPages
-		}
-		seen[next], cursor = true, next
-	}
-}
-
 var errPages = errors.New("its listing of its sessions had no end CYFR could read")
 
-func listParams(cwd, cursor string) map[string]any {
+func listParams(cursor string) map[string]any {
 	params := map[string]any{}
-	if cwd != "" {
-		params["cwd"] = cwd
-	}
 	if cursor != "" {
 		params["cursor"] = cursor
 	}
@@ -379,9 +351,9 @@ func deletes(m rpc) bool { return m.Error == nil || m.Error.Code == codeNotFound
 // one of the driver's own can be made.
 func (d *driver) removes(caps agentCapabilities) bool {
 	if d.p.removal != nil {
-		return !d.before(d.p.forgets)
+		return !d.before(d.p.hasRemoval)
 	}
-	return caps.disposable()
+	return offered(caps.Session.Delete)
 }
 
 // fresh makes a session of the command's own in `cwd`, with no server.
@@ -547,153 +519,4 @@ func (o *oneOff) selectEach(session string, until time.Time) (map[string][]strin
 
 func optionParams(session, id, value string) map[string]any {
 	return map[string]any{"sessionId": session, "configId": id, "value": value}
-}
-
-// ---------------------------------------------------------------------------
-// The removal
-
-// forget removes the session `session` by the program's documented way, and
-// nothing else. The session the program runs now is not removed: the
-// program would go on writing it.
-func (d *driver) forget(id, session string) error {
-	if d.h != nil && (d.session == session || d.starting != nil && d.starting.session == session) {
-		return d.c.Refuse(id, "That session runs now; it is closed before it is forgotten.")
-	}
-	remove := deleted
-	if d.p.removal != nil {
-		remove = func(d *driver, stop <-chan struct{}, session string) left { return byCommand(d, stop, session) }
-	}
-	return d.apart(func(stop <-chan struct{}) func() error {
-		ended := remove(d, stop, session)
-		return func() error {
-			return d.answerWith(id, ended, brainwire.NewEvent("forgot").Set("id", id).Set("session", session))
-		}
-	})
-}
-
-func (d *driver) unremovable() left {
-	return left{words: d.p.title + " has no documented way to remove a session at the version installed, so it keeps its own copy.", why: brainwire.Unsupported}
-}
-
-// deleted removes a session by ACP's session/delete, which succeeds on one
-// already absent, and proves it by the program's own listing of every
-// session it has: both, since a session the listing lacks was not removed
-// by a delete that failed. A delete the program refused is a plain refusal
-// once the listing shows the session still there, since nothing was done.
-func deleted(d *driver, stop <-chan struct{}, session string) left {
-	o, err := d.open(stop)
-	if err != nil {
-		return plainly(fmt.Sprintf("%s did not start to remove the session: %v.", d.p.title, err))
-	}
-	defer o.close()
-	if !o.caps.disposable() {
-		return d.unremovable()
-	}
-	m, err := o.call("session/delete", map[string]any{"sessionId": session})
-	switch {
-	case err != nil:
-		return unproven(fmt.Sprintf("%s did not answer the session's removal, so it may still be there: %v.", d.p.title, err))
-	case m.Error != nil && m.Error.Code == codeSignIn:
-		return left{signedOut: true}
-	}
-	here, err := o.listed(session, "")
-	switch {
-	case err == nil && !here && deletes(m):
-		return left{}
-	case err == nil && here && !deletes(m):
-		return plainly(d.p.title + " refused to remove the session, and it is still there.")
-	}
-	return unproven(d.p.title + " did not show the session as removed, so it may still be there.")
-}
-
-// byCommand removes a session with its sub-agents by the program's own
-// command (the profile's removal), and proves it by a new server that has
-// none: one that had it open goes on answering for it. The server is asked for
-// the session first, and one already absent is removed.
-func byCommand(d *driver, stop <-chan struct{}, session string) left {
-	if d.before(d.p.forgets) {
-		return d.unremovable()
-	}
-	// A command may also take a prefix of an id, and flags: a full id alone
-	// reaches it.
-	if !brainwire.IsUUID(session) {
-		return plainly("That names no session of " + d.p.title + "'s.")
-	}
-	if here, ended := d.has(stop, session); ended != (left{}) || !here {
-		return ended
-	}
-	const still = " did not show the session as removed, so it may still be there"
-	status, err := d.ran(stop, slices.Concat(d.p.removal, []string{session})...)
-	switch {
-	case errors.Is(err, brainwire.ErrNotStarted):
-		return plainly(d.p.title + " did not start to remove the session.")
-	case err != nil:
-		return unproven(fmt.Sprintf("%s%s: %v.", d.p.title, still, err))
-	}
-	here, ended := d.has(stop, session)
-	if ended != (left{}) {
-		return unproven(d.p.title + still + ".")
-	}
-	if here {
-		return plainly(fmt.Sprintf("%s did not remove the session, which is still there (its command ended with status %d); it passes over one that is open.", d.p.title, status))
-	}
-	return left{}
-}
-
-// word is what the program's refusal to go on with a session says of it.
-type word int
-
-const (
-	// unsaid is a refusal that says nothing of it by its types: the program's
-	// whole listing does.
-	unsaid word = iota
-	lacksIt
-	somethingElse
-)
-
-// says reads, at a start and at a removal alike, what a refusal to go on with
-// `session` says of it: that the program lacks it, by ACP's typed word naming
-// this very one; something else, by that word of another or the program's own
-// typed one (profile.saysElse), after which no listing says it is gone; or
-// nothing.
-func (p *profile) says(e *rpcError, session string) word {
-	missing, named := e.notFound()
-	switch {
-	case missing && named == session:
-		return lacksIt
-	case missing && named != "", p.saysElse != nil && p.saysElse(e):
-		return somethingElse
-	}
-	return unsaid
-}
-
-// has says whether a new process of the program has the session: one it
-// lists or loads, since it lists none before its first prompt; and it has
-// not one it says it lacks, or that its whole listing lacks where its refusal
-// to load it says nothing (says).
-func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
-	o, err := d.open(stop)
-	if err != nil {
-		return false, plainly(fmt.Sprintf("%s did not start to remove the session: %v.", d.p.title, err))
-	}
-	defer o.close()
-	here, err := o.listed(session, "")
-	if err == nil && here {
-		return true, left{}
-	}
-	unlisted := err == nil
-	cwd, _ := os.Getwd()
-	m, err := o.call("session/load", map[string]any{"sessionId": session, "cwd": cwd, "mcpServers": []any{}})
-	switch {
-	case err != nil:
-		return false, plainly(fmt.Sprintf("%s did not say whether it has the session: %v.", d.p.title, err))
-	case m.Error == nil:
-		return true, left{}
-	case m.Error.Code == codeSignIn:
-		return false, left{signedOut: true}
-	}
-	if said := d.p.says(m.Error, session); said == lacksIt || said == unsaid && unlisted {
-		return false, left{}
-	}
-	return false, plainly(d.p.title + " did not say whether it has the session, so it was not removed.")
 }

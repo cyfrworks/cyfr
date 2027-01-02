@@ -36,13 +36,13 @@ use prima::{
     Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream, StreamDecl,
     StreamName, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Code, Fact, FactKind, Line, LineKind};
+use sanctum::cards::{Chain, Checked, Code, Fact, FactKind, Line, LineKind, Link};
 use sanctum::ops::{
     AthanorGet, ChannelCreate, ChannelHandlers, ChannelList, ChannelPair, ChannelRevoke,
-    ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
-    PairingRefuse, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
-    SessionUnlock, SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards,
-    SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut, VaultRevoke,
+    ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingExpected,
+    SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock, SettingsGet, ShareList,
+    SharedThreadCreate, SystemAnswers, SystemCards, SystemHandlers, SystemSettle, VaultHandlers,
+    VaultIntake, VaultList, VaultPut, VaultRevoke,
 };
 use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, Parts, alice, bob, carol};
 use sanctum::{
@@ -54,6 +54,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
+
+/// For how long a browser keeps an ordinary sign-in, as its cookie says it: 14 days.
+pub const KEPT_FOR: &str = "; Max-Age=1209600";
 
 /// Where the test's home is reached, as its browser says it.
 pub const HOST: &str = "localhost:4000";
@@ -75,11 +78,6 @@ pub const LINK_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0
 /// The installation whose tunnel key is `byte` all over.
 pub fn peer(byte: u8) -> PeerKey {
     PeerKey::parse(&format!("{byte:02x}").repeat(32)).unwrap()
-}
-
-/// Bob, with a device his account's log lists.
-pub fn bob_and_device() -> Account {
-    bob().with_its_device("bob-recovery")
 }
 
 /// Starts work on the test's own runtime, and counts what of it is not
@@ -178,6 +176,7 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         fresh: None,
         replay,
         reduces_authority: Reduces::No,
+        gives_room: false,
         recorded: true,
         resource: None,
         labels: &[],
@@ -205,7 +204,7 @@ impl Operation for Send {
 impl Operation for Stop {
     const NAME: OpName = OpName::declared("thread.stop");
     const DECL: &'static OpDecl = &{
-        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Keyed);
         decl.reduces_authority = Reduces::Yes;
         decl
     };
@@ -419,7 +418,7 @@ unanswered! {
     "feed.list" FeedList,
     "file.list" FileList,
     "file.write" FileWrite,
-    "pairing.waiting" PairingWaiting,
+    "pairing.expected" PairingExpected,
     "program.create" ProgramCreate,
     "program.list" ProgramList,
     "run.list" RunList,
@@ -481,17 +480,6 @@ impl Handlers for Roster {
                 "invitation.create" => {
                     answers!(InvitationCreate, of.sanctum, InvitationHandlers::create)
                 }
-                "pairing.refuse" => {
-                    let (owner, again) = (of.sanctum.clone(), of.sanctum.clone());
-                    let first = move |call: Admitted<PairingRefuse>| -> Answered<_> {
-                        Box::pin(async move { PairingHandlers::refuse(&*owner, call).await })
-                    };
-                    let again = move |call: Repeat<PairingRefuse>| -> Answered<_> {
-                        Box::pin(async move { PairingHandlers::refuse_repeat(&*again, call).await })
-                    };
-                    gate.answer::<PairingRefuse>(&caller, raw, first, again)
-                        .await
-                }
                 "session.end" => answers!(SessionEnd, of.sanctum, SessionHandlers::end),
                 "session.lock" => answers!(SessionLock, of.sanctum, SessionHandlers::lock),
                 "session.unlock" => answers!(SessionUnlock, of.sanctum, SessionHandlers::unlock),
@@ -530,12 +518,20 @@ impl Handlers for Roster {
                 }
                 "thread.stop" => {
                     let thread = of.thread.clone();
+                    let store = of.sanctum.store().clone();
                     let first = move |call: Admitted<Stop>| -> Answered<Value> {
                         Box::pin(async move {
                             let of = call.args().thread.to_string();
                             thread.stopped.lock().unwrap().push(of);
                             let last = thread.said.borrow().last().cloned();
                             let works = last.is_some_and(|it| it["turn"]["state"] == "working");
+                            // As the real one, which writes down that it was asked also
+                            // where nothing goes on.
+                            let ends = store.write(Lane::Control, move |tx| {
+                                drop(call.enter(tx)?);
+                                call.takes_away(tx)
+                            });
+                            ends.await?;
                             Ok(if works {
                                 thread.turn("stopped");
                                 json!({ "stopped": { "turn": TURN } })
@@ -544,7 +540,10 @@ impl Handlers for Roster {
                             })
                         })
                     };
-                    gate.answer::<Stop>(&caller, raw, first, unrepeatable).await
+                    let again = |_: Repeat<Stop>| -> Answered<Value> {
+                        Box::pin(async { Ok(json!({ "idle": {} })) })
+                    };
+                    gate.answer::<Stop>(&caller, raw, first, again).await
                 }
                 "canvas.asset" => {
                     let first =
@@ -768,7 +767,7 @@ impl House {
     ) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
         let (effects, at_work) = (Spawned::default(), AtWork::default());
-        let known = [&alice(), &bob_and_device(), &carol()];
+        let known = [&alice(), &bob(), &carol()];
         let directory = Arc::new(Directory::holding(&known));
         let catalog = sanctum::ops::declare(Catalog::default());
         let catalog = opus::ops::declare(catalog);
@@ -1110,8 +1109,13 @@ impl House {
             by,
             fence: Generation::FIRST,
             number: 1,
-            code: Code::whole(Digest::of(b"whoever asks")),
-            entry,
+            chain: Chain::of(
+                Vec::new(),
+                Link {
+                    code: Code::whole(Digest::of(b"whoever asks")),
+                    entry,
+                },
+            ),
             digest: Digest::of(b"what is asked"),
             kind,
             facts,

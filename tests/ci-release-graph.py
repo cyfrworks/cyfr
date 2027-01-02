@@ -27,8 +27,9 @@
 # image is pushed by its digest, and what that digest pulls is scanned, which
 # fails on a finding, and started; only then is the digest handed on. The
 # hosting machine's image is built on the home's of its architecture by the
-# digest this run pushed. The merge takes its image's two digests by exact
-# name and attests what it printed; the CLI release packs the scaffold and
+# digest this run pushed. The merge takes its image's two digests by the
+# numbers of what the builds of this run handed on, which no other job can give
+# to a digest of its own, and attests what it printed; the CLI release packs the scaffold and
 # writes release.json from the merged digests, validates it, signs it and
 # then runs GoReleaser, which makes a draft of it; the attestation and the
 # provenance of its checksums go into that, and only then is it shown. What its
@@ -374,7 +375,17 @@ def build(**given):
         "context": ".", "platforms": "linux/${{ matrix.arch }}", "provenance": "mode=max", "outputs": BUILD_OUTPUTS, **given}}
 
 
-HAND_ON = artifact_up("digest-${{ matrix.image }}-${{ matrix.arch }}", "digest/${{ matrix.arch }}")
+def handed(**when):
+    """A matrix job's numbers of what it handed on, each given by the one job WHEN names."""
+    return {name.replace("_", "-"): f"${{{{ {its} && steps.handed.outputs.artifact-id || '' }}}}" for name, its in when.items()}
+
+
+def built(image, arch):
+    """The number of the digest that this run pushed of an image, whichever job builds it."""
+    return "${{ " + " || ".join(f"needs.{job}.outputs[format('{image}-{arch}', matrix.image)]" for job in ("images", "hosting")) + " }}"
+
+
+HAND_ON = {"id": "handed", **artifact_up("digest-${{ matrix.image }}-${{ matrix.arch }}", "digest/${{ matrix.arch }}")}
 # The merge hands its printed digest to the CLI release.
 RECORD_RUN = 'mkdir -p merged\necho "$DIGEST" > merged/digest\n'
 MERGE_RUN = (
@@ -463,17 +474,19 @@ JOBS = {
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
         ANYBODY, PULL, SCAN, BOOTS, NAMESAKES, RECORD, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {
-        "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
+        "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}},
+        outputs=handed(**{f"{i}-{a}": f"matrix.image == '{i}' && matrix.arch == '{a}'" for i in IMAGES for a in ARCHES})),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
         CHECKOUT, BUILDKIT, BUILDX, LOGIN,
-        artifact_down("digest-cyfr-${{ matrix.arch }}", "home"),
+        by_number("${{ needs.images.outputs[format('cyfr-{0}', matrix.arch)] }}", "home"),
         {"id": "home", "env": {"ARCH": "${{ matrix.arch }}"},
          "run": 'digest=$(cat "home/$ARCH")\necho "digest=$digest" >> "$GITHUB_OUTPUT"\n'},
         build(file="scripts/release/enterprise.Dockerfile", **{
             "build-contexts": "hosting=enterprise",
             "build-args": "CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}\nVERSION=${{ needs.version.outputs.version }}\n"}),
         ANYBODY, PULL, SCAN, BOOTS, RECORD, HAND_ON,
-    ], "${{ matrix.runner }}", strategy={"matrix": {"image": [ENTERPRISE], "arch": ARCHES, "include": MACHINES}}),
+    ], "${{ matrix.runner }}", strategy={"matrix": {"image": [ENTERPRISE], "arch": ARCHES, "include": MACHINES}},
+        outputs=handed(**{f"{ENTERPRISE}-{a}": f"matrix.arch == '{a}'" for a in ARCHES})),
     # What an update of the app is, signed once every check has passed, on a
     # machine that compiles and opens nothing. A candidate's is signed too, so
     # that the key is tried before a tag, and handed to nobody.
@@ -485,19 +498,20 @@ JOBS = {
     "merge": on_a_runner(["images", "hosting", "updates", *CHECKS], {
         "contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}, [
         CHECKOUT, LOGIN,
-        artifact_down("digest-${{ matrix.image }}-amd64", "digests"), artifact_down("digest-${{ matrix.image }}-arm64", "digests"),
+        *[by_number(built("{0}", arch), "digests") for arch in ARCHES],
         {"id": "manifest", "env": {"IMAGE": PUSHED}, "run": MERGE_RUN}, ANYBODY_BOTH,
         {"uses": "actions/attest-build-provenance", "with": {
             "subject-name": PUSHED, "subject-digest": "${{ steps.manifest.outputs.digest }}", "push-to-registry": True}},
         {"env": {"DIGEST": "${{ steps.manifest.outputs.digest }}"}, "run": RECORD_RUN},
-        artifact_up("merged-${{ matrix.image }}", "merged/digest"),
-    ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
+        {"id": "handed", **artifact_up("merged-${{ matrix.image }}", "merged/digest")},
+    ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}},
+        outputs=handed(**{i: f"matrix.image == '{i}'" for i in ("cyfr", ENTERPRISE, "cyfr-locus")})),
     "release": on_a_runner([TAG_JOB, "merge", "updates", *CHECKS], {
         "actions": "read", "contents": "write", "id-token": "write", "packages": "read"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}}, LOGIN,
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
-        *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
+        *[by_number("${{ needs.merge.outputs." + image + " }}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
         artifact_down("proved-against", "${{ runner.temp }}/proved"), by_number("${{ needs.updates.outputs.app }}", "${{ runner.temp }}/release/app"),
         {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, APP_HELD, MAY_RELEASE, STILL_LAST, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
         {"run": PRISM_KERNEL_RUN}, CLEAR, GORELEASER_STEP, artifact_up("checksums", "apps/codex/dist/checksums.txt", overwrite=True),
@@ -654,8 +668,12 @@ sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
 tests/prism-app-proof/tries.sh
 node tests/prism-app-proof/proof.mjs packages/ours.deb packages "$RUNNER_TEMP/pictures" --x11
 """}
+# The same by somebody new, whose account the app makes. The package is made for
+# this alone, with a passkey of the proof's own in it (tests/prism-app-proof/newcomer).
+NEWCOMER_TEST = {"env": {"RELEASE_BOOT_IMAGE": HOME},
+                 "run": 'node tests/prism-app-proof/newcomer.mjs packages/newcomer.deb "$RUNNER_TEMP/pictures/newcomer" --x11'}
 RUNS_NONE = {
-    "workspace", "workspace-tests", "parts", "prism-native", "prism-native-documents", "prism-native-systems", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
+    "workspace", "workspace-tests", "parts", "prism-native", "prism-native-documents", "prism-native-desktop", "prism-native-systems", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
     "test-programs", "directlaunch", "directlaunch-builds", "seed", "tooling", "tooling-host", "codex", "hostd", "harness",
     "rings", "update-plan",
     # These two build an older commit's, which is no release's.
@@ -733,8 +751,8 @@ def check_candidate(suites, action):
         return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
     desktop = suites["jobs"]["desktop"]
     app = [{k: v for k, v in step.items() if k != "name"} for step in desktop["steps"] if str(step.get("name", "")).startswith("Test")]
-    if app != [DESKTOP_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop) or desktop.get("if") != "contains(format(' {0} ', inputs.suites), ' desktop ')":
-        return f"suites.yml's desktop tests the app by {app}, not by its windows' tries and its proof, each with a failure that counts"
+    if app != [DESKTOP_TEST, NEWCOMER_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop) or desktop.get("if") != "contains(format(' {0} ', inputs.suites), ' desktop ')":
+        return f"suites.yml's desktop tests the app by {app}, not by its windows' tries, its proof and somebody new, each with a failure that counts"
     its = [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["update"]["steps"]]
     reason = len(its) < 2 or '--record "$RUNNER_TEMP/proved-against"' not in str(its[-2].get("run")) or step_differs(its[-1], PROVED_AGAINST)
     if reason:
@@ -3232,8 +3250,11 @@ MUTANTS = [
      change_step("hosting", BUILD, lambda s: s["with"].update({"build-args": s["with"]["build-args"].splitlines()[0] + "\n"}))),
     ("the hosting machine's image without its program", withhold("hosting", BUILD, "build-contexts")),
     ("the hosting machine's image from the home's Dockerfile", give("hosting", BUILD, file="Dockerfile")),
-    ("the home's digest of one architecture for both", give("hosting", "download-artifact", name="digest-cyfr-amd64")),
-    ("the home's digest by a pattern", give("hosting", "download-artifact", pattern="digest-cyfr-*")),
+    ("the home's digest of one architecture for both", give("hosting", "download-artifact", artifact_ids="${{ needs.images.outputs.cyfr-amd64 }}")),
+    ("the home's digest by its name", give("hosting", "download-artifact", artifact_ids="", name="digest-cyfr-${{ matrix.arch }}")),
+    ("a digest merged by its name", give("merge", "download-artifact", artifact_ids="", name="digest-${{ matrix.image }}-amd64")),
+    ("a digest handed on by another job's number", on_job("images", lambda j: j["outputs"].update({"cyfr-amd64": "${{ steps.handed.outputs.artifact-id }}"}))),
+    ("a merged digest by its name", give("release", "download-artifact", artifact_ids="", name="merged-cyfr")),
     ("the home's digest read from elsewhere", replace_in_step("hosting", 'cat "home/', 'cat "home/$ARCH"', "cat digest")),
     # The merge.
     ("digests downloaded by pattern", digests_by_pattern),
@@ -3264,7 +3285,7 @@ MUTANTS = [
     ("the CLI release without the merge", needs_dropped("release", "merge")),
     ("the merged digests downloaded by pattern", merged_by_pattern),
     ("one merged digest not downloaded", lambda wf: wf["jobs"]["release"]["steps"].remove(
-        next(s for s in wf["jobs"]["release"]["steps"] if s.get("with", {}).get("name") == f"merged-{ENTERPRISE}"))),
+        next(s for s in wf["jobs"]["release"]["steps"] if f"outputs.{ENTERPRISE} " in str(s.get("with", {}).get("artifact-ids"))))),
     ("the CLI compiled from a cache other jobs write", withhold("release", "setup-go", "cache")),
     ("the CLI compiled from a cache other jobs write, said", give("release", "setup-go", cache=True)),
     ("another cosign", give("release", "cosign-installer", cosign_release="v3.0.0")),
@@ -3664,6 +3685,8 @@ CANDIDATE_MUTANTS = [
     ("the tries of the app's windows gone", on_suite("desktop", lambda j: app_test(j).update({"run": app_test(j)["run"].replace("tests/prism-app-proof/tries.sh\n", "")}))),
     ("the tries of the app's windows with a failure that does not count", on_suite("desktop", lambda j: app_test(j).update({"run": app_test(j)["run"].replace("tries.sh", "tries.sh || true")}))),
     ("the desktop app's proof gone", on_suite("desktop", lambda j: app_test(j).update({"run": app_test(j)["run"].rsplit("node ", 1)[0]}))),
+    ("the desktop app's proof of somebody new gone", on_suite("desktop", lambda j: j["steps"].remove(step_of(j, lambda s: "newcomer.mjs" in str(s.get("run")))))),
+    ("the desktop app's proof of somebody new that may fail", on_suite("desktop", lambda j: step_of(j, lambda s: "newcomer.mjs" in str(s.get("run"))).update({"continue-on-error": True}))),
     ("the desktop app's test that may fail", on_suite("desktop", lambda j: app_test(j).update({"continue-on-error": True}))),
     ("the desktop app's test left out", on_suite("desktop", lambda j: app_test(j).update({"if": "false"}))),
     ("the desktop app's test in a shell that runs nothing", on_suite("desktop", lambda j: app_test(j).update({"shell": "true {0}"}))),

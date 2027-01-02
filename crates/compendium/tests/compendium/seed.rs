@@ -104,7 +104,7 @@ async fn every_entry_the_release_ships_is_read_whole_and_used_in_a_new_athanor()
     });
     let used = used.await.unwrap().into_iter();
     let used: Vec<_> = used.map(|it| (it.entry.to_string(), it.mount)).collect();
-    assert_eq!(used, [("s:local.cyfr:1.2.8".to_owned(), "cyfr".to_owned())]);
+    assert_eq!(used, [("s:local.cyfr:1.2.9".to_owned(), "cyfr".to_owned())]);
 }
 
 #[tokio::test]
@@ -118,7 +118,7 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
         assert_eq!(runnable, entries.runnable(rows, &entry(OPENAI))?);
         assert_eq!(runnable.entry, entry(OPENAI));
         let view = entries.inspect(rows, &entry(OPENAI))?;
-        assert_eq!(view.manifest, runnable.code.manifest);
+        assert_eq!(view.manifest, runnable.manifest);
         assert!(view.description.starts_with("OpenAI's models"));
         assert_eq!(runnable.artifact.scope, rows.scope());
         Ok(runnable)
@@ -140,7 +140,7 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
     // Its manifest's digest is of the canonical text of the shipped file.
     let manifest = shipped_file("r/openai/2.1.1/cyfr-manifest.json");
     let canonical = prima::jcs::canonical(&prima::json::read(&manifest).unwrap()).unwrap();
-    assert_eq!(runnable.code.manifest, Digest::of(canonical.as_bytes()));
+    assert_eq!(runnable.manifest, Digest::of(canonical.as_bytes()));
 
     // The key is never the reagent's to read: it is placed in the request.
     let [need] = runnable.needs.as_slice() else {
@@ -498,7 +498,7 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     let left = home.read(athanor(14), |compendium, rows| {
         let entries = compendium.entries();
         let gone = |named: &str| entries.inspect(rows, &entry(named)).is_err();
-        Ok([HTTP, OPENAI, "r:local.files:1.1.0"].map(gone))
+        Ok([HTTP, OPENAI, "r:local.files:1.1.1"].map(gone))
     });
     assert_eq!(left.await, Ok([true; 3]));
     // And the same fill, committed, is whole.

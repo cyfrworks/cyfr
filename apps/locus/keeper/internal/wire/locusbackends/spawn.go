@@ -17,13 +17,12 @@ const Pool = "backends"
 
 // Spawn is the keeper's spawn request of a session opened as o, of the
 // program p of the owner's athanor, in place, with the program's opened
-// environment env (Prima's text, "Opening a session"): its command run by
-// /bin/sh with the open's arguments as its own, a terminal told
-// TerminalType unless its environment names TERM and given its size, a
-// kept program's home and cap and whether its sessions share, the program's
-// hosts and, for an open naming packs, the person's packs. One that is apart is
-// given none of env and shares nothing. Its id and attach are the keeper
-// client's to add.
+// environment env: its command run by /bin/sh with the open's arguments as its
+// own, a terminal told TerminalType unless its environment names TERM and given
+// its size, a kept program's home and cap and whether its sessions share, the
+// program's hosts and, for an open naming packs, the person's packs. One that
+// is apart is given none of env and shares nothing. Its id and attach are the
+// keeper client's to add.
 func Spawn(p Program, o *Open, env map[string]string, place, athanor string) protocol.Request {
 	vars := make(map[string]string, len(env)+1)
 	if !o.Apart {

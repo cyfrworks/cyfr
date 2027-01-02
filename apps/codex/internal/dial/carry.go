@@ -41,9 +41,9 @@ import (
 //
 // From then on both speak HTTP/2, the app as the client. A CONNECT to the
 // host and port of home is one connection to that CYFR: 200 and its bytes
-// both ways, 503 where this computer does not reach the relay, 504 where the
-// CYFR does not answer. What the bytes say is nobody's here. The program ends
-// with its input.
+// both ways, 503 where this computer does not reach the relay, 504 where nothing
+// answers by the link, whoever it is that does not. What the bytes say is nobody's
+// here. The program ends with its input.
 
 // maxLine is the longest line the app says: a link is at most 1,024 bytes.
 const maxLine = 8 << 10

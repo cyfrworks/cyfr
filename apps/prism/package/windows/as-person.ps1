@@ -22,9 +22,11 @@ New-Item -ItemType Directory $shared | Out-Null
 $handed = foreach ($one in $args) {
   if (Test-Path -LiteralPath $one -PathType Leaf) { (Copy-Item -LiteralPath $one $shared -PassThru).FullName } else { $one }
 }
-# What the person says goes to a file, since a console of theirs is not ours.
+# What the person says goes to a file, since a console of theirs is not ours. It is
+# passed on as it comes, each line with the second it came in: a script that is ended from
+# outside has said how far it was.
 $said = Join-Path $shared "said"
-Set-Content $said ""
+New-Item $said | Out-Null
 icacls $shared /grant "${person}:(OI)(CI)M" /T /Q | Out-Null
 $quoted = @($handed | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join " "
 $command = "& $quoted *> '$said'; exit `$LASTEXITCODE"
@@ -37,6 +39,10 @@ $start.LoadUserProfile = $true
 $start.UseShellExecute = $false
 $start.WorkingDirectory = $shared
 $running = [Diagnostics.Process]::Start($start)
-$running.WaitForExit()
-Get-Content $said
+$since = [Diagnostics.Stopwatch]::StartNew()
+$lines = [IO.StreamReader]::new([IO.File]::Open($said, "Open", "Read", "ReadWrite, Delete"))
+do {
+  $isOver = $running.WaitForExit(500)
+  while ($null -ne ($line = $lines.ReadLine())) { "{0,7:f1} s  {1}" -f $since.Elapsed.TotalSeconds, $line }
+} until ($isOver)
 exit $running.ExitCode

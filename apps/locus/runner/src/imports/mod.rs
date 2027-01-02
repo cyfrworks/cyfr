@@ -151,7 +151,7 @@ impl std::error::Error for Stopped {}
 /// runs.
 pub struct Run {
     pub host: Arc<Host>,
-    /// The reagent's reference, which its events and sentences name.
+    /// The reagent's reference, which its sentences name.
     pub entry_ref: String,
     /// The limits of the node the run stands on.
     pub limits: Limits,

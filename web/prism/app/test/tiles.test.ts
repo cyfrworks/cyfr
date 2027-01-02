@@ -98,17 +98,17 @@ test("an answer names the question that was read, and the tile is then shown as 
   assert.deepEqual([made.classed("tile-form")[0]?.hidden, made.tagged("textarea").length], [true, 0]);
 });
 
-test("a question of words takes words alone, several choices are several, and in a shared thread nobody's Aqua is said to be told", async () => {
+test("a question of words takes words alone, and several choices are several", async () => {
   const { kernel } = home([where({ asks: "many" }), tile(fixtureId("til", 2), { tile_kind: "question", title: "When?", waits: true, asks: "words", question: "00000000000000aa" })]);
-  const tiles = new Tiles(kernel.as, SHARED);
+  const tiles = new Tiles(kernel.as, OWN);
   const many = await drawn(tiles, fixtureId("til", 1));
   assert.deepEqual((many.tagged("input") as Page[]).map((input) => input.getAttribute("type")), ["checkbox", "checkbox"]);
-  assert.equal(many.classed("pill")[0]?.textContent, "Waiting for an answer");
+  assert.equal(many.classed("pill")[0]?.textContent, "Waiting for you");
   for (const input of many.tagged("input") as Page[]) input.checked = true;
   many.button("Answer").click();
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual(kernel.asked("tile.act")[0]?.acts, [{ answer: { tile: fixtureId("til", 1), question: "3f9a0c1d2e4b5a69", picked: [0, 1] } }]);
-  assert.deepEqual(said(many), ["Answered for everyone. No Aqua was told.", ""]);
+  assert.deepEqual(said(many), ["Told your Aqua.", ""]);
 
   const words = await drawn(tiles, fixtureId("til", 2));
   assert.equal(words.tagged("input").length, 0);
@@ -242,13 +242,13 @@ test("tiles are read four at a time, all that is drawn is read again when the ho
   assert.equal(kernel.asked("tile.list").length, 4);
 });
 
-test("two people who have a shared tile open both see it answered once one of them answers, without the other doing anything", async () => {
+test("two screens that have a tile open both see it answered once one of them answers, without the other doing anything", async () => {
   const { kernel, held } = home([where()]);
   // Each page follows the thread's tiles for itself.
   const follows: { item(item: unknown, seq: string): void }[] = [];
   const follow = kernel.follow.bind(kernel);
   kernel.follow = (stream, subject, on) => (follows.push(on), follow(stream, subject, on));
-  const [hers, his] = [new Tiles(kernel.as, SHARED), new Tiles(kernel.as, SHARED)];
+  const [hers, his] = [new Tiles(kernel.as, OWN), new Tiles(kernel.as, OWN)];
   const [her, him] = [await drawn(hers, fixtureId("til", 1)), await drawn(his, fixtureId("til", 1))];
   (him.tagged("textarea")[0] as Page).value = "half an answer";
   (her.tagged("input")[1] as Page).checked = true;
@@ -256,7 +256,7 @@ test("two people who have a shared tile open both see it answered once one of th
   her.button("Answer").click();
   for (let turn = 0; turn < 3; turn++) await settle();
   // The home says to everyone who follows that the tiles changed.
-  for (const on of follows) on.item({ item: { refresh: false, data: { id: SHARED, kind: "reset", revision: 2, at: "" } } }, "2");
+  for (const on of follows) on.item({ item: { refresh: false, data: { id: OWN, kind: "reset", revision: 2, at: "" } } }, "2");
   for (let turn = 0; turn < 3; turn++) await settle();
   for (const page of [her, him]) {
     assert.match(page.classed("tile-answer")[0]?.textContent ?? "", /^Answered Fly · /);
@@ -264,9 +264,9 @@ test("two people who have a shared tile open both see it answered once one of th
   }
   // A tile its Aqua opened again asks again, on a page that last read it closed.
   held.set(fixtureId("til", 1), where({ revision: 3, question: "ffffffffffffffff" }));
-  for (const on of follows) on.item({ item: { refresh: false, data: { id: SHARED, kind: "reset", revision: 3, at: "" } } }, "3");
+  for (const on of follows) on.item({ item: { refresh: false, data: { id: OWN, kind: "reset", revision: 3, at: "" } } }, "3");
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([choices(him), him.classed("pill")[0]?.textContent], [[["Netlify", false], ["Fly", false]], "Waiting for an answer"]);
+  assert.deepEqual([choices(him), him.classed("pill")[0]?.textContent], [[["Netlify", false], ["Fly", false]], "Waiting for you"]);
 });
 
 test("what the home took is final on the page at once, in every drawing, whatever becomes of the reading that follows", async () => {
@@ -295,10 +295,10 @@ test("what the home took is final on the page at once, in every drawing, whateve
 
 test("a tile drawn where it may be cut off is read there and offers nothing to press, and a dismissal sends the tile its first press was of", async () => {
   const { kernel, held } = home([where({ by: "usr_other" })], { refused: { reason: "stale", at: 0, revision: 2 } });
-  const tiles = new Tiles(kernel.as, SHARED);
+  const tiles = new Tiles(kernel.as, OWN);
   const brief = await drawn(tiles, fixtureId("til", 1), undefined, true);
   // On a canvas it says who put it, what it asks and that it waits: what opens it whole stands beside it, outside what may be cut.
-  assert.equal(brief.classed("tile-head")[0]?.textContent, "bob’s AquaQuestion · T1Waiting for an answerWhere should it run?I recommend Fly.");
+  assert.equal(brief.classed("tile-head")[0]?.textContent, "bob’s AquaQuestion · T1Waiting for youWhere should it run?I recommend Fly.");
   assert.deepEqual([brief.tagged("input").length, brief.tagged("textarea").length, brief.tagged("button").length], [0, 0, 0]);
 
   // The home has another tile by the second press, and this page has not heard so: the press sends what it was of, and the home refuses it.
@@ -307,26 +307,26 @@ test("a tile drawn where it may be cut off is read there and offers nothing to p
   held.set(fixtureId("til", 1), where({ by: "usr_other", revision: 2, title: "Where should all of it run?" }));
   whole.button("Dismiss: press again").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([kernel.asked("tile.act"), said(whole)], [[{ thread: SHARED, acts: [{ dismiss: { tile: fixtureId("til", 1), seen: 1, holds: NOTHING } }] }], ["", "This changed while you looked at it. Read it as it is now."]]);
+  assert.deepEqual([kernel.asked("tile.act"), said(whole)], [[{ thread: OWN, acts: [{ dismiss: { tile: fixtureId("til", 1), seen: 1, holds: NOTHING } }] }], ["", "This changed while you looked at it. Read it as it is now."]]);
   assert.equal(whole.tagged("h3")[0]?.textContent, "Where should all of it run?");
 
   // A tile that became another between the presses takes the first press back: the button asks anew, and nothing is sent by one press.
   await press(whole);
   held.set(fixtureId("til", 1), where({ by: "usr_other", revision: 3, title: "Where?" }));
-  changed(kernel, SHARED);
+  changed(kernel, OWN);
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual([whole.tagged("h3")[0]?.textContent, armed(whole)], ["Where?", false]);
   await press(whole);
   // So does something placed inside it, which changes nothing the tile itself says: the home says only that the tiles changed.
   assert.equal(armed(whole), true);
-  changed(kernel, SHARED);
+  changed(kernel, OWN);
   assert.equal(armed(whole), false);
   assert.equal(kernel.asked("tile.act").length, 1);
   kernel.answers["tile.act"] = { acted: { tiles: [{ tile: fixtureId("til", 1), revision: 4 }] } };
   await press(whole);
   whole.button("Dismiss: press again").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual(kernel.asked("tile.act").at(-1), { thread: SHARED, acts: [{ dismiss: { tile: fixtureId("til", 1), seen: 3, holds: NOTHING } }] });
+  assert.deepEqual(kernel.asked("tile.act").at(-1), { thread: OWN, acts: [{ dismiss: { tile: fixtureId("til", 1), seen: 3, holds: NOTHING } }] });
 });
 
 test("a tile read before the stream began is held against what the stream first says, and read again unless it is the same there", async () => {
@@ -386,14 +386,14 @@ test("tiles that the home follows no more say why, and are followed again and re
 test("an acknowledgement that comes after a newer reading brings no older question back, and a reading that then fails leaves the newest that is known", async () => {
   let acknowledge = (_: unknown) => {};
   const { kernel, held } = home([where()], new Promise((resolve) => (acknowledge = resolve)));
-  const tiles = new Tiles(kernel.as, SHARED);
+  const tiles = new Tiles(kernel.as, OWN);
   const made = await drawn(tiles, fixtureId("til", 1));
   (made.tagged("input")[0] as Page).checked = true;
   made.button("Answer").click();
   await settle();
   // The answer was taken at revision 2, and its Aqua asked another question at revision 3 before the page heard of either.
   held.set(fixtureId("til", 1), where({ revision: 3, title: "And where should it sleep?", question: "ffffffffffffffff" }));
-  changed(kernel, SHARED);
+  changed(kernel, OWN);
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.equal(made.tagged("h3")[0]?.textContent, "And where should it sleep?");
   kernel.answers["tile.list"] = refusal("unavailable", "This CYFR is busy. Try again.", "unavailable");
@@ -402,7 +402,7 @@ test("an acknowledgement that comes after a newer reading brings no older questi
   // Nothing is said of it that was done to the question before: it was not answered, here or anywhere.
   assert.deepEqual(said(made), ["", "This CYFR is busy. Try again. It may have changed by now."]);
   // The newer question stands, still asked, and says that it could not be read again.
-  assert.deepEqual([made.tagged("h3")[0]?.textContent, choices(made).length, made.classed("pill")[0]?.textContent], ["And where should it sleep?", 2, "Waiting for an answer"]);
+  assert.deepEqual([made.tagged("h3")[0]?.textContent, choices(made).length, made.classed("pill")[0]?.textContent], ["And where should it sleep?", 2, "Waiting for you"]);
   assert.match(made.classed("tile-head")[0]?.textContent ?? "", /It may have changed by now\.Read again$/);
 });
 
@@ -466,18 +466,18 @@ test("a dismissal names every tile that goes with the one it is of before it ask
   assert.deepEqual([note(made), said(made)], ["", ["Dismissed here for everyone.", ""]]);
 });
 
-test("that a question was answered here is said beside that question, and never beside a newer one that a peer answered or that waits", async () => {
+test("that a question was answered here is said beside that question, and never beside a newer one that was answered elsewhere or that waits", async () => {
   const newer = { title: "And where should it sleep?", question: "ffffffffffffffff" };
   const answer = { picked: ["Netlify"], words: "", at: 1_800_000_000_000 };
   const cases: [string, Partial<Tile>][] = [
-    ["a peer answered another question", { revision: 4, waits: false, answer, ...newer }],
+    ["another question was answered elsewhere", { revision: 4, waits: false, answer, ...newer }],
     ["the same words are asked anew", { revision: 4 }],
   ];
   for (const late of [true, false]) {
     for (const [what, now] of cases) {
       let acknowledge = (_: unknown) => {};
       const { kernel, held } = home([where()], new Promise((resolve) => (acknowledge = resolve)));
-      const made = await drawn(new Tiles(kernel.as, SHARED), fixtureId("til", 1));
+      const made = await drawn(new Tiles(kernel.as, OWN), fixtureId("til", 1));
       const acked = async () => {
         acknowledge({ acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } });
         for (let turn = 0; turn < 3; turn++) await settle();
@@ -488,10 +488,10 @@ test("that a question was answered here is said beside that question, and never 
       if (!late) {
         held.set(fixtureId("til", 1), where({ revision: 2, waits: false, answer: { ...answer, picked: ["Fly"] } }));
         await acked();
-        assert.deepEqual(said(made), ["Answered for everyone. No Aqua was told.", ""], what);
+        assert.deepEqual(said(made), ["Told your Aqua.", ""], what);
       }
       held.set(fixtureId("til", 1), where(now));
-      changed(kernel, SHARED);
+      changed(kernel, OWN);
       for (let turn = 0; turn < 3; turn++) await settle();
       if (late) await acked();
       assert.deepEqual([made.tagged("h3")[0]?.textContent, said(made)], [now.title ?? "Where should it run?", ["", ""]], `${what}, ${late ? "before" : "after"} the home's word of the answer came`);
@@ -506,5 +506,97 @@ test("an answer to a question that is another by now says that the tile changed,
   held.set(fixtureId("til", 1), where({ revision: 2, title: "Where should all of it run?", question: "ffffffffffffffff" }));
   made.button("Answer").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([made.tagged("h3")[0]?.textContent, said(made)], ["Where should all of it run?", ["", "This changed while you looked at it. Read it as it is now."]]);
+  // What was written for the question that was is in no field any more, and is said with the words.
+  assert.deepEqual([made.tagged("h3")[0]?.textContent, said(made), (made.tagged("textarea")[0] as Page).value], ["Where should all of it run?", ["", "This question is no longer open. Your answer wasn’t sent: Our own box"], ""]);
+});
+
+test("what was written for a question that is answered elsewhere, or is another by now, is said under the tile with its words, and nothing where nothing was written", async () => {
+  const answer = { picked: ["Netlify"], words: "", at: 1_800_000_000_000 };
+  const cases: [string, Partial<Tile>, string][] = [
+    ["answered on another screen", { revision: 2, waits: false, answer }, "Our own box"],
+    ["another question", { revision: 2, title: "And where should it sleep?", question: "ffffffffffffffff" }, "Our own box"],
+    ["only picked, and nothing written", { revision: 2, waits: false, answer }, ""],
+  ];
+  for (const [what, now, written] of cases) {
+    const { kernel, held } = home([where()]);
+    const made = await drawn(new Tiles(kernel.as, OWN), fixtureId("til", 1));
+    (made.tagged("input")[1] as Page).checked = true;
+    (made.tagged("textarea")[0] as Page).value = written;
+    held.set(fixtureId("til", 1), where(now));
+    changed(kernel, OWN);
+    for (let turn = 0; turn < 3; turn++) await settle();
+    assert.deepEqual([said(made), kernel.asked("tile.act")], [["", written === "" ? "" : "This question is no longer open. Your answer wasn’t sent: Our own box"], []], what);
+  }
+});
+
+test("what was begun for a question and kept with the thread is said with its words by whoever comes back, where the question was answered elsewhere or is another by then", async () => {
+  const answer = { picked: ["Netlify"], words: "", at: 1_800_000_000_000 };
+  const begun = where().question as string;
+  const UNSENT = "This question is no longer open. Your answer wasn’t sent: Our own box";
+  const cases: [string, Partial<Tile>, string, string, true?][] = [
+    ["answered on another screen", { revision: 2, waits: false, answer }, "Our own box", UNSENT],
+    ["another question", { revision: 2, title: "And where should it sleep?", question: "ffffffffffffffff" }, "Our own box", UNSENT],
+    ["answered, and not opened whole", { revision: 2, waits: false, answer }, "Our own box", UNSENT, true],
+    ["only picked, and nothing written", { revision: 2, waits: false, answer }, "", ""],
+  ];
+  for (const [what, now, words, says, brief] of cases) {
+    const { kernel } = home([where(now)]);
+    const kept = new Map([[fixtureId("til", 1), { question: begun, picked: [1], words }]]);
+    const made = await drawn(new Tiles(kernel.as, OWN, true, kept), fixtureId("til", 1), undefined, brief);
+    assert.deepEqual([said(made)[1], kept.size, made.tagged("textarea")[0]?.value ?? ""], [says, 0, ""], what);
+  }
+  // The same question stands as it was begun, and nothing is said.
+  const { kernel } = home([where()]);
+  const kept = new Map([[fixtureId("til", 1), { question: begun, picked: [1], words: "Our own box" }]]);
+  const made = await drawn(new Tiles(kernel.as, OWN, true, kept), fixtureId("til", 1));
+  assert.deepEqual([said(made)[1], kept.size, (made.tagged("textarea")[0] as Page).value, (made.tagged("input")[1] as Page).checked], ["", 1, "Our own box", true]);
+});
+
+test("an answer of one's own that is on its way is not said to be unsent, whatever is read of the tile meanwhile", async () => {
+  let acknowledge = (_: unknown) => {};
+  const { kernel, held } = home([where()], new Promise((resolve) => (acknowledge = resolve)));
+  const made = await drawn(new Tiles(kernel.as, OWN), fixtureId("til", 1));
+  (made.tagged("textarea")[0] as Page).value = "Our own box";
+  made.button("Answer").click();
+  await settle();
+  // The home has the answer before its word of it came, and the tile is read so.
+  held.set(fixtureId("til", 1), where({ revision: 2, waits: false, answer: { picked: [], words: "Our own box", at: 1_800_000_000_000 } }));
+  changed(kernel, OWN);
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual(said(made), ["", ""]);
+  acknowledge({ acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } });
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual(said(made), ["Told your Aqua.", ""]);
+});
+
+test("what was picked and written for a tile's question lies with the thread: whoever looks elsewhere and comes back finds it, for that question alone", async () => {
+  const { kernel, held } = home([where()]);
+  const answers = new Map();
+  const first = await drawn(new Tiles(kernel.as, OWN, true, answers), fixtureId("til", 1));
+  (first.tagged("input")[1] as Page).checked = true;
+  (first.tagged("input")[1] as Page).dispatch("change");
+  (first.tagged("textarea")[0] as Page).value = "Our own box";
+  (first.tagged("textarea")[0] as Page).dispatch("input");
+  // The page is left, and the thread is opened again: another view, over what the thread kept.
+  const again = await drawn(new Tiles(kernel.as, OWN, true, answers), fixtureId("til", 1));
+  assert.deepEqual([(again.tagged("input") as Page[]).map(({ checked }) => checked), (again.tagged("textarea")[0] as Page).value], [[false, true], "Our own box"]);
+  // Sent, it lies there no more.
+  again.button("Answer").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([kernel.asked("tile.act").at(-1)?.acts, answers.size], [[{ answer: { tile: fixtureId("til", 1), question: "3f9a0c1d2e4b5a69", picked: [1], words: "Our own box" } }], 0]);
+  // What was begun for a question that is another by the time the thread is opened again is nothing to that one.
+  answers.set(fixtureId("til", 1), { question: "3f9a0c1d2e4b5a69", picked: [0], words: "Old words" });
+  held.set(fixtureId("til", 1), where({ revision: 3, title: "And where should it sleep?", question: "ffffffffffffffff" }));
+  const other = await drawn(new Tiles(kernel.as, OWN, true, answers), fixtureId("til", 1));
+  assert.deepEqual([(other.tagged("input") as Page[]).map(({ checked }) => checked), (other.tagged("textarea")[0] as Page).value, answers.size], [[false, false], "", 0]);
+});
+
+test("a dismissal in a shared thread says whom it is for before the second press", async () => {
+  const { kernel } = home([tile(fixtureId("til", 1), { by: "usr_other" })]);
+  const made = await drawn(new Tiles(kernel.as, SHARED), fixtureId("til", 1));
+  await press(made);
+  assert.equal(note(made), "Dismiss: press againFor everyone in this thread.");
+  const own = await drawn(new Tiles(home([tile(fixtureId("til", 1))]).kernel.as, OWN), fixtureId("til", 1));
+  await press(own);
+  assert.equal(note(own), "Dismiss: press again");
 });

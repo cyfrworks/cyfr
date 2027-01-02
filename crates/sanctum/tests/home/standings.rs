@@ -176,7 +176,7 @@ impl Home {
         listed["channels"]["channels"].as_array().unwrap().clone()
     }
 
-    async fn updates(&self, caller: &Caller, args: Value) -> Outcome {
+    pub(super) async fn updates(&self, caller: &Caller, args: Value) -> Outcome {
         call!(
             self,
             caller,
@@ -186,7 +186,7 @@ impl Home {
         )
     }
 
-    async fn lets_go(&self, caller: &Caller, channel: StandingId) -> Outcome {
+    pub(super) async fn lets_go(&self, caller: &Caller, channel: StandingId) -> Outcome {
         let args = json!({ "channel": channel });
         call!(
             self,
@@ -1370,7 +1370,7 @@ fn unread() -> Refusal {
     Refusal::new(
         Class::Unavailable,
         prima::Reason::new("directory_unread"),
-        "Your account's keys couldn't be read right now. Try again in a moment.",
+        "Your account couldn't be read right now. Try again in a moment.",
     )
     .at(Stage::Whose)
 }
@@ -1682,6 +1682,10 @@ async fn a_call_that_only_takes_away_is_told_by_what_it_says() {
         |card: CardId, verdict: &str| json!({ "card": card, "revision": 0, "verdict": verdict });
     let none = CardId::mint(1, [1; 10]);
     let session = SessionId::mint(1, [1; 10]);
+    // And one that only takes away, which is told to whoever began it alone.
+    drop(home.lets_device_in(&alice()).await);
+    let device = raw(json!({ "device": alice().device_kid() }));
+    let removal = asked(home.asks_removal(&me, device).await);
     for (name, args, wanted) in [
         ("session.end", json!({ "session": session }), true),
         ("session.revoke", json!({ "session": session }), true),
@@ -1708,6 +1712,8 @@ async fn a_call_that_only_takes_away_is_told_by_what_it_says() {
         ("channel.update", json!({}), false),
         ("system.settle", settles(card, "cancel"), true),
         ("system.settle", settles(card, "sign"), false),
+        ("system.settle", settles(removal, "cancel"), true),
+        ("system.settle", settles(removal, "sign"), true),
         ("system.settle", settles(none, "cancel"), false),
         ("system.settle", json!({}), false),
         ("nothing.here", json!({}), false),
@@ -1718,4 +1724,8 @@ async fn a_call_that_only_takes_away_is_told_by_what_it_says() {
         let nobody = Caller::Anonymous(Ingress::Loopback);
         assert!(!gate.only_takes_away(&nobody, &name, &call).await);
     }
+    let elsewhere = home.signs_in(&alice()).await.unwrap().0;
+    let call = raw(settles(removal, "sign"));
+    let name = OpName::declared("system.settle");
+    assert!(!gate.only_takes_away(&elsewhere, &name, &call).await);
 }

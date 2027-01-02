@@ -14,7 +14,7 @@ import test from 'node:test';
 const bridge = fileURLToPath(new URL('./sdk/bridge.mjs', import.meta.url));
 
 function modelListing(t, sdkWait) {
-  const dir = mkdtempSync(join(tmpdir(), 'cyfr-bridge-close-'));
+  const dir = mkdtempSync(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ''}cyfr-bridge-close-`));
   const sdk = join(dir, 'standin.mjs');
   writeFileSync(sdk, `
     export function query({ prompt }) {
@@ -71,7 +71,7 @@ test('a driver close shortens a bridge stop already under way', { timeout: 5000 
 });
 
 test('a message to the session is said with where it came from and none of its words', { timeout: 5000 }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'cyfr-bridge-replay-'));
+  const dir = mkdtempSync(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ''}cyfr-bridge-replay-`));
   const sdk = join(dir, 'standin.mjs');
   const origin = { kind: 'peer', from: 'uds:/tmp/7.sock', name: 'Docs', body: 'WORDS' };
   const replay = { type: 'user', isReplay: true, uuid: 'u', message: { role: 'user', content: 'WORDS' }, origin };

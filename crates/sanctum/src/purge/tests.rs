@@ -88,8 +88,8 @@ fn has(folder: &Path, person: PersonId, many: u32) {
         ),
         (
             "sanctum_devices",
-            "device_kid, person_id, name, state, at",
-            format!("'d{athanor}' || i, '{person}', '', 'removed', 0"),
+            "device_kid, device_key, person_id, name, signing_kid, state, at, here_at",
+            format!("'d{athanor}' || i, '', '{person}', '', '', 'removed', 0, 0"),
         ),
         (
             "sanctum_standings",
@@ -507,7 +507,12 @@ fn what_ends_with_an_address_is_looked_for_among_what_goes_on() {
     let folder = Folder::new();
     let folder = folder.0.as_path();
     drop(sanctum(folder));
-    for name in ["SIGNED_IN_AT", "END_SESSIONS_AT"] {
+    for name in [
+        "SIGNED_IN_AT",
+        "END_SESSIONS_AT",
+        "SESSIONS_OVER",
+        "END_SESSIONS_OVER",
+    ] {
         let steps = steps_of(folder, name);
         assert_eq!(steps.len(), 1, "{name}: {steps:?}");
         assert!(steps[0].contains("sanctum_sessions_going_on"), "{steps:?}");
@@ -528,7 +533,13 @@ fn steps_of(folder: &Path, name: &str) -> Vec<String> {
         } => format!("UPDATE {table} SET {set} WHERE {condition}"),
         Shape::Insert { .. } | Shape::Search { .. } => panic!("{name} is none of these"),
     };
-    for param in [":athanor_id", ":shared_thread_id", ":share", ":address"] {
+    for param in [
+        ":athanor_id",
+        ":shared_thread_id",
+        ":share",
+        ":address",
+        ":now",
+    ] {
         asked = asked.replace(param, "'1'");
     }
     let plan = read_by_hand(folder, &format!("EXPLAIN QUERY PLAN {asked}"));

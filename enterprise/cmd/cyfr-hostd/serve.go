@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -813,6 +814,7 @@ func commands(ctx context.Context, root string, c operator.Command, oneUser bool
 func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
 	database := databaseOf(root)
 	var all []homes.Part
+	var stays []string
 	err := store.Idle(database, func() error {
 		o := options{root: root}
 		if had, err := last(root); err != nil {
@@ -821,26 +823,75 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 			if o, err = kept(root); err != nil {
 				return err
 			}
+		} else if isBare(root) {
+			return nobodyServed(root)
 		}
 		o.host.OneUser = oneUser
 		if err := o.finds(true); err != nil {
 			return err
 		}
-		if err := o.host.Quiets(ctx, root); err != nil || !c.OnDisk {
+		// One without its key finds no other node's word, and asks.
+		node, _ := identity.IDAt(root)
+		says, unsaid := store.OwnersIn(database, node)
+		if err := o.host.Quiets(ctx, root, slices.AppendSeq(slices.Clone(says.Ours), maps.Keys(says.Open))); err != nil || !c.OnDisk {
 			return err
 		}
 		locus := &locusdir.Locus{Folder: o.locusDir}
 		if locus.Folder == "" {
 			locus.Folder = filepath.Join(root, "locus")
 		}
-		var err error
-		all, err = homes.OnDisk(root, func(row store.Home) (string, error) { return locus.Kept(ctx, row) })
+		kept, err := locus.AllKept()
+		if err != nil {
+			return err
+		}
+		if c.Stays {
+			brings, err := inBackup(root, locus)
+			if err != nil {
+				return err
+			}
+			kept = append(kept, brings...)
+		}
+		var ours []string
+		if ours, stays, err = operator.Settled(c, kept, locus.KeptAt, says, unsaid); err != nil || c.Stays {
+			return err
+		}
+		all, err = homes.OnDisk(root, ours, func(row store.Home) (string, error) { return locus.Kept(ctx, row) })
 		return err
 	})
 	if err != nil {
 		return operator.Answer{}, err
 	}
-	return operator.Idle(c, database, store.Beside(database), all), nil
+	return operator.Idle(c, database, store.Beside(database), all, stays), nil
+}
+
+// inBackup are the homes of which the backup of the root has something that programs kept. It is
+// the one in the folder that the command is typed in, where whoever puts it back is, with each
+// path as it is from the root of the machine.
+func inBackup(root string, locus *locusdir.Locus) ([]string, error) {
+	from, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	database := databaseOf(filepath.Join(from, root))
+	if _, err = os.Lstat(database); errors.Is(err, fs.ErrNotExist) || err == nil && database == databaseOf(root) {
+		return nil, fmt.Errorf("--stays goes by the backup too, and %s is no folder with a backup of %s: type the command in the one that has it", from, root)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return locus.KeptIn(from)
+}
+
+// isBare is whether nothing at the root shows that a cyfr-hostd ever served homes there: a
+// hostd.db with anything in it, or a home's folder (homes.Folders). One of the two is there
+// where the other was lost. What does not read is not known to be nothing.
+func isBare(root string) bool {
+	database, err := os.Lstat(databaseOf(root))
+	if err == nil && database.Size() > 0 || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	all, err := homes.Folders(root)
+	return len(all) == 0 && err == nil
 }
 
 // alone does the command in this process, while no cyfr-hostd serves the

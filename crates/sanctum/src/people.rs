@@ -20,41 +20,41 @@ use prima::b64;
 use prima::device::Signer;
 use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
-use prima::identity::directory::{MAX_ENTRIES, MAX_PAGES, Page};
+use prima::identity::directory::{Came, Pages};
 use prima::identity::grammar::{Address, Home, Invalid};
 use prima::identity::sign_in::{
-    CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
-    parse_fragment,
+    DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment, parse_fragment,
 };
-use prima::identity::{Broken, Change, Entry, State, Unfollowed, Verifier};
+use prima::identity::{Broken, Change, Entry, Key, State, Unfollowed, Verifier};
 use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
-use prima::link::PeerKey;
 use prima::net::is_this_computer;
 use prima::secret::{Secret, eq_ct};
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
-    AthanorId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId, Stage, StandingId,
+    AthanorId, CardId, Class, Ingress, PersonId, Reason, Refusal, Revision, SessionId, Stage,
+    StandingId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
 use crate::Core;
 use crate::authority::StandingKind;
+use crate::clock::holds;
 use crate::deck;
 use crate::devices;
 use crate::entropy;
 use crate::events;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
-use crate::link;
 use crate::live::whose;
 use crate::names;
 use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
+use crate::questions::Question;
 use crate::rates::{Client, Kind, Tried};
 use crate::readings::Began;
 use crate::rows::{
-    AthanorRow, AthanorState, DeviceState, Door, DoorRow, EndedBy, Kept, Paused, PersonRow,
-    SessionRow, SetupRow, StandingRow, StandingState,
+    AthanorRow, AthanorState, Door, DoorRow, Kept, Paused, PersonRow, SessionRow, SetupRow,
+    StandingRow, StandingState,
 };
 use crate::settings::Settings;
 use crate::shared_threads::rises_for;
@@ -67,8 +67,14 @@ pub(crate) const SESSIONS: Head = Head::new("sanctum.session.changed");
 
 /// How long a session lasts.
 const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
-/// The most sign-ins that wait for their answer at once.
-const MAX_WAITING: usize = 1_024;
+/// The same on a computer that isn't its person's, and how long it goes on there
+/// after the last word of a page of it. That leaves time to sign something on the
+/// account's pages, which takes the place of the home's own.
+const BORROWED_MS: u64 = 4 * 60 * 60 * 1_000;
+const AWAY_MS: u64 = 10 * 60 * 1_000;
+/// How much of that is over before it is written anew, and how far the home's clock may
+/// step back without an end to such a session.
+const SEEN_MS: u64 = 60 * 1_000;
 /// Where on a home what an account signed comes back to: the kernel's own
 /// page, which hands a sign-in or a confirmation on.
 pub(crate) const RETURN_PATH: &str = "/login";
@@ -159,31 +165,32 @@ pub struct AthanorMade {
     pub person: PersonId,
 }
 
-/// Every reason a sign-in or a signature is not believed, said alike.
-const REFUSED: Refusal = Refusal::new(
+/// Every reason a sign-in or a signature is not believed, said alike: so it says what
+/// helps whoever's passkey was taken off their account too.
+pub(crate) const REFUSED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
-    "That didn't sign you in. Try again.",
+    "That didn't sign you in. Try again. If your passkey was removed, use another one.",
+);
+/// Said where what was signed answers nothing that waits: it took too long, was asked
+/// again, or its key was taken off the account since.
+pub(crate) const ASKED_ANEW: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("let_in_over"),
+    "That took too long, or was asked again in the meantime. Confirm with your passkey again.",
 );
 /// An account whose log an entry breaks for good, or that says other than the
 /// home read of it before. A log is public, so this tells nobody anything.
 const UNFOLLOWED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_unfollowed"),
-    "This account can't be used here: its list of keys couldn't be verified.",
+    "This account can't be used here: it couldn't be verified.",
 );
 /// An account whose log has a kind of entry that this release knows none of.
 const NEWER: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_newer"),
     "This CYFR has to be updated before this account can be used here.",
-);
-/// An account that a device's key changed, which its recovery code mends.
-const SPOILED: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("account_spoiled"),
-    "One of your devices changed this account without a passkey, so it can't be used as it is. \
-     Open your account with your recovery code, and press Replace everything.",
 );
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -211,11 +218,11 @@ const REMOVED_AND_ERASED: Refusal = Refusal::new(
 );
 /// Said after that to one of them who brings an invitation.
 const NO_WAY_BACK: &str = "An invitation can't change that, and yours wasn't used. An \
-    administrator can allow you again under Settings → People.";
+    administrator can allow you again under Settings → Security.";
 /// Said to whoever signs in at a home that nobody set up yet. It ends on what
 /// the sign-in page tells whoever installed it, word for word (`OPENS`,
 /// web/prism/kernel/src/shell.ts).
-const NOT_SET_UP: Refusal = Refusal::new(
+pub(crate) const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("not_set_up"),
     "This CYFR isn't set up yet. The person who installed it does that first, and can then \
@@ -237,7 +244,7 @@ const NOT_AN_ADDRESS: Refusal = Refusal::new(
 const DIRECTORY_UNREAD: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("directory_unread"),
-    "Your account's keys couldn't be read right now. Try again in a moment.",
+    "Your account couldn't be read right now. Try again in a moment.",
 );
 /// Said after a restore to whoever comes from elsewhere until the home has read
 /// their account since.
@@ -274,6 +281,10 @@ impl Verifier for Curves {
             (Ok(key), Ok(signature)) if key.verify(message, &signature).is_ok()
         )
     }
+
+    fn is_point(&self, point: &[u8; 65]) -> bool {
+        p256::PublicKey::from_sec1_bytes(point).is_ok()
+    }
 }
 
 /// What a session's token or a chat's is known by here: the digest that is
@@ -282,7 +293,7 @@ pub(crate) fn known_by(token: &Secret<String>) -> Digest {
     Digest::of(token.expose_secret().as_bytes())
 }
 
-/// The same of a ticket a device's browser posts (`prima::device::unlock`), or none
+/// The same of a ticket a device's app posts (`prima::device::unlock`), or none
 /// for what is no ticket.
 pub(crate) fn ticket_known_by(ticket: &Secret<String>) -> Option<Digest> {
     Ticket::digest_of(ticket.expose_secret())
@@ -435,37 +446,6 @@ impl Sessions {
     }
 }
 
-/// The sign-ins this home asked for that wait for their answer. An answer
-/// is held to the request it answers, and a request is answered once.
-#[derive(Default)]
-pub(crate) struct Waiting(Mutex<Vec<Request>>);
-
-impl Waiting {
-    fn keep(&self, request: Request, now: u64) {
-        let mut waiting = lock(&self.0);
-        waiting.retain(|request| now < request.expires_at);
-        if waiting.len() >= MAX_WAITING {
-            waiting.remove(0);
-        }
-        waiting.push(request);
-    }
-
-    /// The request `challenge` answers, which waits no more.
-    fn take(&self, challenge: &[u8; CHALLENGE_BYTES], now: u64) -> Option<Request> {
-        let mut waiting = lock(&self.0);
-        waiting.retain(|request| now < request.expires_at);
-        // Every one is compared, so that how long it takes says nothing of
-        // which one it was.
-        let mut found = None;
-        for (at, request) in waiting.iter().enumerate() {
-            if eq_ct(challenge, &request.challenge) {
-                found = Some(at);
-            }
-        }
-        found.map(|at| waiting.remove(at))
-    }
-}
-
 /// What an account's key signs to say who it is, here and now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Challenge {
@@ -489,6 +469,9 @@ pub type SessionToken = Secret<String>;
 pub struct NewSession {
     pub token: SessionToken,
     pub expires_at: WallTime,
+    /// Its end moves: it goes on with a page or a device that is there. So a browser
+    /// keeps it for no longer than it is open itself.
+    pub is_passing: bool,
 }
 
 /// Why an account is not read.
@@ -508,45 +491,45 @@ impl From<Refusal> for Unread {
 async fn entries(
     directory: &dyn DirectoryTransport,
     account: &str,
-    mut from: u64,
+    from: u64,
 ) -> Result<Vec<Value>, Unread> {
-    let mut all = Vec::new();
-    for _ in 0..MAX_PAGES {
-        let bytes = match directory.log(account, from).await? {
+    let mut pages = Pages::new(account, from);
+    loop {
+        let bytes = match directory.log(account, pages.from()).await? {
             Logged::Page(bytes) => bytes,
             Logged::Closed => return Err(Unread::Closed),
         };
-        let page = Page::read(&bytes, account, from).ok_or(REFUSED)?;
-        all.extend(page.entries);
-        if all.len() > MAX_ENTRIES {
-            return Err(REFUSED.into());
-        }
-        match page.next {
-            None => return Ok(all),
-            Some(next) => from = next,
+        match pages.take(&bytes).ok_or(REFUSED)? {
+            Came::Whole(all) => return Ok(all),
+            Came::Part(part) => pages = part,
         }
     }
-    Err(REFUSED.into())
 }
 
 /// What an entry of an account's log takes from whoever is here by it.
 enum Taken {
-    /// What this key opened, and the device whose own it is.
+    /// What this key opened and let in.
     Key(Digest),
     /// Everything: whoever recovers an account begins it anew, whichever
-    /// keys they list again.
-    All,
+    /// keys they list again. These are of the keys it had those that came by the
+    /// entries that were read before.
+    All(Vec<Digest>),
 }
 
 /// What the entries of `log`, which were verified, take, each by its place.
 fn taken(log: &[Value]) -> Result<Vec<(u64, Taken)>, Refusal> {
-    let mut taken = Vec::new();
+    let (mut taken, mut added) = (Vec::new(), Vec::new());
     for entry in log {
         let entry = Entry::read(entry).map_err(|_| REFUSED)?;
         match entry.change {
             Change::RemoveKey { kid } => taken.push((entry.seq, Taken::Key(kid))),
-            Change::Recover { .. } => taken.push((entry.seq, Taken::All)),
-            Change::Genesis { .. } | Change::AddKey { .. } | Change::AddRecovery { .. } => {}
+            Change::Recover { keys, .. } => {
+                let all = added.iter().map(Key::kid).collect();
+                taken.push((entry.seq, Taken::All(all)));
+                added.extend(keys);
+            }
+            Change::AddKey { key, .. } => added.push(key),
+            Change::Genesis { .. } | Change::AddRecovery { .. } => {}
         }
     }
     Ok(taken)
@@ -584,7 +567,6 @@ async fn read(
 /// What whoever is of an account reads whose log does not follow.
 fn unfollowed(broken: Broken) -> Refusal {
     match broken.why {
-        Unfollowed::DeviceSigned => SPOILED,
         Unfollowed::Invalid(Invalid::UnknownKind(_)) => NEWER,
         _ => UNFOLLOWED,
     }
@@ -627,14 +609,17 @@ pub(crate) async fn reads(
     kept(core, person, reading).await.map(drop)
 }
 
-pub(crate) fn held_of(person: &PersonRow) -> Result<State, Refusal> {
-    let unread = || {
-        Refusal::from(StoreError::Corrupt {
-            statement: "PERSON",
-        })
+/// The account of `person` as the home read it last.
+fn read_last(person: &PersonRow) -> Kept<State> {
+    let unread = StoreError::Corrupt {
+        statement: "PERSON",
     };
-    let value = json::read(person.log.as_bytes()).map_err(|_| unread())?;
-    State::read(&value).map_err(|_| unread())
+    let value = json::read(person.log.as_bytes()).ok();
+    value.and_then(|it| State::read(&it).ok()).ok_or(unread)
+}
+
+pub(crate) fn held_of(person: &PersonRow) -> Result<State, Refusal> {
+    Ok(read_last(person)?)
 }
 
 /// An account as the home reads it.
@@ -715,6 +700,19 @@ pub(crate) async fn reading(
     account: &str,
     home: &Home,
 ) -> Result<Reading, Refusal> {
+    match looked(core, account, home).await? {
+        (reading, Some(person)) if reading.more => kept(core, person, reading).await,
+        (reading, _) => Ok(reading),
+    }
+}
+
+/// The same with nothing of it kept yet but that the account was closed, and whose
+/// account it is, where the home has met them.
+async fn looked(
+    core: &Arc<Core>,
+    account: &str,
+    home: &Home,
+) -> Result<(Reading, Option<PersonId>), Refusal> {
     // Before the home's own row is read: one from before a closing is of an
     // account that is open.
     let began = core.readings.begin(account);
@@ -736,15 +734,14 @@ pub(crate) async fn reading(
                 began,
             }),
     };
-    match (read, known) {
-        (Ok(reading), Some(person)) if reading.more => kept(core, person.id, reading).await,
-        (Ok(reading), _) => Ok(reading),
+    match read {
+        Ok(reading) => Ok((reading, known.map(|person| person.id))),
         // Whoever was let in meanwhile is met by now.
-        (Err(Unread::Closed), _) => {
+        Err(Unread::Closed) => {
             closed(core, account).await?;
             Err(ACCOUNT_UNKNOWN)
         }
-        (Err(Unread::Refused(why)), _) => Err(why),
+        Err(Unread::Refused(why)) => Err(why),
     }
 }
 
@@ -752,16 +749,19 @@ pub(crate) async fn reading(
 /// answers the account as the home has read it from then on. A key the
 /// account lists no more signed nobody in and let no device in: every
 /// session it opened and every device it let in ends here, with what was
-/// opened in it, and so does a device whose own key is gone. A key that was
-/// taken away since the home last read ends the same though it is listed
-/// again, and an account that was recovered since ends all of it. Whoever was
-/// paused goes on once the reading is one that is believed. An account that
-/// was closed is opened by no reading that began before.
+/// opened in it. A key that was taken away since the home last read ends the
+/// same though it is listed again, and an account that was recovered since ends
+/// all of it. What was asked before this counts by none of them, and what one of them
+/// signed for, or was allowed once where it had let its person in, and nobody did yet, is
+/// done by none. Whoever was paused goes on once the reading is one that is believed. An
+/// account that was closed is opened by no reading that began before. The reading may be
+/// for a card that was just `signed`: that one waits on where its signature counts.
 pub(crate) fn keep(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     person: PersonId,
     reading: &Reading,
+    signed: Option<&JustSigned>,
 ) -> Result<State, Refusal> {
     let state = &reading.state;
     let rows = core.rows_mut(tx);
@@ -775,7 +775,7 @@ pub(crate) fn keep(
     // read further by now, and one that is as long and ends elsewhere is of
     // a log that went another way: neither is kept, and what the home has
     // stands.
-    let held = held_of(&row)?;
+    let (held, account) = (held_of(&row)?, row.account.clone());
     if state.head != held.head && state.seq <= held.seq {
         return Ok(held);
     }
@@ -793,31 +793,27 @@ pub(crate) fn keep(
     let is_gone = |kid: &Digest| {
         let takes = |(_, taken): &(u64, Taken)| match taken {
             Taken::Key(key) => key == kid,
-            Taken::All => true,
+            Taken::All(_) => true,
         };
         state.key(kid).is_none() || since().any(takes)
     };
     // It signs for nobody any more, whether or not it had opened anything here.
     if since().next().is_some() || held.keys.iter().any(|key| is_gone(&key.kid())) {
         rows.reduces()?;
+        if let Some(athanor) = rows.athanor_of(person)? {
+            deck::end_signed_by(&rows, athanor.id, signed, is_gone)?;
+        }
+    }
+    for (_, taken) in since() {
+        let had = || held.keys.iter().map(Key::kid);
+        let gone = match taken {
+            Taken::Key(kid) => vec![*kid],
+            Taken::All(added) => had().chain(added.iter().copied()).collect(),
+        };
+        core.questions.hears_gone(&account, &gone);
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
-    let is_named =
-        |kid: &Digest| since().any(|(_, taken)| matches!(taken, Taken::Key(key) if key == kid));
-    let is_anew = since().any(|(_, taken)| matches!(taken, Taken::All));
-    devices::end_places(&rows, person, is_named, is_anew)?;
-    devices::end_where(
-        core,
-        tx,
-        person,
-        |device| {
-            let signer = device.signer.as_ref();
-            devices::key_of(state, &device.kid).is_none()
-                || is_gone(&device.kid)
-                || signer.is_some_and(is_gone)
-        },
-        Some(&EndedBy::Key),
-    )?;
+    devices::end_where(core, tx, person, |device| is_gone(&device.signer))?;
     Ok(state.clone())
 }
 
@@ -827,16 +823,17 @@ pub(crate) fn keep(
 /// invitations they gave that nobody has used. So does what others shared with
 /// them by name, for good. So does what they said yes to that was not done
 /// yet: each call they signed for or allowed once, and each account they are at
-/// a provider's page for. Nor is a computer of theirs expected any more.
+/// a provider's page for. Nor is a computer of theirs expected any more, and nothing
+/// that they were asked before lets them or a device of theirs in.
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     end_sessions(core, tx, person)?;
-    devices::end_where(core, tx, person, |_| true, None)?;
+    devices::end_where(core, tx, person, |_| true)?;
     rows.drop_invitations_of(person)?;
     shares::revoke_with(core, tx, person)?;
     if let Some(athanor) = rows.athanor_of(person)? {
         shares::revoke_all(core, tx, athanor.id)?;
-        deck::lapse_all(&rows, athanor.id)?;
+        deck::lapse_where(&rows, athanor.id, |_| Ok(true))?;
         rows.drop_grants_begun(athanor.id)?;
     }
     // Whatever they opened or started is told once this has committed, and so
@@ -845,6 +842,7 @@ pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> R
     core.rights.end_person(tx, person);
     if let Some(row) = rows.person(person)? {
         core.link.expects_no_more(tx, &row.account, None);
+        core.questions.hears_left(&row.account);
     }
     core.link.changed(tx);
     Ok(())
@@ -874,6 +872,38 @@ async fn closed(core: &Arc<Core>, account: &str) -> Result<(), Refusal> {
         .store
         .write(Lane::Control, move |tx| close(&held, tx, &account));
     ended.await
+}
+
+/// When a session ends whose page was last heard of at `now`, and that is over
+/// `at_latest`.
+fn seen_at(now: u64, at_latest: u64) -> u64 {
+    at_latest.min(now + AWAY_MS)
+}
+
+impl Session {
+    /// Whether it has no longer left at `now` than its page had it go on for. On a
+    /// computer that isn't its person's it has where the clock was put back since, and
+    /// would go on for longer than was said.
+    fn keeps_time(&self, now: WallTime) -> bool {
+        self.at_latest.is_none() || holds(now.0, self.expires_at().0, AWAY_MS + SEEN_MS)
+    }
+}
+
+/// Has `session`, which goes on, go on until `until` in `tx`, where that is later.
+pub(crate) fn goes_on(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    mut session: SessionRow,
+    until: u64,
+) -> Result<(), Refusal> {
+    let ends = session.expires_at;
+    if !session.ended && tx.now().0 < ends && ends < until {
+        session.expires_at = until;
+        core.rows_mut(tx).set_session(&session)?;
+        let (ends, until) = (WallTime(ends), WallTime(until));
+        core.sessions.extend(tx, session.id, ends, until);
+    }
+    Ok(())
 }
 
 /// Ends `session` in `tx`. Its row refuses whatever is asked in it from here
@@ -924,7 +954,7 @@ pub(crate) fn end_sessions(
 async fn kept(core: &Arc<Core>, person: PersonId, reading: Reading) -> Result<Reading, Refusal> {
     let held = core.clone();
     let written = core.store.write(Lane::Control, move |tx| {
-        let state = keep(&held, tx, person, &reading)?;
+        let state = keep(&held, tx, person, &reading, None)?;
         Ok::<_, Refusal>(Reading { state, ..reading })
     });
     written.await
@@ -1106,42 +1136,81 @@ impl Signed {
     }
 }
 
-/// The key of `person`'s account that signed `request` at `home`. A device that
-/// waits here, or that its person removed, signs nothing.
+/// Whether the key `signer` signs for `person` still: a passkey that their account
+/// has, as the home read it last, or the key of a device of theirs that is let in.
+pub(crate) fn signs_for(rows: &Rows<'_, '_>, person: PersonId, signer: &Digest) -> Kept<bool> {
+    if rows.device(signer)?.is_some() {
+        return devices::stands(rows, *signer, person);
+    }
+    let row = rows.person(person)?;
+    let account = row.as_ref().map(read_last).transpose()?;
+    Ok(account.is_some_and(|account| account.key(signer).is_some()))
+}
+
+/// A card, and the key whose signature for it is good: whether that key signs for its
+/// person still is another question.
+pub(crate) struct JustSigned {
+    pub(crate) card: CardId,
+    pub(crate) by: Digest,
+}
+
+/// The key that signed `request`, which is of `card`, for `person` at `home`: a passkey of
+/// their account, or a device of theirs. Their account is read again first, whichever it
+/// is: a passkey that is gone from it takes with it what it let in, and every other card
+/// that waits for a signature.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
     home: &Home,
-    request: &Request,
+    (card, request): (CardId, &Request),
     signed: &Signed,
 ) -> Result<Digest, Refusal> {
     let held = core.clone();
-    let row = core
-        .store
-        .read(move |tx| held.rows(tx).person(person).map_err(Refusal::from));
-    let row = row.await?.ok_or(REFUSED)?;
-    let reading = reading(core, &row.account, home).await?;
-    let state = &reading.state;
-    let now = core.store.now().0;
-    // An answer that names another account is none of this one's.
-    let key = match signed {
-        Signed::Passkey(answer) => answer.verify(request, state, home, now, &Curves),
-        Signed::Device(answer) => answer.verify(request, state, home, now, &Curves),
+    let of = match signed {
+        Signed::Passkey(_) => None,
+        Signed::Device(answer) => Some(answer.kid),
     };
-    let signer = key.map(|key| key.kid()).map_err(|_| REFUSED)?;
-    // Whoever signed is the account's own: the reading that showed it is
-    // the home's from now.
+    let known = core.store.read(move |tx| {
+        let rows = held.rows(tx);
+        let device = match of {
+            Some(kid) if devices::stands(&rows, kid, person)? => rows.device(&kid)?,
+            Some(_) | None => None,
+        };
+        Ok::<_, Refusal>((rows.person(person)?.ok_or(REFUSED)?, device))
+    });
+    let (row, device) = known.await?;
+    let (reading, _) = looked(core, &row.account, home).await?;
+    let now = core.store.now().0;
+    let by = match signed {
+        // An answer that names another account is none of this one's.
+        Signed::Passkey(answer) => {
+            let key = answer.verify(request, &reading.state, home, now, &Curves);
+            key.ok().map(|key| key.kid())
+        }
+        Signed::Device(answer) => {
+            let signer = device.filter(|device| {
+                let signed = answer.verify(request, &device.key, home, now, &Curves);
+                signed.is_ok()
+            });
+            signer.map(|device| device.kid)
+        }
+    };
+    let signed = by.map(|by| JustSigned { card, by });
+    if signed.is_none() && !reading.more {
+        return Err(REFUSED);
+    }
+    // What the account says anew is the home's from now, whoever signed. It is kept in one
+    // with what it makes of this signature.
     let held = core.clone();
     let believed = core.store.write(Lane::Control, move |tx| {
-        keep(&held, tx, person, &reading)?;
-        let device = held.rows(tx).device(&signer)?;
-        Ok::<_, Refusal>(device.is_none_or(|row| row.state == DeviceState::Admitted))
+        keep(&held, tx, person, &reading, signed.as_ref())?;
+        let Some(JustSigned { by, .. }) = signed else {
+            return Ok(None);
+        };
+        let signs = signs_for(&held.rows(tx), person, &by)?;
+        Ok::<_, Refusal>(signs.then_some(by))
     });
-    if believed.await? {
-        Ok(signer)
-    } else {
-        Err(REFUSED)
-    }
+    believed.await?.ok_or(REFUSED)
 }
 
 /// A token drawn for whoever is to hold it: what they are told once, and
@@ -1165,24 +1234,56 @@ pub(crate) fn draw() -> Result<Drawn, Refusal> {
 pub struct People {
     core: Arc<Core>,
     client: Client,
-    /// The installation whoever asks came through the link by.
-    peer: Option<PeerKey>,
+    borrowed: bool,
 }
 
-/// An account that showed itself to be who it says, at the door.
+/// What whoever comes brought to be let in by, as its digest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Brought {
+    Nothing,
+    /// An invitation's code.
+    Invitation(Digest),
+    /// The home's setup token. One that is spelled as none is kept as what no token
+    /// hashes to, and opens nothing.
+    Setup(Digest),
+}
+
+impl Brought {
+    pub(crate) fn invitation(code: &Secret<String>) -> Self {
+        Self::Invitation(known_by(code))
+    }
+
+    pub(crate) fn setup(token: &Secret<String>) -> Self {
+        let closed = || Digest::of(&[]);
+        Self::Setup(setup_known_by(token).unwrap_or_else(closed))
+    }
+
+    /// Counts a try of whoever comes from `client` at being let in by a passkey, and
+    /// by what they brought, before anything is looked at.
+    pub(crate) fn tried(self, core: &Core, client: Client) -> Result<(), Refusal> {
+        let brought = match self {
+            Self::Nothing => None,
+            Self::Invitation(_) => Some(Kind::Invitation),
+            Self::Setup(_) => Some(Kind::Setup),
+        };
+        let tries = [Some(Kind::SignIn), brought].into_iter().flatten();
+        let tries = tries.map(|kind| Tried::from(client, kind));
+        core.count(&Vec::from_iter(tries))
+    }
+}
+
+/// Somebody whose passkey showed who they are, at the door: at a browser, or for
+/// the device they are to be let in by.
 pub(crate) struct Arrival {
     pub(crate) account: String,
-    pub(crate) reading: Reading,
-    /// The key of the account that signed for it.
+    reading: Reading,
+    /// What they were asked, which their answer takes as they are let in.
+    pub(crate) question: Question,
+    /// The passkey that signed for it.
     pub(crate) signer: Digest,
-    /// The hash of the invitation's code whoever comes brought.
-    pub(crate) invitation: Option<Digest>,
-    /// The digest of the setup token they brought.
-    pub(crate) setup: Option<Digest>,
-    /// The installation their browser came through the link by.
-    pub(crate) peer: Option<PeerKey>,
+    brought: Brought,
     /// Drawn for a person and an athanor, if the account is new here.
-    pub(crate) ids: [[u8; 10]; 2],
+    ids: [[u8; 10]; 2],
 }
 
 /// What a sign-in that was believed makes.
@@ -1221,12 +1322,15 @@ pub(crate) fn make_athanor(
     Ok(rows.emit(made.id, record)?)
 }
 
+/// How many people are read at once where all of them are.
+pub(crate) const AT_ONCE: usize = 100;
+
 /// Everyone the home knows, in the order of their accounts.
 pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
     let mut known: Vec<PersonRow> = Vec::new();
     loop {
         let after = known.last().map_or("", |person| person.account.as_str());
-        let page = rows.people_after(after)?;
+        let page = rows.people_after(after, AT_ONCE)?;
         if page.is_empty() {
             return Ok(known);
         }
@@ -1255,6 +1359,50 @@ pub(crate) fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) ->
 }
 
 impl Arrival {
+    /// Whoever `answer` is of, who comes to `home` and `brought` that,
+    /// once it is held to what was asked. None where nothing that is theirs to answer
+    /// (`is_theirs`) waits for it. Nothing is asked of a directory before that. What
+    /// does not answer it takes it all the same.
+    pub(crate) async fn of(
+        core: &Arc<Core>,
+        home: &Home,
+        answer: &PasskeyAnswer,
+        brought: Brought,
+        is_theirs: impl Fn(&Purpose) -> bool,
+    ) -> Result<Option<Self>, Refusal> {
+        let open = |now| {
+            let asked = core.questions.asked(&answer.challenge, now);
+            asked.filter(|it| is_theirs(&it.request.purpose))
+        };
+        if open(core.store.now().0).is_none() {
+            return Ok(None);
+        }
+        let account = answer.identifier.to_string();
+        // What is read of an account the home has not met is kept by the commit
+        // that lets it in.
+        let reading = reading(core, &account, home).await?;
+        // That may have taken longer than the question was open for.
+        let now = core.store.now().0;
+        let Some(question) = open(now) else {
+            return Ok(None);
+        };
+        let signed = answer.verify(&question.request, &reading.state, home, now, &Curves);
+        let Ok(signer) = signed.map(Key::kid) else {
+            core.questions.forgets(&question);
+            return Err(REFUSED);
+        };
+        // Whether the home lets it in is looked at after.
+        core.count(&[Tried::account(&account)])?;
+        Ok(Some(Self {
+            account,
+            reading,
+            question,
+            signer,
+            brought,
+            ids: [entropy::bytes()?, entropy::bytes()?],
+        }))
+    }
+
     /// Lets the account in, if this home admits it: who it is of, and
     /// whether they begin here with this. Whoever brings the home's setup
     /// token administers it from then on, and the token is spent: someone
@@ -1263,13 +1411,11 @@ impl Arrival {
     /// given none lets nobody in. After that an account comes in by the
     /// door: a rule that allows it, or an invitation nobody has used, which
     /// is used up here. A rule that denies it lets it in by none of these.
-    /// Whoever begins here is made their athanor in the same commit. A device
-    /// that waits for someone the home knows opens nothing meanwhile: the token
-    /// it brought is unspent, and good wherever they bring it next. Nor does
-    /// anybody begin again by one whose things here were erased: which devices
-    /// they had removed went with the rest.
+    /// Whoever begins here is made their athanor in the same commit. What they
+    /// were asked is taken by that: an answer is good once, and for no key that the
+    /// home has learned since was taken off the account.
     pub(crate) fn lets_in(
-        mut self,
+        &self,
         core: &Arc<Core>,
         tx: &WriteTx<'_>,
     ) -> Result<(PersonId, bool), Refusal> {
@@ -1280,33 +1426,28 @@ impl Arrival {
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [person, athanor] = self.ids;
         let known = rows.person_of(&self.account)?;
-        let waits = match &known {
-            Some(row) => {
-                devices::key_of(&self.reading.state, &self.signer).is_some()
-                    && !devices::stands(&rows, self.signer, row.id)?
+        let sets_up = match &self.brought {
+            Brought::Setup(token) => {
+                self.opens(&rows, token, now)?;
+                true
             }
-            None => false,
+            Brought::Invitation(_) | Brought::Nothing => false,
         };
-        if waits {
-            self.setup = None;
-        }
-        if let Some(brought) = &self.setup {
-            self.opens(&rows, brought, now)?;
-        }
         let (id, begins) = match known {
             Some(row) if !row.admitted => {
-                return Err(removed(&rows, &row, self.invitation.is_some())?);
+                let invited = matches!(self.brought, Brought::Invitation(_));
+                return Err(removed(&rows, &row, invited)?);
             }
             Some(row) => {
                 // Whoever signed is believed by what the home has read of
                 // the account by now, which may be more than they signed
                 // against.
-                let stands = keep(core, tx, row.id, &self.reading)?;
+                let stands = keep(core, tx, row.id, &self.reading, None)?;
                 if stands.key(&self.signer).is_none() {
                     return Err(REFUSED);
                 }
                 // What they kept here before was erased: they begin again.
-                let begins = !waits && rows.athanor_of(row.id)?.is_none();
+                let begins = rows.athanor_of(row.id)?.is_none();
                 if begins {
                     make_athanor(&rows, row.id, now, athanor)?;
                 }
@@ -1315,7 +1456,7 @@ impl Arrival {
             None => {
                 let mut invited_by = None;
                 let first = rows.people()? == 0;
-                if first && self.setup.is_none() {
+                if first && !sets_up {
                     return Err(NOT_SET_UP);
                 }
                 if !first {
@@ -1324,7 +1465,7 @@ impl Arrival {
                     if core.store.reserve() == ReserveState::Depleted {
                         return Err(StoreError::Depleted.into());
                     }
-                    if self.setup.is_none() {
+                    if !sets_up {
                         invited_by = self.comes_in(&rows, now)?;
                     }
                 }
@@ -1351,14 +1492,22 @@ impl Arrival {
                 (row.id, true)
             }
         };
-        if self.setup.is_some() {
+        if sets_up {
             self.administers(core, tx, id)?;
         }
-        if let Some(peer) = self.peer.filter(|_| begins || self.setup.is_some()) {
-            link::came_through(core, tx, &peer, id, None)?;
-        }
         names::arrives(core, tx, id)?;
+        if !core
+            .questions
+            .takes(&self.question, &self.account, &self.signer)
+        {
+            return Err(ASKED_ANEW);
+        }
         Ok((id, begins))
+    }
+
+    /// Whether they brought the home's setup token.
+    pub(crate) fn sets_up(&self) -> bool {
+        matches!(self.brought, Brought::Setup(_))
     }
 
     /// Spends the home's setup token, if `brought` is it and nobody has
@@ -1421,7 +1570,9 @@ impl Arrival {
             Some(Door::Allow) => return Ok(None),
             Some(Door::Invitation { .. }) | None => {}
         }
-        let brought = self.invitation.ok_or(NOT_ADMITTED)?;
+        let Brought::Invitation(brought) = self.brought else {
+            return Err(NOT_ADMITTED);
+        };
         let invited = rows.door_by(&brought)?.ok_or(NOT_ADMITTED)?;
         let by = rows.person(invited.by)?;
         if !by.is_some_and(|row| row.administers()) {
@@ -1445,6 +1596,8 @@ impl Admission {
         let signer = self.arrival.signer;
         let (person, _) = self.arrival.lets_in(core, tx)?;
         let now = tx.now().0;
+        let borrowed = self.arrival.question.borrowed;
+        let at_latest = borrowed.then(|| now + BORROWED_MS);
         let row = SessionRow {
             id: SessionId::mint(now, self.id),
             token: self.token,
@@ -1454,7 +1607,8 @@ impl Admission {
             ingress: self.ingress,
             device: None,
             opened_at: now,
-            expires_at: now + SESSION_MS,
+            expires_at: at_latest.map_or(now + SESSION_MS, |at| seen_at(now, at)),
+            at_latest,
             ended: false,
         };
         let rows = core.rows_mut(tx);
@@ -1462,13 +1616,6 @@ impl Admission {
         rises_for(&rows, person, SESSIONS)?;
         Ok(row)
     }
-}
-
-/// What whoever signs in brought to be let in by, as its digest.
-enum Brought {
-    Nothing,
-    Invitation(Digest),
-    Setup(Digest),
 }
 
 /// What this home asks of whoever is to sign in at `origin`.
@@ -1485,8 +1632,11 @@ pub(crate) fn sign_in_at(core: &Core, origin: &str) -> Result<Request, Refusal> 
 
 impl People {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        let (client, peer) = (Client::default(), None);
-        Self { core, client, peer }
+        Self {
+            core,
+            client: Client::default(),
+            borrowed: false,
+        }
     }
 
     /// The same for whoever reaches the home from `client`: their tries at
@@ -1495,12 +1645,10 @@ impl People {
         Self { client, ..self }
     }
 
-    /// The same for whoever came through the link by the installation
-    /// `peer`: one that sets the home up or begins here by it is listed as
-    /// theirs.
-    pub fn through(self, peer: PeerKey) -> Self {
-        let peer = Some(peer);
-        Self { peer, ..self }
+    /// The same for whoever says that the computer they are at is `borrowed`: the
+    /// session that what they are asked opens ends with its last page.
+    pub fn borrowing(self, borrowed: bool) -> Self {
+        Self { borrowed, ..self }
     }
 
     /// Asks whoever is at `origin` to sign in. The request is kept here
@@ -1514,7 +1662,7 @@ impl People {
             expires_at: WallTime(request.expires_at),
         };
         let now = self.core.store.now().0;
-        self.core.waiting.keep(request, now);
+        self.core.questions.asks(request, self.borrowed, now);
         Ok(challenge)
     }
 
@@ -1533,8 +1681,7 @@ impl People {
         answer: SignInAnswer,
         token: &Secret<String>,
     ) -> Result<NewSession, Refusal> {
-        let brought = setup_known_by(token).ok_or(SETUP_CLOSED)?;
-        self.admit(answer, Brought::Setup(brought)).await
+        self.admit(answer, Brought::setup(token)).await
     }
 
     /// The same for whoever was invited: the account that signed comes in
@@ -1545,46 +1692,21 @@ impl People {
         answer: SignInAnswer,
         invitation: &Secret<String>,
     ) -> Result<NewSession, Refusal> {
-        let brought = Digest::of(invitation.expose_secret().as_bytes());
-        self.admit(answer, Brought::Invitation(brought)).await
+        self.admit(answer, Brought::invitation(invitation)).await
     }
 
     async fn admit(&self, answer: SignInAnswer, brought: Brought) -> Result<NewSession, Refusal> {
         let core = &self.core;
-        let (invitation, setup, kind) = match brought {
-            Brought::Nothing => (None, None, None),
-            Brought::Invitation(code) => (Some(code), None, Some(Kind::Invitation)),
-            Brought::Setup(token) => (None, Some(token), Some(Kind::Setup)),
-        };
-        let tries = [Some(Kind::SignIn), kind].into_iter().flatten();
-        let tries = tries.map(|kind| Tried::from(self.client, kind));
-        core.count(&Vec::from_iter(tries))?;
+        brought.tried(core, self.client)?;
         let home = Home::parse(&answer.origin).ok_or(REFUSED)?;
         let signed = parse_fragment(&answer.signed).map_err(|_| REFUSED)?;
         let given = PasskeyAnswer::read(&signed).map_err(|_| REFUSED)?;
-        let now = core.store.now().0;
-        let request = core.waiting.take(&given.challenge, now).ok_or(REFUSED)?;
-        let identifier = given.identifier.to_string();
-        // What is read of an account the home has not met is kept by the
-        // commit that opens its session, once its key has signed.
-        let reading = reading(core, &identifier, &home).await?;
-        let signer = given
-            .verify(&request, &reading.state, &home, now, &Curves)
-            .map_err(|_| REFUSED)?
-            .kid();
-        // Whether the home lets it in is looked at after.
-        core.count(&[Tried::account(&identifier)])?;
+        let signs_in = |purpose: &Purpose| *purpose == Purpose::SignIn;
+        let arrival = Arrival::of(core, &home, &given, brought, signs_in).await?;
+        let arrival = arrival.ok_or(REFUSED)?;
         let Drawn { said, hash } = draw()?;
         let admission = Admission {
-            arrival: Arrival {
-                account: identifier,
-                reading,
-                signer,
-                invitation,
-                setup,
-                peer: self.peer,
-                ids: [entropy::bytes()?, entropy::bytes()?],
-            },
+            arrival,
             address: answer.origin,
             ingress: answer.ingress,
             token: hash,
@@ -1602,6 +1724,7 @@ impl People {
         Ok(NewSession {
             token: Secret::new(said),
             expires_at: WallTime(session.expires_at),
+            is_passing: session.at_latest.is_some(),
         })
     }
 
@@ -1627,15 +1750,58 @@ impl People {
         });
         let row = found.await?;
         let going = self.core.sessions.of(row.id, WallTime(row.expires_at));
+        let session = Session {
+            id: row.id,
+            going: going.ok_or(NOBODY)?,
+            at_latest: row.at_latest.map(WallTime),
+        };
+        if !session.keeps_time(self.core.store.now()) {
+            self.ends(session.id).await?;
+            return Err(NOBODY);
+        }
         Ok(PersonCaller {
             person: row.person,
             ingress,
-            session: Some(Session {
-                id: row.id,
-                going: going.ok_or(NOBODY)?,
-            }),
+            session: Some(session),
             device: None,
         })
+    }
+
+    /// Hears that a page of `session` is open. One on a computer that isn't its
+    /// person's goes on by that, or ends where it doesn't keep its time, and any other
+    /// has its time already.
+    pub async fn is_open(&self, session: &Session) -> Result<(), Refusal> {
+        let Some(at_latest) = session.at_latest else {
+            return Ok(());
+        };
+        let until = move |now| seen_at(now, at_latest.0);
+        let now = self.core.store.now();
+        if !session.keeps_time(now) {
+            return self.ends(session.id).await;
+        }
+        if until(now.0) < session.expires_at().0 + SEEN_MS {
+            return Ok(());
+        }
+        let (core, id) = (self.core.clone(), session.id);
+        let goes_on = self.core.store.write(Lane::Control, move |tx| {
+            match core.rows(tx).session(id)? {
+                Some(row) => goes_on(&core, tx, row, until(tx.now().0)),
+                None => Ok(()),
+            }
+        });
+        goes_on.await
+    }
+
+    /// Ends `session` for good, whatever becomes of the clock.
+    async fn ends(&self, session: SessionId) -> Result<(), Refusal> {
+        let core = self.core.clone();
+        let ended = self.core.store.write(Lane::Control, move |tx| {
+            match core.rows(tx).session(session)? {
+                Some(row) => end_session(&core, tx, row),
+                None => Ok(()),
+            }
+        });
+        ended.await
     }
 
     /// Ends the session `token` is of. What was admitted in it enters no

@@ -17,14 +17,14 @@ import (
 // unwinds through defers and cleanup hooks.
 var ErrAborted = errors.New("aborted")
 
-// IsInteractive returns true if stdin and stdout are terminals and
-// interactive mode has not been disabled via flag or environment variable.
+// IsForbidden is whether whoever runs this said that nothing is to be asked, by
+// the flag or the environment variable: no question of cyfr's, and no password.
+func IsForbidden(noInteractiveFlag bool) bool {
+	return noInteractiveFlag || os.Getenv("CYFR_NO_INTERACTIVE") != ""
+}
+
+// IsInteractive returns true if stdin and stdout are terminals and asking is
+// not forbidden.
 func IsInteractive(noInteractiveFlag bool) bool {
-	if noInteractiveFlag {
-		return false
-	}
-	if os.Getenv("CYFR_NO_INTERACTIVE") != "" {
-		return false
-	}
-	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	return !IsForbidden(noInteractiveFlag) && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }

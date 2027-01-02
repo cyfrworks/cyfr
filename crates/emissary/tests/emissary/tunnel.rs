@@ -9,15 +9,18 @@ use std::sync::LazyLock;
 
 use prima::device::came::READS;
 use prima::device::whose::{Answer, NotIts, Question};
-use prima::device::wire::Close;
+use prima::device::wire::{Admission, Close};
 use prima::identity::grammar::Home;
 use prima::link::{CONTROL_HOST, FromEndpoint, FromService, Path, PeerKey, PlainLink};
+use prima::secret::Secret;
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
-use sanctum::testing::{FakeCustody, alice, carol, is_shown, nonce};
+use sanctum::ops::{SessionHandlers, SessionList};
+use sanctum::testing::{FakeCustody, alice, bob, carol, is_shown, nonce};
+use sanctum::{Greeted, RawCall, Reach};
 use serde_json::json;
 
-use ::emissary::routes::{Admission, ROUTES};
+use ::emissary::routes::{Admission as Reaches, ROUTES};
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -54,17 +57,27 @@ async fn closes(channel: &mut Kernel) -> Option<u16> {
 }
 
 impl House {
-    /// Sets the home up as Alice, whose browser comes through the link by
-    /// `peer`, and answers the cookie it keeps there.
+    /// Sets the home up as Alice, whose device comes through the link by `peer`, and
+    /// answers the cookie of a session of hers there.
     async fn set_up_through(&self, peer: PeerKey) -> String {
         let token = self.sanctum.mint_setup_token().await.unwrap();
+        let devices = self.sanctum.devices().through(peer);
+        let hello = alice().device_hello("Laptop", Some(Admission::Setup(token)));
+        let asking = devices.hello(&AT_LINK, Ingress::Tunnel, hello).unwrap();
+        let answer = alice().device_answers(asking.request(), Some(peer));
+        let Ok(Greeted::Waits(waits)) = devices.answer(asking, &answer).await else {
+            panic!("she signs there")
+        };
+        let asked = devices.asked(&waits, [7; 32]).await.unwrap();
+        let signed = alice().passkey_answers(&asked);
+        drop(devices.confirmed(&waits, &signed).await.unwrap());
+
         let at = |ask: Ask| self.linked(peer, ask.header("origin", &AT_LINK));
-        let asked = at(Ask::post("/auth/setup", &json!({}))).await;
+        let asked = at(Ask::post("/auth/sign-in", &json!({}))).await;
         assert_eq!(asked.status, 200, "{asked:?}");
         let asked = asked.json()["request"].as_str().unwrap().to_owned();
-        let signed = alice().passkey_signs(&asked);
-        let opened = json!({ "signed": signed, "token": token.expose_secret() });
-        let opened = at(Ask::post("/auth/setup", &opened)).await;
+        let signed = json!({ "signed": alice().passkey_signs(&asked) });
+        let opened = at(Ask::post("/auth/sign-in", &signed)).await;
         assert_eq!(opened.status, 200, "{opened:?}");
         let cookie = opened.header("set-cookie").unwrap();
         cookie.split(';').next().unwrap().to_owned()
@@ -80,7 +93,7 @@ async fn the_link_service_opens_its_channel_by_the_links_secret_and_as_no_peer()
         .find(|route| route.path == text(&named["path"]));
     let route = route.expect("the control channel is a route");
     assert_eq!(route.listener(), Some(Ingress::Tunnel));
-    assert_eq!(route.admission, Admission::Entry(AdmissionEntry::LinkAdmit));
+    assert_eq!(route.admission, Reaches::Entry(AdmissionEntry::LinkAdmit));
     let opened = Kernel::opens(&house, Ingress::Tunnel, control())
         .await
         .unwrap();
@@ -240,15 +253,18 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
         );
     }
 
-    // Nobody is set up: any peer may come to set the home up, and reaches
+    // Nobody is set up: any peer's device may come to set the home up, and reaches
     // nothing else. What there is not is refused as what there is.
-    let page = house.linked(peer(1), Ask::get("/setup")).await;
+    let page = house.linked(peer(1), Ask::get("/login")).await;
     assert_eq!(page.status, 200);
-    for served in ["/", "/login", "/invite", "/_k/404fabe7b6d099cf.js"] {
-        assert_eq!(house.linked(peer(2), Ask::get(served)).await.status, 200);
-    }
+    let hello = Kernel::asks_at("/device/websocket").through(peer(1));
+    assert!(Kernel::opens(&house, Ingress::Tunnel, hello).await.is_ok());
     let sync = Kernel::asks().through(peer(1));
     for ask in [
+        Ask::get("/").through(peer(1)),
+        Ask::get("/setup").through(peer(1)),
+        Ask::get("/_k/404fabe7b6d099cf.js").through(peer(1)),
+        Ask::post("/auth/setup", &json!({})).through(peer(1)),
         Ask::post("/api/v2/call/thread.stop", &json!({})).through(peer(1)),
         Ask::post("/auth/sign-in", &json!({})).through(peer(1)),
         Ask::get("/api/health").through(peer(1)),
@@ -375,7 +391,7 @@ async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
     // The home is set up through one: the other's channel closes at once,
     // and the link service is told to drop it.
     house.set_up_through(peer(1)).await;
-    assert_eq!(closes(&mut goes).await, Some(Close::StandingEnded.code()));
+    assert_eq!(closes(&mut goes).await, Some(Close::TryAgain.code()));
     assert_eq!(answers(&mut control).await, FromEndpoint::Drop(peer(2)));
     stays.hears_nothing().await;
     control.hears_nothing().await;
@@ -384,28 +400,76 @@ async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
 #[tokio::test]
 async fn each_installation_is_counted_by_itself_and_none_with_whoever_is_at_home() {
     let house = House::new();
-    let token = house.sanctum.mint_setup_token().await.unwrap();
-    // A stranger's installation asks to set the home up as often as anyone
-    // may in a minute.
-    let asks = |by: PeerKey| {
-        let ask = Ask::post("/auth/setup", &json!({})).header("origin", &AT_LINK);
-        house.linked(by, ask)
-    };
+    let cookie = house.alice().await;
+    house.invites(&cookie).await;
+    // A stranger's installation asks as often as anyone may in a minute.
+    let asks = |by: PeerKey| house.linked(by, Ask::get("/login"));
     for _ in 0..30 {
         assert_eq!(asks(peer(1)).await.status, 200);
     }
     let often = asks(peer(1)).await;
     assert_eq!(often.status, 429);
-    assert_eq!(often.why(), refused("rate_limited", "rate_limited"));
+    assert_eq!(often.why(), refused("rate_limited", "asking_too_often"));
     // Nobody else is kept waiting by it: another installation, and whoever
     // is at the home's own listener.
     assert_eq!(asks(peer(2)).await.status, 200);
-    let at_home = house.page(Ask::post("/auth/setup", &json!({}))).await;
+    let at_home = house.page(Ask::post("/auth/sign-in", &json!({}))).await;
     assert_eq!(at_home.status, 200);
-    let asked = at_home.json()["request"].as_str().unwrap().to_owned();
-    let opened = json!({ "signed": alice().passkey_signs(&asked), "token": token.expose_secret() });
-    let opened = house.page(Ask::post("/auth/setup", &opened)).await;
-    assert_eq!(opened.status, 200, "{opened:?}");
+}
+
+/// An installation says how far whoever comes by it reaches, and nothing of who they are.
+/// Somebody else who signs in at a browser there is who they are by their own session: it
+/// stays its person's, neither is shown anything of the other's, and it goes as her
+/// device does, whoever is signed in.
+#[tokio::test]
+async fn whoever_signs_in_at_a_browser_over_anothers_installation_has_nothing_of_theirs() {
+    let house = House::new();
+    let hers = house.set_up_through(peer(1)).await;
+    let link = house.sanctum.link();
+    let stands = link.reach(&peer(1)).await.unwrap();
+    assert!(matches!(stands, Reach::Standing(_)));
+    let code = house.invites_as(&hers).await;
+    let at = |ask: Ask| house.linked(peer(1), ask.header("origin", &AT_LINK));
+    let asked = at(Ask::post("/auth/invite", &json!({}))).await;
+    let asked = asked.json()["request"].as_str().unwrap().to_owned();
+    let signed = json!({ "signed": bob().passkey_signs(&asked), "code": code });
+    let opened = at(Ask::post("/auth/invite", &signed)).await;
+    assert_eq!(opened.status, 200);
+    let his = opened.header("set-cookie").unwrap();
+    let his = his.split(';').next().unwrap().to_owned();
+    assert_eq!(link.reach(&peer(1)).await.unwrap(), stands);
+
+    // Each is listed where they are signed in themselves, with the devices of their own.
+    let lists = async |cookie: &str| {
+        let token = Secret::new(cookie.split_once('=').unwrap().1.to_owned());
+        let people = house.sanctum.people();
+        let caller = people.session(&token, &AT_LINK, Ingress::Tunnel).await;
+        let caller = caller.unwrap().into();
+        let (gate, home) = (house.sanctum.gate(), house.sanctum.clone());
+        let args = serde_json::value::to_raw_value(&json!({})).unwrap();
+        let said = gate.answer::<SessionList>(
+            &caller,
+            RawCall::new(args.into()),
+            move |call| Box::pin(async move { SessionHandlers::list(&*home, call).await }),
+            sanctum::unrepeatable,
+        );
+        let said = said.await.unwrap().answer;
+        let said: serde_json::Value = serde_json::from_str(said.get()).unwrap();
+        let many = |of: &str| said["listed"][of].as_array().unwrap().len();
+        (many("sessions"), many("devices"))
+    };
+    assert_eq!((lists(&hers).await, lists(&his).await), ((1, 1), (1, 0)));
+
+    // It is hers to end, and nothing that he has keeps it.
+    let Reach::Standing(person) = stands else {
+        unreachable!("it stands")
+    };
+    let sanctum = house.sanctum.clone();
+    let departs = move |tx: &arca::WriteTx<'_>| sanctum::testing::departs(&sanctum, tx, person);
+    let store = house.sanctum.store();
+    store.write(arca::Lane::Control, departs).await.unwrap();
+    let gone = at(Ask::get("/").header("cookie", &his)).await;
+    assert_eq!(gone.why(), refused("forbidden", "link_refused"));
 }
 
 #[tokio::test]
@@ -431,10 +495,7 @@ async fn an_invitation_that_is_used_up_ends_what_a_stranger_held_by_it() {
     // home is open to nobody new, the channel closes at once, and the link
     // service is told to drop the installation.
     house.joins_by(&code, &carol()).await;
-    assert_eq!(
-        closes(&mut joining).await,
-        Some(Close::StandingEnded.code())
-    );
+    assert_eq!(closes(&mut joining).await, Some(Close::TryAgain.code()));
     assert_eq!(answers(&mut control).await, FromEndpoint::Drop(peer(2)));
 }
 
@@ -481,6 +542,6 @@ async fn a_peer_is_let_go_whatever_else_its_channels_carry_meanwhile() {
         };
         let comes = carol();
         let (_, closed) = tokio::join!(house.joins_by(&code, &comes), chatter);
-        assert_eq!(closed, Some(Close::StandingEnded.code()));
+        assert_eq!(closed, Some(Close::TryAgain.code()));
     }
 }

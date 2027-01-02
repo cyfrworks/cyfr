@@ -130,7 +130,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 RUN="${PROOF_RUN_PREFIX:-}cyfr-compose-proof-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 WORK="${TMPDIR:-/tmp}/$RUN"
 IMAGE="${COMPOSE_PROOF_IMAGE:-cyfr:compose-proof}"
-DEBIAN_HELPER="debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+DEBIAN_HELPER="$("$ROOT/scripts/lib/image-pin.sh" Dockerfile.locus debian)"
 CHOWN_IMAGE="$DEBIAN_HELPER"
 STANDIN_IMAGE="${PROOF_RUN_PREFIX:-}cyfr-tailscale-standin:$RUN"
 CYFR="$WORK/bin/cyfr"
@@ -191,10 +191,6 @@ mkdir -m 755 "$WORK"
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-pick_port() {
-  python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-}
 
 jget() {
   python3 -I -c '
@@ -312,23 +308,9 @@ cli_pid() {
   cat "$WORK/$1.pid"
 }
 
-# Redacts setup links, cyfr:// links, cookies, session tokens and QR blocks
-# before printing diagnostic logs or failure messages. Uses `-c` so stdin
-# stays attached to the caller's pipe.
+# The proofs' one redaction, over what is printed of a log or a failure.
 redact_text() {
-  python3 -I -c '
-import re, sys
-text = sys.stdin.buffer.read().decode("utf-8", "replace")
-text = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<redacted>", text)
-text = re.sub(r"cyfr://\S+", "cyfr://<redacted>", text)
-text = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <redacted>", text)
-text = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"\x27&,}]+", r"\1<redacted>", text)
-for secret in sys.argv[1:]:
-    if secret:
-        text = text.replace(secret, "<redacted>")
-lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
-sys.stdout.write("".join(lines))
-' "${PERSON_COOKIE:-}" "${BROWSER_COOKIE:-}" "${SETUP_TOKEN:-}"
+  REDACT_SECRETS="$(printf '%s\n' "${PERSON_COOKIE:-}" "${BROWSER_COOKIE:-}" "${SETUP_TOKEN:-}")" node "$ROOT/tests/browser/redact.mjs"
 }
 
 redact_log() {
@@ -1029,14 +1011,8 @@ project_new() {
   fi
   ok "built $CYFR and $STANDIN_IMAGE"
 
-  FREE_PORT="$(pick_port)"
-  PROXY_PUBLISH="127.0.0.1:$(pick_port)"
-  while [ "$PROXY_PUBLISH" = "127.0.0.1:$FREE_PORT" ]; do
-    PROXY_PUBLISH="127.0.0.1:$(pick_port)"
-  done
-
   step "starting local account directory stand-in"
-  DIR_PORT="$(pick_port)"
+  DIR_PORT="$(run_names_free_port 0.0.0.0)"
   python3 -I "$ROOT/tests/registry-stand-in/standin.py" \
     --address 0.0.0.0 --port "$DIR_PORT" --origin "http://dir.test:$DIR_PORT" \
     --state "$WORK/dir.state.json" --ready-file "$WORK/dir.ready" >"$WORK/dir.log" 2>&1 &
@@ -1047,6 +1023,13 @@ project_new() {
     sleep 0.1
   done
   ok "directory stand-in listening on 0.0.0.0:$DIR_PORT (http://dir.test:$DIR_PORT)"
+
+  # Others than the one that is listened on by now.
+  FREE_PORT="$(run_names_free_port)"
+  PROXY_PUBLISH="127.0.0.1:$(run_names_free_port)"
+  while [ "$PROXY_PUBLISH" = "127.0.0.1:$FREE_PORT" ]; do
+    PROXY_PUBLISH="127.0.0.1:$(run_names_free_port)"
+  done
 
   if update_case; then
     PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for the project"
@@ -1092,7 +1075,7 @@ project_new() {
   env_set CYFR_PORT "$FREE_PORT"
   env_set CYFR_DIRECTORY_URL "http://dir.test:$DIR_PORT"
   if [ "$CASE" = shutdown ]; then
-    env_set CYFR_PRIVATE_EGRESS_TARGETS "locus,shutdown-upstream"
+    env_set CYFR_PRIVATE_EGRESS_TARGETS "shutdown-upstream"
   fi
   if ! update_case; then
     env_set PROOF_APP_IMAGE "$IMAGE"

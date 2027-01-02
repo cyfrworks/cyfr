@@ -106,6 +106,21 @@ fi
 echo "stage: $stage logs in $logdir" >&2
 : >"$logdir/times.tsv"
 
+# tree: the tree a commit of the working files would have, made in a copy
+# of the index, so that the index stays as it is.
+tree() {
+  local index=$logdir/index
+  cp "$(git rev-parse --path-format=absolute --git-path index)" "$index" &&
+    GIT_INDEX_FILE=$index git add --all && GIT_INDEX_FILE=$index git write-tree
+  rm -f "$index"
+}
+# Before the table and the change are read: an edit made between them and the
+# rows would else be in the tree that passes, and in none of its checks.
+if [ "$stage" = handoff ] && ! $dry; then
+  before=$(tree 2>/dev/null)
+  export STAGE_TREE=$before
+fi
+
 # --- the table -------------------------------------------------------------
 
 table=scripts/stages.tsv
@@ -208,16 +223,6 @@ fi
 
 # --- the run ---------------------------------------------------------------
 
-# tree: the tree a commit of the working files would have, made in a copy
-# of the index, so that the index stays as it is.
-tree() {
-  local index=$logdir/index
-  cp "$(git rev-parse --path-format=absolute --git-path index)" "$index" &&
-    GIT_INDEX_FILE=$index git add --all && GIT_INDEX_FILE=$index git write-tree
-  rm -f "$index"
-}
-[ "$stage" != handoff ] || before=$(tree 2>/dev/null)
-
 failed=0
 declare -A groups=()
 order=()
@@ -234,7 +239,7 @@ for group in "${order[@]}"; do
   for i in ${groups[$group]}; do
     # The row's own Bash notes when it began and ended, and ends as it did.
     noted="trap 'printf \"%s\\t%s\\t%s\\n\" ${checks[i]} \$began \$EPOCHREALTIME >>\"\$STAGE_LOGDIR/times.tsv\"' EXIT; began=\$EPOCHREALTIME; "
-    rows+=("$i" "${checks[i]}" "${holds[i]}" '' "$noted${commands[i]}")
+    rows+=("$i" "${checks[i]}" "${holds[i]}" "$noted${commands[i]}")
     total=$((total + holds[i] + 60))
   done
   results=$logdir/$group.results
@@ -256,7 +261,7 @@ children=()
 
 declare -A status=() took=()
 for group in "${order[@]}"; do
-  while read -r i ended _; do status[$i]=$ended; done <"$logdir/$group.results"
+  while read -r i ended; do status[$i]=$ended; done <"$logdir/$group.results"
 done
 while IFS=$'\t' read -r check start end; do
   took[$check]=$(((${end/./} - ${start/./}) / 1000000))

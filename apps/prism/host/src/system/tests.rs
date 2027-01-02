@@ -171,6 +171,7 @@ impl Desk {
                 Act::EndPrompt(_) => "end prompt".to_owned(),
                 Act::Submitted { submit, .. } => format!("submitted {submit:?}"),
                 Act::Call { op, .. } => format!("call {op}"),
+                Act::Looks { name, .. } => format!("looks {name}"),
                 Act::Copy { .. } => "copy".to_owned(),
                 Act::Visit { .. } => "visit".to_owned(),
                 Act::SignOut { .. } => "sign out".to_owned(),
@@ -590,61 +591,6 @@ fn another_window_has_not_the_front_of_the_one_before() {
         desk.has_front(true);
         desk.arm();
     }
-}
-
-#[test]
-fn a_press_counts_whole_and_while_armed() {
-    use Input::{Down, Up};
-    use Verdict::{AllowOnce, Deny};
-    let down = |on| Down { on, repeats: false };
-    let repeat = |on| Down { on, repeats: true };
-    let pressed = |before: &[Input], after: &[Input]| {
-        let mut desk = Desk::showing(line(1));
-        before.iter().for_each(|it| desk.surface.input(*it));
-        desk.arm();
-        after.iter().for_each(|it| desk.surface.input(*it));
-        !desk.verdict("allow_once").is_empty()
-    };
-    assert!(pressed(&[], &[down(AllowOnce), Up { on: AllowOnce }]));
-    assert!(pressed(
-        &[],
-        &[down(AllowOnce), repeat(AllowOnce), Up { on: AllowOnce }]
-    ));
-    // One that was spoiled can be made again.
-    let again = [Up { on: AllowOnce }, down(AllowOnce), Up { on: AllowOnce }];
-    assert!(pressed(&[down(AllowOnce)], &again));
-    for (why, before, after) in [
-        ("held as it armed", &[down(AllowOnce)][..], &[][..]),
-        (
-            "begun before it armed",
-            &[down(AllowOnce)],
-            &[Up { on: AllowOnce }],
-        ),
-        (
-            "a key that repeats",
-            &[],
-            &[repeat(AllowOnce), Up { on: AllowOnce }],
-        ),
-        (
-            "a held key that repeats",
-            &[down(AllowOnce)],
-            &[repeat(AllowOnce), Up { on: AllowOnce }],
-        ),
-        ("not let go", &[], &[down(AllowOnce)]),
-        ("let go elsewhere", &[], &[down(AllowOnce), Up { on: Deny }]),
-        ("begun elsewhere", &[], &[down(Deny), Up { on: AllowOnce }]),
-        ("of another control", &[], &[down(Deny), Up { on: Deny }]),
-    ] {
-        assert!(!pressed(before, after), "{why}");
-    }
-    // One that spans a transition is none, though the guard has passed again.
-    let mut desk = Desk::showing(line(1));
-    desk.arm();
-    desk.surface.input(down(AllowOnce));
-    desk.disturbed();
-    desk.arm();
-    desk.surface.input(Up { on: AllowOnce });
-    assert!(desk.verdict("allow_once").is_empty());
 }
 
 #[test]
@@ -1174,11 +1120,15 @@ fn a_document_registers_once_and_without_a_token() {
         Page::Homes {
             homes: Vec::new(),
             account: None,
+            first: false,
             adds: false,
             adding: None,
             offered: None,
             passkey: false,
             confirms: None,
+            computer: None,
+            elsewhere: false,
+            named: false,
         },
         0,
     );
@@ -1203,12 +1153,12 @@ fn a_document_registers_once_and_without_a_token() {
 fn a_surface_is_made_only_once_the_last_is_gone() {
     let page = || {
         Page::SignIn(SignInPage::Start {
-            taken: None,
             accounts: "account.example".into(),
             passkey: false,
-            others: false,
+            first: false,
             offered: false,
             left: None,
+            yours: None,
         })
     };
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
@@ -1268,11 +1218,15 @@ fn a_surface_that_cannot_be_made_is_given_up() {
         let form = Page::Homes {
             homes: Vec::new(),
             account: None,
+            first: false,
             adds: false,
             adding: None,
             offered: None,
             passkey: false,
             confirms: None,
+            computer: None,
+            elsewhere: false,
+            named: false,
         };
         let (form, _) = surface.queue_page(None, form, 0);
         let (mut now, mut made) = (0, 0);
@@ -1393,12 +1347,12 @@ fn a_window_its_person_closes_is_a_way_out() {
     // A page closes, also one whose submission is being carried out.
     let start = || {
         Page::SignIn(SignInPage::Start {
-            taken: None,
             accounts: "account.example".into(),
             passkey: false,
-            others: false,
+            first: false,
             offered: false,
             left: None,
+            yours: None,
         })
     };
     for works in [false, true] {
@@ -1430,12 +1384,12 @@ fn a_window_its_person_closes_is_a_way_out() {
 fn a_page_that_is_closed_is_over() {
     let mut desk = Desk::new();
     desk.page(Page::SignIn(SignInPage::Start {
-        taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        others: false,
+        first: false,
         offered: false,
         left: None,
+        yours: None,
     }));
     let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -1778,11 +1732,15 @@ fn nothing_opens_over_what_is_presented() {
     let page = || Page::Homes {
         homes: Vec::new(),
         account: None,
+        first: false,
         adds: false,
         adding: None,
         offered: None,
         passkey: false,
         confirms: None,
+        computer: None,
+        elsewhere: false,
+        named: false,
     };
     let fact = || {
         vec![Fact {
@@ -1849,11 +1807,15 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     let number = desk.page(Page::Homes {
         homes,
         account: None,
+        first: false,
         adds: false,
         adding: None,
         offered: None,
         passkey: false,
         confirms: None,
+        computer: None,
+        elsewhere: false,
+        named: false,
     });
     let show = |home: &str| json!({"page": "homes", "act": {"show": {"home": home}}});
     assert!(
@@ -1887,7 +1849,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
 #[test]
 fn a_page_that_waits_says_why_it_was_not_done_as_it_comes() {
     let mut desk = Desk::new();
-    let first = desk.page(Page::Notice(Notice::NotKept));
+    let first = desk.page(Page::Notice(Notice::NotKept { browser: false }));
     let now = desk.now();
     let (second, acts) = (desk.surface).queue_page(None, Page::Notice(Notice::NotFinished), now);
     assert!(desk.heard(acts).is_empty());
@@ -1905,19 +1867,18 @@ fn a_page_that_waits_says_why_it_was_not_done_as_it_comes() {
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
-        taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        others: false,
+        first: false,
         offered: false,
         left: None,
+        yours: None,
     }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     let before = desk.token.clone();
     let waiting = Page::SignIn(SignInPage::Waiting {
         accounts: "account.example".into(),
-        instead: false,
     });
     let now = desk.now();
     let acts = desk.surface.replace_page(number, waiting, now);
@@ -2071,12 +2032,12 @@ fn what_is_at_work_gives_way_to_whatever_comes() {
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
-        taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        others: false,
+        first: false,
         offered: false,
         left: None,
+        yours: None,
     }));
     let now = desk.now();
     let (behind, acts) = desk.surface.queue_page(
@@ -2084,11 +2045,15 @@ fn a_request_that_is_given_up_takes_its_page_away() {
         Page::Homes {
             homes: Vec::new(),
             account: None,
+            first: false,
             adds: false,
             adding: None,
             offered: None,
             passkey: false,
             confirms: None,
+            computer: None,
+            elsewhere: false,
+            named: false,
         },
         now,
     );
@@ -2123,12 +2088,12 @@ fn a_surface_that_was_there_first_is_made_again() {
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
-        taken: None,
         accounts: "account.example".into(),
         passkey: false,
-        others: false,
+        first: false,
         offered: false,
         left: None,
+        yours: None,
     }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();

@@ -53,12 +53,10 @@ pub enum Callback {
     SecretGet,
     /// The worker service's: a runner of its ended.
     RunnerExited,
-    /// The worker service's: what its runners did, for the operator.
-    ReportEvents,
 }
 
 impl Callback {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 19] = [
         Self::Attach,
         Self::Renew,
         Self::Complete,
@@ -78,7 +76,6 @@ impl Callback {
         Self::QuestionWait,
         Self::SecretGet,
         Self::RunnerExited,
-        Self::ReportEvents,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -102,7 +99,6 @@ impl Callback {
             Self::QuestionWait => "question_wait",
             Self::SecretGet => "secret_get",
             Self::RunnerExited => "runner_exited",
-            Self::ReportEvents => "report_events",
         }
     }
 
@@ -130,15 +126,14 @@ impl Callback {
             | Self::ToolCall
             | Self::RecordDenial
             | Self::AttachedFetch
-            | Self::SecretGet
-            | Self::ReportEvents => Retry::Never,
+            | Self::SecretGet => Retry::Never,
         }
     }
 
     /// Whether a worker service reports it for itself, rather than a runner
     /// calling it under its attempt's keys.
     pub const fn is_report(self) -> bool {
-        matches!(self, Self::RunnerExited | Self::ReportEvents)
+        matches!(self, Self::RunnerExited)
     }
 }
 
@@ -799,28 +794,20 @@ pub const MAX_HEADER_VALUE_BYTES: usize = 8_192;
 /// The most bytes a request's URL spans.
 pub const MAX_URL_BYTES: usize = 8_192;
 
-fn method(text: &str) -> Option<Method> {
-    Some(match text {
-        "GET" => Method::Get,
-        "HEAD" => Method::Head,
-        "POST" => Method::Post,
-        "PUT" => Method::Put,
-        "PATCH" => Method::Patch,
-        "DELETE" => Method::Delete,
-        "OPTIONS" => Method::Options,
-        _ => return None,
-    })
-}
-
 /// An attached request's id: 16 bytes in unpadded base64url.
 pub fn is_call_id(text: &str) -> bool {
     b64::decode_url(text).is_some_and(|bytes| bytes.len() == 16)
 }
 
-/// A header's name: an HTTP token.
-pub fn is_header_name(text: &str) -> bool {
+/// An HTTP token (RFC 9110), which a header's name is.
+pub fn is_token(text: &str) -> bool {
     let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    (1..=MAX_HEADER_NAME_BYTES).contains(&text.len()) && text.bytes().all(token)
+    !text.is_empty() && text.bytes().all(token)
+}
+
+/// A header's name, as far as a request or its answer carries one.
+pub fn is_header_name(text: &str) -> bool {
+    text.len() <= MAX_HEADER_NAME_BYTES && is_token(text)
 }
 
 /// A header's value, in which a tab is the one control character.
@@ -852,7 +839,7 @@ pub fn read_attached_fetch(args: &Members) -> Option<AttachedRequest> {
         ask_no: ask_no(args)?,
         call_id: text(args, "call_id").filter(|id| is_call_id(id))?,
         connection: text(args, "connection").filter(|name| is_value(name))?,
-        method: method(args.get("method")?.as_text()?)?,
+        method: Method::parse(args.get("method")?.as_text()?)?,
         url: text(args, "url").filter(|url| url.len() <= MAX_URL_BYTES && is_fetchable(url))?,
         headers: headers.iter().map(header).collect::<Option<_>>()?,
         body,
@@ -1256,7 +1243,7 @@ mod tests {
     /// The callbacks whose arguments nothing here reads yet. Whoever writes
     /// a reader takes its callback off this list, and the test that goes
     /// through the calls fails until they do.
-    const DEFERRED_ARGUMENTS: [Callback; 9] = [
+    const DEFERRED_ARGUMENTS: [Callback; 8] = [
         Callback::OauthToken,
         Callback::Storage,
         Callback::AdmitChild,
@@ -1265,8 +1252,6 @@ mod tests {
         Callback::QuestionAsk,
         Callback::QuestionWait,
         Callback::SecretGet,
-        // Its own section, `events_report`, is unread too.
-        Callback::ReportEvents,
     ];
 
     #[test]
@@ -1314,13 +1299,9 @@ mod tests {
                 "pinned_urls",
                 "urls",
                 "domain_bytes",
-                "method_bytes",
-                "upcase_special",
                 "connect_timeout_ms",
                 // Calls whose arguments nothing here reads, and what the owner
                 // of runs decides of those it does.
-                "max_report_events",
-                "events_report",
                 "retry_identity",
                 "connection_cases",
                 "question_cases",
@@ -1424,11 +1405,8 @@ mod tests {
                 | Callback::QuestionAsk
                 | Callback::QuestionWait
                 | Callback::SecretGet => panic!("{} has no reader", callback.name()),
-                // A worker service's own, which `report` and `events_report`
-                // hold.
-                Callback::RunnerExited | Callback::ReportEvents => {
-                    panic!("{} is no runner's call", callback.name())
-                }
+                // A worker service's own, which `report` holds.
+                Callback::RunnerExited => panic!("{} is no runner's call", callback.name()),
             };
             assert_ne!(read_args, Some(false), "{}", callback.name());
 
@@ -1471,7 +1449,6 @@ mod tests {
         unread.sort_unstable();
         unread.dedup();
         let mut deferred = DEFERRED_ARGUMENTS.map(Callback::name).to_vec();
-        deferred.retain(|name| *name != Callback::ReportEvents.name());
         deferred.sort_unstable();
         assert_eq!(unread, deferred);
     }
@@ -1681,7 +1658,7 @@ mod tests {
                 ask_no: integer(&expected["ask_no"]),
                 call_id: text(&expected["call_id"]).into(),
                 connection: text(&expected["connection"]).into(),
-                method: method(text(&expected["method"])).unwrap(),
+                method: Method::parse(text(&expected["method"])).unwrap(),
                 url: text(&expected["url"]).into(),
                 headers: headers
                     .iter()

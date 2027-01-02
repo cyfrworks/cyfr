@@ -40,7 +40,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 [ -n "$image" ] || image=$("$here/../../image.sh" --undated --for $$ locus)
 # What reads another user's /proc, in a container of the host's processes.
 # It goes by a name of this run's own, and with it.
-reader=cyfr-k11-reader-$$
+reader=${PROOF_RUN_PREFIX:-}cyfr-k11-reader-$$
 trap 'docker image rm "$reader" >/dev/null 2>&1 || true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM

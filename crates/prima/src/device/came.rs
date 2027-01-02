@@ -23,10 +23,10 @@ use super::fields::{Fields, invalid, number, text, time};
 /// earlier one says, down to `LEAST`. Each side says its own as they meet, and
 /// both speak the lower of the two: a member that nobody knows is refused,
 /// everywhere.
-pub const READS: u64 = 1;
+pub const READS: u64 = 2;
 
 /// The lowest number this release still speaks.
-pub const LEAST: u64 = 1;
+pub const LEAST: u64 = 2;
 
 /// The other side speaks nothing any more that this one does. A home says so as
 /// it closes a device's channel (`wire::Close`), and a device to its person.

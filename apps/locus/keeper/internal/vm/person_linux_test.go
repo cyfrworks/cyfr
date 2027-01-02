@@ -178,6 +178,10 @@ func TestAPersonsVMHasItsDiskCardAndAddress(t *testing.T) {
 	if args := got["/boot-source"].(map[string]any)["boot_args"]; args != "quiet cyfr.memory=8192 cyfr.net=10.213.0.6,10.213.0.5" {
 		t.Fatalf("the command line: %v", args)
 	}
+	m.network.PrivateHosts = "192.168.1.20,10.9.0.0/16"
+	if args := m.puts(person)[1].body.(map[string]any)["boot_args"].(string); !strings.HasSuffix(args, " cyfr.net=10.213.0.6,10.213.0.5 cyfr.private=192.168.1.20,10.9.0.0/16") {
+		t.Fatalf("the command line of one with private hosts: %v", args)
+	}
 }
 
 // Descriptors a space hands up once the bound has passed are never the

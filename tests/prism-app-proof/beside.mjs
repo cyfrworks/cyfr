@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { OPEN_MS, theirs } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs, within } from "../../web/prism/test/browser.mjs";
 import { GITHUB } from "../slice-proof/stack.mjs";
 import { APP } from "./app.mjs";
 import { machine } from "./machine.mjs";
@@ -39,7 +39,7 @@ const RELEASES = 8702;
 
 /** What the system's browser is shown in place of the account's page. */
 const HANDS_ON = `<!doctype html><title>Sign in</title><h1>The account's page is open in another browser</h1><script>
-fetch("/proof/asks", { method: "POST", body: location.hash.slice(1) }).then((answer) => answer.text()).then((link) => location.replace(link));
+fetch("/proof/asks", { method: "POST", body: location.pathname + location.hash }).then((answer) => answer.text()).then((link) => location.replace(link));
 </script>`;
 
 /** Serves the account pages at a port of this computer's, as `accounts`, and gives the system's browser, whose name for itself `isSystems` knows, the page above. */
@@ -53,12 +53,12 @@ async function served({ accounts, scratch, tls, begins, relay, isSystems, python
   const ca = await readFile(join(tls, "root.crt"));
   const server = createServer({ cert: await readFile(join(tls, "tls.crt")), key: await readFile(join(tls, "tls.key")) }, async (request, response) => {
     const agent = request.headers["user-agent"] ?? "";
-    if (isSystems(agent) && request.url.startsWith("/account/device")) return response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(HANDS_ON);
+    if (isSystems(agent) && /^\/account\/(?:app|sign)$/.test(request.url)) return response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(HANDS_ON);
     if (request.url === "/proof/asks") {
       let body = "";
       for await (const piece of request) body += piece;
       relay.handed.push(`${body.length} letters by ${agent}`);
-      if (body !== "") relay.asks(body);
+      if (body.includes("#")) relay.asks(body);
       return response.writeHead(200, { "content-type": "text/plain" }).end(await relay.link);
     }
     const on = ask({ host: "127.0.0.1", port: behind, servername: accounts, method: request.method, path: request.url, headers: request.headers, ca }, (answer) => {
@@ -87,7 +87,8 @@ function hands([command, ...args]) {
       return did;
     });
     done = comes.catch(() => {});
-    return noted(byHand(does), HAND_MS, comes);
+    // It gives up by itself, unless the system never answers it. A Windows that is locked for the first time has taken 42 s.
+    return noted(byHand(does), HAND_MS, within(comes, `an end of ${byHand(does)}`, 6 * HAND_MS));
   }
   return { hand, rests: () => child.stdin.end() };
 }
@@ -103,10 +104,10 @@ function hands([command, ...args]) {
  */
 export async function begin(system, { accounts, packages, pictures, keeps }) {
   if (!process.env.CI) throw new Error("this proof changes the computer it runs on: it begins on a machine that is thrown away");
-  const scratch = await mkdtemp(join(tmpdir(), "cyfr-desk-"));
+  const scratch = await mkdtemp(join(tmpdir(), `${process.env.PROOF_RUN_PREFIX ?? ""}cyfr-desk-`));
   const relay = {
     handed: [],
-    /** What the app asks by the next sign-in, and the link that answers it. */
+    /** The page that the app has its person sign on next, with what it asks there, and the link that answers it. */
     begins() {
       relay.asked = new Promise((resolve) => (relay.asks = resolve));
       relay.link = new Promise((resolve) => (relay.answers = resolve));
@@ -227,7 +228,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       /** The page that the app had the system's browser open. */
       async signsIn(where, credentials) {
         await system.lets?.(desk);
-        await desk.browses(`https://${accounts}/account/device#${await relay.asked}`);
+        await desk.browses(`https://${accounts}${await relay.asked}`);
         return desk.tab(where, credentials);
       },
       /** What came of it goes back to the system's browser, which hands it to the app. */

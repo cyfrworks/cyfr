@@ -8,8 +8,9 @@ dependencies.
 automation, files, and settings. The same application runs in a sandboxed
 browser frame or in the native Prism WebView.
 
-`shared/` is the source both read from: how a list is typed into a field and
-read again. It imports nothing.
+`shared/` is the source both read from: what has to be said, named or read the
+same way in the kernel and in the app, such as how a list is typed into a field.
+It imports nothing.
 
 The two packages share a wire contract. Each has its own catalog bindings in
 `src/gen/`, written by `contracts-gen`.
@@ -20,10 +21,10 @@ Run from `web/prism/` after `npm ci`.
 
 | Command | Does |
 |---|---|
-| `npm run build` | Builds `dist/` and takes the kernel's release from the workspace's `Cargo.toml`. The app can load at most 300,000 gzipped bytes at startup and 800,000 on demand. |
+| `npm run build` | Builds `dist/`, and `native/` for the desktop app, and takes the kernel's release from the workspace's `Cargo.toml`. The app can load at most 300,000 gzipped bytes at startup and 800,000 on demand. |
 | `npm run check` | Type-checks both packages and their tests. |
 | `npm test` | Runs the kernel and application unit tests, builds the bundles, and runs the integration and build tests. |
-| `npm run proof` | Builds the bundles and runs the sign-in and system proof, the proof that Chrome offers to keep no typed secret, the application and live Canvas proof, the proof of a hand on the board, the isolation proof, and the proof of what a screen reader on Linux is told in headless Chrome against the stub home. |
+| `npm run proof` | Builds the bundles and runs the browser proofs that `package.json` names there, each a file of `test/*.mjs`, in headless Chrome against the stub home. |
 | `npm run isolation` | Builds the bundles and runs the browser isolation proof on its own. `ENGINE=firefox` or `ENGINE=webkit` selects that browser where Playwright and its browser are installed. |
 | `npm run measure` | Measures bundle weights, build time, and the time from an edit to its reloaded screen. |
 | `npm run dev` | Starts the stub home on `127.0.0.1:4780` and rebuilds the bundles on save. |
@@ -51,8 +52,8 @@ uses the home's session.
 
 ## HostBridge
 
-`app/src/kernel.ts` uses the HostBridge messages pinned by
-`contracts/vectors/host_bridge.json`. The browser kernel transfers one
+`app/src/kernel.ts` asks its host through `app/src/bridge.ts`, by the HostBridge
+messages that `contracts/vectors/host_bridge.json` pins. The browser kernel transfers one
 `MessagePort`. The native host offers one Tauri command and one channel.
 Both transports carry the same session epoch, operations, subscriptions,
 asset requests, and host actions.

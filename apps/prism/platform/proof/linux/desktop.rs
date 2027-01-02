@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use prism_platform::{own, session_ends};
 use zbus::blocking::connection::Builder;
 
-use crate::person::{Computer, attempt, sh, step};
+use crate::person::{Computer, sh, step};
 
 /// KDE's session server, as far as a program asks it. What it is called, and
 /// by which name it says whether it ends, is by its own interface file.
@@ -29,7 +29,7 @@ pub fn proof(computer: &Computer) {
     step("another account of the computer reads nothing that the app keeps");
     let folder = computer.folder();
     let app = computer.starts();
-    app.platform.holder.create_pending(&attempt()).unwrap();
+    app.platform.holder.create_pending().unwrap();
     own::file(&folder.join("another")).unwrap();
     // The folders above it keep nobody out.
     sh("chmod 755 ~");

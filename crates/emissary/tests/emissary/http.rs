@@ -16,7 +16,9 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, duplex};
 use tokio::time::timeout;
 
-use crate::support::{ACCOUNTS, Ask, BUILT, House, ORIGIN, Reply, Spawned, THREAD, unreached};
+use crate::support::{
+    ACCOUNTS, Ask, BUILT, House, KEPT_FOR, ORIGIN, Reply, Spawned, THREAD, unreached,
+};
 
 const APP: &str = "/_app/d5f8d387d67793f9";
 const KERNEL_JS: &str = "/_k/404fabe7b6d099cf.js";
@@ -330,7 +332,7 @@ async fn a_browser_signs_in_from_the_homes_own_page_and_from_no_other() {
     for origin in [
         None,
         Some("null"),
-        Some("http://localhost:4001"),
+        Some("http://localhost:4002"),
         Some("http://evil.example"),
         Some("http://localhost"),
     ] {
@@ -357,7 +359,11 @@ async fn a_browser_signs_in_from_the_homes_own_page_and_from_no_other() {
     let cookie = answer.header("set-cookie").unwrap();
     let (kept, rest) = cookie.split_once(';').unwrap();
     assert!(kept.strip_prefix("cyfr_session=").unwrap().len() >= 43);
-    assert_eq!(rest, " HttpOnly; SameSite=Strict; Path=/");
+    // The browser keeps it for as long as the home does, also closed meanwhile.
+    assert_eq!(
+        rest,
+        format!(" HttpOnly; SameSite=Strict; Path=/{KEPT_FOR}")
+    );
     // It is good for the page it was signed in at.
     let args = json!({ "body": "Hi" });
     assert_eq!(house.calls(kept, "message.send", &args).await.status, 200);
@@ -403,8 +409,9 @@ async fn a_hosted_homes_cookie_is_one_no_other_page_can_set() {
     let answer = house.asks(Ingress::HomeSocket, signs).await;
     let cookie = answer.header("set-cookie").unwrap().to_owned();
     assert!(cookie.starts_with("__Host-cyfr_session="), "{cookie}");
-    assert!(cookie.ends_with("; HttpOnly; SameSite=Strict; Path=/; Secure"));
-    let kept = cookie.split(';').next().unwrap();
+    let (kept, more) = cookie.split_once(';').unwrap();
+    let secure = format!(" HttpOnly; SameSite=Strict; Path=/; Secure{KEPT_FOR}");
+    assert_eq!(more, secure);
 
     let says = |kept: &str| {
         let ask = Ask::post("/api/v2/call/message.send", &json!({ "body": "Hi" }));

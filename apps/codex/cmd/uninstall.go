@@ -189,7 +189,7 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 		p.readOwn(own)
 	}
 	name := apparmor.ProfileName
-	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && values[appArmorEnv] != "" {
+	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && apparmor.IsName(values[appArmorEnv]) {
 		name = values[appArmorEnv]
 	}
 	if loaded, _ := machine.appArmorLoaded(name); loaded && machine.system() == "linux" {
@@ -444,12 +444,14 @@ func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) e
 			return err
 		}
 	}
-	p.show(out)
+	at, done := askedAt(out, !yes && personAt(out))
+	defer done()
+	p.show(at)
 	if !yes {
-		if !askTerminal() {
+		if !personAt(out) {
 			return errors.New("Nothing was removed: there is no terminal to ask at. Run it again at a terminal, or with --yes to uninstall without asking")
 		}
-		a, err := ask(ctx, bufio.NewReader(askInput), out, "Uninstall CYFR? (yes/no)", "no")
+		a, err := ask(ctx, bufio.NewReader(askInput), at, "Uninstall CYFR? (yes/no)", "no")
 		if a = strings.ToLower(a); err != nil || (a != "yes" && a != "y") {
 			fmt.Fprintln(out, "Nothing was removed.")
 			return nil

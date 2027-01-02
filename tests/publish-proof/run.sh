@@ -87,7 +87,7 @@ LOG_SECRETS+=("$password" "$admin")
 (umask 077 && printf 'POSTGRES_USER=cyfrrun\nPOSTGRES_DB=cyfrrun\nPOSTGRES_PASSWORD=%s\n' "$password" >"$WORK/pg.env" &&
   printf '%s\n' PORT=8080 "DATABASE_URL=postgres://cyfrrun:$password@$PG:5432/cyfrrun?sslmode=disable" \
     "ZOT_INTERNAL_URL=http://$ZOT:5000" "DOMAIN=$ACCOUNTS_HOST" "ADMIN_TOKEN=$admin" "TRUSTED_PROXIES=$subnet" LOG_LEVEL=info >"$WORK/registry.env")
-docker run --detach --name "$PG" --network "$NET" --env-file "$WORK/pg.env" postgres:16-alpine >/dev/null ||
+docker run --detach --name "$PG" --network "$NET" --env-file "$WORK/pg.env" "$REGISTRY_DATABASE_IMAGE" >/dev/null ||
   fail "cyfr.run's database did not start"
 docker run --detach --name "$ZOT" --network "$NET" --volume "$WORK/registry-src/zot-config.json:/etc/zot/config.json:ro" "$zot_image" >/dev/null ||
   fail "Zot did not start"

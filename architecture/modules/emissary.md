@@ -19,7 +19,7 @@ Emissary implements every protocol through which anything outside `cyfrd` reache
 **Never owns**
 
 - **Authorization or domain decisions**, beyond checking that a frame is well-formed and a body is within bounds. Every effect passes through Gate admission and the owning domain's handler.
-- **Domain state.** Its sole database table stores chat platform transport offsets.
+- **Domain state.** Its tables hold how far each chat has come, and nothing anyone wrote (§3.3).
 - **Credentials or MAC keys.** Teller verifies signatures and attaches credentials; Emissary passes raw bytes.
 - **Listeners or TLS.** `cyfrd` binds sockets and hands over accepted connections ([cyfr-host.md](cyfr-host.md)).
 - **Platform-specific bridge code.** Each chat platform lives in its own crate under `crates/bridges/`.
@@ -82,12 +82,12 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 |---|---|---|---|
 | `GET /`, `/login`, `/setup`, `/invite` | `ShellAssets` | The browser host's single kernel document; setup tokens and invitation codes stay in the URL fragment | — |
 | `GET /_k/<hash>.js`, `/_app/<hash>/*` | `ShellAssets` | The kernel script and the application bundle: static, content-hashed, served immutable | — |
-| `POST /auth/sign-in` | `SignIn` | Account's signed answer to this home's challenge; sets the session cookie | browser |
-| `POST /auth/setup` | `Setup` | One-use setup token from `/setup#…` (the link printed by `apps/codex/cmd/lifecycle.go`) | browser |
-| `POST /auth/invite` | `Invite` | One-use invitation code from `/invite#…` (the link the kernel shows as it is made, `web/prism/kernel/src/forms.ts`) | browser |
+| `POST /auth/sign-in` | `SignIn` | Asks what to sign, with `borrowed` on a computer that isn't its person's ([sanctum.md](sanctum.md) §4.7), and then takes the account's signed answer; sets the session cookie | browser |
+| `POST /auth/setup` | `Setup` | The same with the one-use setup token from `/setup#…` (the link printed by `apps/codex/cmd/lifecycle.go`) | browser |
+| `POST /auth/invite` | `Invite` | The same with the one-use invitation code from `/invite#…` (the link the kernel shows as it is made, `web/prism/kernel/src/forms.ts`) | browser |
 | `GET /auth/whose` | `HomeProof` | Which home this is (`home_proof.json`), which a device asks at the start of each connection (§4.9); kept by nobody on the way (`no-store`) | — |
 | `POST /auth/device/complete` | `DeviceUnlock` | Redeems the device channel's one-use ticket (`device_unlock.json`) for a session, which the native host posts itself and keeps in process memory | browser |
-| `GET /device/websocket` | `DeviceChannel` | `cyfr-device/v1`: a known device's proof, or a first device's hello (§4.9) | machine |
+| `GET /device/websocket` | `DeviceChannel` | `cyfr-device/v1`: the proof of a device that is let in, or a hello (§4.9) | machine |
 | `GET`, `POST /auth/oauth/callback` | `OAuthCallback` | `GET`: the kernel document (no cookie read). `POST`: submits `{state, code}` for one pending grant, under the session that asked for it (§4.8) | `POST`: browser |
 | `POST /hooks/<slug>` | `WebhookSignature` | Incoming webhook delivery, forwarded intact to Opus (§4.7) | machine |
 | `GET`, `POST /chat/<platform>/<channel_id>` | `ChatSignature` | Push webhook for chat platforms (plus WhatsApp's `GET` verify-token challenge handshake); a bridge's outbound fetches fall under the same entry | machine |
@@ -100,7 +100,7 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 
 **Origin validation follows two rules** ([SECURITY.md](../SECURITY.md) §8.1):
 
-- **Browser requests.** Any request that reads or sets the session cookie must carry an `Origin` equal to this home's exact origin, or it is refused before any body is read. This applies to cookie-setting POST routes, every state-changing call using the session cookie, and the `/sync` upgrade. The native host is held to the same rule: it presents the home's exact `Origin` with its session on `POST /auth/device/complete`, `POST /auth/oauth/callback`, the HTTP door, and `/sync` ([prism.md](prism.md) §4.1).
+- **Browser requests.** Any request that reads or sets the session cookie must carry an `Origin` equal to this home's exact origin, or it is refused before any body is read. This applies to cookie-setting POST routes, every state-changing call using the session cookie, and the `/sync` upgrade. The native host is held to the same rule: it presents the home's exact `Origin` on `POST /auth/device/complete`, which gives it its session, and with that session on `POST /auth/oauth/callback`, the HTTP door, and `/sync` ([prism.md](prism.md) §4.1).
 - **Machine requests.** Authenticated machine ingress requires no `Origin` header: external channel tokens (`channel.create`), signed webhooks, signed chat pushes, link control, and the device channel all omit it.
 - **Machine requests carrying an `Origin`.** If an `Origin` header is present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's exact origin or the request is refused. Only one credential is evaluated per request: when a bearer channel token is presented, any session cookie is ignored so neither lends the other its rights ([SECURITY.md](../SECURITY.md) §8.1).
 
@@ -108,14 +108,17 @@ Each door follows the credential presented: with a bearer token, the cookie is i
 
 ### 3.3 Owned tables
 
-Emissary owns two `Home`-scoped tables for chat bridge transport state:
+Emissary owns these `Home`-scoped tables for chat bridge transport state:
 
 | Table | Scope | Holds |
 |---|---|---|
 | `emissary_bridge_cursors` | `Home` | Per channel standing: the thread followed, the place of the decision that let in the message which said so, and the stream `seq` last delivered outward; no message content |
 | `emissary_bot_cursors` | `Home` | Per bot credential: the single platform queue offset (such as a Telegram update ID) shared by all standings carried by that bot so multiple chats on one bot never race for updates; no message content |
+| `emissary_bridge_owed` | `Home` | What a chat is still owed of what it was told of, an item of its thread or a card: how many of its parts the platform took, and the digest of the whole; no message content |
+| `emissary_bridge_sent` | `Home` | What became of each part that was sent, by the platform's own ID of it, for as long as the platform may still speak of it; no message content |
+| `emissary_idle_stops` | `Home` | The key of each `/stop` that was refused or met no thread, for the seven days a platform may send it again; no message content |
 
-Emissary deletes a chat's cursor row once its standing has ended for good, and a bot's once no chat goes by it. A paused chat keeps its row, so it goes on where it was once it is given back. It stores no delivery IDs: webhook deduplication belongs to Opus (§4.7), and chat message deduplication belongs to the message's owner (§4.10). Sessions, keys, standings, and device certificates belong to Sanctum; webhook definitions belong to Opus.
+Emissary deletes a chat's cursor row once its standing has ended for good, and a bot's once no chat goes by it. A paused chat keeps its row, so it goes on where it was once it is given back. But for those stops it stores no delivery IDs: webhook deduplication belongs to Opus (§4.7), and chat message deduplication belongs to the message's owner (§4.10). Sessions, keys, standings, and device certificates belong to Sanctum; webhook definitions belong to Opus.
 
 ### 3.4 Outbox records and signals
 
@@ -182,7 +185,7 @@ Each of Prism's trusted hosts keeps a single WebSocket with a home, and an exter
 
 `system.cards` is a declared stream on lane 0 and the sole channel through which any surface learns of a card: a `Line`, `Ask`, `FreshConfirmation`, or `News` ([sanctum.md](sanctum.md) §4.10). A `Signal` wakes the stream and Emissary reads Sanctum's rows, wording included, without altering them. Both of Prism's hosts and every chat channel render the exact same item.
 
-Each card goes exclusively to its target person. A `News` belongs solely to its subject—never sent to an administrator's session—and appears in Prism the next time that person signs in; one that tells of a device is not sent to that device.
+Each card goes exclusively to its target person. A `News` belongs solely to its subject—an administrator is sent their own ([sanctum.md](sanctum.md) §4.13) and nobody else's—and appears in Prism the next time that person signs in; one that tells of a device is not sent to that device.
 
 Settlement is a declared Sanctum operation routed through the Gate—`system.settle {card, revision, verdict}`—where Sanctum enforces its table of which surfaces may issue which verdicts. `system.settle`, `system.cards`, `vault.intake`, `vault.put`, and `vault.authorize` are among the names the catalog marks `kernel_only`: only a trusted host's own code calls them, from a generated list embedded in each host, and a host refuses them from the application ([prism.md](prism.md) §3.1, §4.7).
 
@@ -241,8 +244,8 @@ A provider grant returns by one protocol for both of Prism's hosts, pinned by `o
 
 ### 4.9 Device channel and link control
 
-- `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A known device proves its key, to connect under the certificate it has or for a new one, which is what Prism's host asks for. A first connection has no certificate: its hello sends its key's ID, its account, its `holder_kind`, and any setup token or invitation code, Sanctum responds with this home's sign-in challenge, the device signs it, and Sanctum, which reads the key from the account's log, issues its first certificate, under which the same connection then proceeds. A device its person has yet to let in hears `waits` first, with the words it shows them meanwhile. It may ask for what they sign (`let_in`, answered `let_in_request`) and say their passkey's answer (`let_in_answer`), and nothing else. An answer that lets nothing in is refused as a hello is, with why, and the device says hello again. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and closing the channel ends all sessions it holds.
-- **Which home it is** a device asks before it says anything: `GET /auth/whose` with what it drew and how far it reads. Sanctum answers by the key of this opening, which Teller vouched for ([sanctum.md](sanctum.md) §4.7). What a device signs then names the address, the installation it came by, as `cyfr-link` named it and not as the device says, and how far the two read of each other. A device that reads less than the home goes on with is told so and closed with `4426` (`too_old`).
+- `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A device that is let in proves its key, to connect under the certificate it has or for a new one, which is what Prism's host asks for. One that has no certificate says hello with its public key, what it calls itself, its `holder_kind`, and any setup token or invitation code, and signs this home's challenge. One the home has let in before is `admitted` with a certificate, under which the same connection proceeds. Any other hears `waits`, with the words it shows meanwhile. It may ask for what a passkey signs to let it in (`let_in`, answered `let_in_request`) and say the passkey's answer (`let_in_answer`), and nothing else: then it is `admitted`, or refused with why, and says hello again. It waits a minute, and five from when it asked, or for as long as the link leaves it there, and is then told to come again (`try_again`), with what it brought. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and as a device's last channel at an address closes, its sessions and open unlocks there end.
+- **Which home it is** a device asks before it says anything: `GET /auth/whose` with what it drew and how far it reads. Sanctum answers by the key of this opening, which Teller vouched for ([sanctum.md](sanctum.md) §4.7). What a device signs then names the address, the installation it came by, as `cyfr-link` named it and not as the device says, and how far the two read of each other. How far a device reads is looked at before all else that its first message says (`FromDevice::opens`), known here or not: one that reads less than the home goes on with is told so and closed with `4426` (`too_old`).
 - **How the home is reached** each device that is let in is told on its channel: as it comes, and again whenever that changes. So it comes by a domain that is new, and by a new link before the old one ends.
 - `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`, and is told how many connections the listener takes of the link service (§4.11); every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. A request of a peer's is for the home's private name, which its lasting key gives, and for no other; link control is asked for at `cyfr-link.localhost`. Pinned by `link.json`.
 
@@ -276,7 +279,7 @@ Emissary integrates four first-party chat platform bridges:
 A bridge holds no credentials. It names the vault entry, and `BridgeCx` sends the request as an attach order through Sanctum's `Custody` to Teller, bound to the platform's address. The right to the token is asked for last, once the address was looked up, so that no lookup stands between it and the request. Because Discord's Gateway requires its token inside a WebSocket frame, it uses Teller's socket job ([teller.md](teller.md) §4.7). A socket is good for the right it was opened by, the bot's for Discord and the opener's for Slack: the right is asked for again before the token goes in, and whenever a credential or a channel changes, and the socket ends when that right has ended or is another, as after the token was entered again. Teller verifies push webhook signatures before the bridge parses the payload.
 
 - **Pairing.** `channel.pair` (under a fresh confirmation) creates an unpaired standing and a one-use code valid for ten minutes (up to 5 tries). The person sends that code to the bot, and the gateway calls Sanctum's redeem endpoint with the platform, account, external user, chat, message ID, and code (`ChannelPairing`), committing the binding and redeeming message ID atomically so replaying the pairing update never starts an Aqua turn. Unpaired senders receive one fixed, rate-limited reply.
-- **Inbound.** Bridge → `Inbound` → Sanctum resolves the standing's `Caller` → dispatches `/stop` or `message.send` to the channel's followed thread (today's Daily thread by default) via `Gate::dispatch`; `/new`, `/threads`, and `/crew` return a fixed reply directing the person to CYFR (matching the channel permission ceiling in `contracts/authority.json`). The gateway passes the platform's message ID as `idem` so the message's owner deduplicates it. The chat goes on in the thread of the message that was let in last, by the place of the Gate's decision (`sanctum::Answered::place`): one that comes again has the place it had, and takes the chat nowhere it already left. Of a chat that an older release left, no such place is known: one that comes again takes it to no thread that began before the one it is in. Emissary stores only the transport offset and per-channel cursor.
+- **Inbound.** Bridge → `Inbound` → Sanctum resolves the standing's `Caller` → dispatches `/stop` or `message.send` to the channel's followed thread (today's Daily thread by default) via `Gate::dispatch`; `/new`, `/threads`, and `/crew` return a fixed reply directing the person to CYFR (matching the channel permission ceiling in `contracts/authority.json`). Both carry one key as `idem`, the hash of the platform, the bot, the chat and the platform's message ID, so that whoever answers them does each once, also where the chat was paired again since. A `/stop` that comes again says nothing in the chat and ends nothing that began after it, also where the chat is in another thread by then. Aqua writes one down whether or not anything went on. One that came before the chat had a thread, or was refused, Emissary notes itself (`emissary_idle_stops`), on a disk that is nearly full too, and takes the message only once that is written. The chat goes on in the thread of the message that was let in last, by the place of the Gate's decision (`sanctum::Answered::place`): one that comes again has the place it had, and takes the chat nowhere it already left. Of a chat that an older release left, no such place is known: one that comes again takes it to no thread that began before the one it is in. Emissary stores only the transport offset and per-channel cursor.
 - **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`, which only ever goes on. A card counts as shown once it went out. What went out is never sent again, and what became of a message decides what the chat is still owed:
 
 | What the platform said, at once or in a later callback | What follows |
@@ -300,8 +303,8 @@ Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above 
 
 A card that ends says how long it may be answered, by its own deadline and the home's clock as it is sent, so one that an outage held up says what is left of its time. No bridge changes a message it has sent: a card that ran out keeps its buttons, and whoever presses one is told in Sanctum's words that it has expired.
 
-- **Where it listens.** **Default:** direct chats only. **Override:** a paired person may address their own Aqua inside a platform group, where only their own messages invoke it.
-- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `News` in Prism after signing back in and pairs again from there.
+- **Where it listens.** Direct chats only. A bridge drops what is said in a platform's group, and every picture and file.
+- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `News` in Prism after signing back in, and gives the same chat back there by *Use again* ([sanctum.md](sanctum.md) §4.13).
 - **Third-party bridges.** Any third-party bridge connects as an ordinary API client presenting a channel token.
 
 ### 4.11 Bounds
@@ -311,7 +314,7 @@ No caller can raise any of these bounds. The connections of a listener are the a
 | Bound | Value |
 |---|---|
 | HTTP call, webhook, and chat push body | 1 MiB unless the operation declares a lower limit |
-| `/sync` text frame | 256 KiB |
+| `/sync` text frame | 256 KiB. An answer that is longer is refused, `answer_too_large` |
 | Subscriptions per socket | 64, each with at most 1,024 credit |
 | Sockets of one session or token; channels of one device | 8, and always one place fewer than the half below, from a half of two up |
 | Calls one session or token waits for at once | 64 on a socket; 64 over HTTP |
@@ -341,7 +344,7 @@ No caller can raise any of these bounds. The connections of a listener are the a
 
 ## 5. Security rules
 
-- **No forged witnesses or secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap` or `Secret<T>`; `trybuild` tests enforce each rule.
+- **No forged witnesses, and no stored secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap`: their constructors are Sanctum's own, which its `trybuild` tests hold. What a stranger or a platform hands in, as a token or a pairing code, it carries to Sanctum in `Secret<T>`, and `workspace-check` names the files that may read one ([SECURITY.md](../SECURITY.md) §13). It is given no stored secret.
 - **Strict origin and credential separation.** Any request riding the session cookie is refused unless it carries the home's exact `Origin`; machine ingress is judged solely by its own credential, never by a cookie.
 - **Strangers hold little.** Whoever has proven nothing holds a bounded share of a listener's connections, counted by client and never by the proxy in front of them, and what they leave lying is given up after a minute (§4.11).
 - **Static serving carries no authority.** `/_app/` neither reads nor sets a cookie, the application's document has an opaque origin, and a frame navigation to any other route is refused before a session is read (§4.5).
@@ -358,9 +361,9 @@ Emissary tests cover pure framing and header rules, in-memory sockets, protocol 
 |---|---|---|
 | Rules: frame codec, lanes, credit, the generated `door: http` list, card rendering, headers | `cargo test -p emissary --lib` | under 1 s |
 | Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; a kernel that reads nothing let go and reading on from its cursor; silent sockets, bodies that do not come, and answers nobody reads crowding out their own client alone; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
-| Vectors: `sync_wire`, `catalog_digest`, `oauth_return`, `device`, `device_cert`, `device_unlock`, `link`, `login_directory`, `frame_policy` | `cargo test -p emissary --test vectors` | under 10 s |
+| Vectors: `sync_wire`, `oauth_return`, `device`, `device_unlock`, `home_proof`, `link`, `login_directory`, `frame_policy`, `transport_security` | `cargo test -p emissary --test emissary` | under 10 s |
 | Route table against [ARCHITECTURE.md](../ARCHITECTURE.md) §5.3; Origin rules per route | in the crate run | — |
-| Conformance: catalog examples through HTTP and `/sync` `call`, compared | `cargo test -p emissary --test conformance` | under 60 s |
+| Conformance: catalog examples through HTTP and `/sync` `call`, compared | `cargo test -p emissary --test emissary conformance::` | under 60 s |
 | Bridges: recorded platform exchanges | `cargo test -p bridge-telegram` (and `-slack`, `-discord`, `-whatsapp`) | under 10 s each |
 
 Property tests verify that no lane 1 or 2 `ev` exceeds granted credit, lane ordering is never inverted, and a revoked subscription emits no further frames. A compile test verifies `Box<dyn ChatBridge>`. No Emissary test requires Locus, a browser, or any Aqua crate (`aqua-core`, `aqua`, `aqua-memory`).

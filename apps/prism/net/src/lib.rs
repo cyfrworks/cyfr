@@ -15,6 +15,7 @@ mod dial;
 mod directory;
 mod http;
 mod link;
+mod registry;
 mod socket;
 mod whose;
 
@@ -25,13 +26,14 @@ use std::time::Duration;
 use hyper::header::HeaderName;
 use hyper::{Method, StatusCode};
 use prism_host::by_link::TunnelKey;
+use prism_host::making::Question;
 use prism_host::oauth::{CALLBACK_PATH, Handed, Redeem};
 use prism_host::outside::Now;
 use prism_host::prima::device::login::{self, Unnamed};
-use prism_host::prima::device::unlock::{COMPLETE_FORM, COMPLETE_PATH};
+use prism_host::prima::device::unlock::{COMPLETE_FIELD, COMPLETE_PATH};
 use prism_host::prima::device::whose::HomeKey;
+use prism_host::prima::identity::Identifier;
 use prism_host::prima::identity::grammar::{Address, Home};
-use prism_host::prima::identity::{Entry, Identifier};
 use prism_host::prima::json::{self, object};
 use prism_host::prima::link::PlainLink;
 use prism_host::prima::websocket::Closed;
@@ -257,8 +259,7 @@ fn handed(answer: Option<http::Answer>) -> Handed {
 
 /// Redeems a ticket for the session it is of, which `way` keeps.
 async fn redeems(way: &Way, ticket: &str) -> bool {
-    let [_, field] = COMPLETE_FORM;
-    let form = (FORM, format!("{field}={ticket}"));
+    let form = (FORM, format!("{COMPLETE_FIELD}={ticket}"));
     let to = (COMPLETE_PATH, As::Page);
     let answer = way.posts(to, form, Vec::new(), WORD).await;
     answer.is_some_and(|it| it.status == StatusCode::OK && way.keeps(&it.headers))
@@ -311,27 +312,26 @@ impl Network {
         }))
     }
 
+    /// Asks the account service, as an account is made in the app.
+    /// `Homes::answered_by_accounts` is told what came, by that `number`.
+    pub fn asks_accounts(&self, number: u64, question: Question) {
+        let shared = self.0.clone();
+        self.0.runtime.spawn(async move {
+            let came = match &shared.account {
+                Some(service) => service.answers(question).await,
+                None => registry::unasked(&question),
+            };
+            let tells = move |homes: &mut Homes, now| homes.answered_by_accounts(number, came, now);
+            shared.tell(tells).await;
+        });
+    }
+
     /// Reads an account's log. `Homes::account_read` is told what came.
     pub fn read(&self, account: &Identifier) {
-        self.reads(account, None);
-    }
-
-    /// Sends the account's directory one more entry of its log, and reads the
-    /// log then. `Homes::account_read` is told what came.
-    pub fn append(&self, account: &Identifier, entry: &Entry) {
-        self.reads(account, Some(entry.clone()));
-    }
-
-    fn reads(&self, account: &Identifier, first: Option<Entry>) {
         let (shared, account) = (self.0.clone(), *account);
         self.0.runtime.spawn(async move {
             let came = match &shared.account {
-                Some(service) => {
-                    if let Some(entry) = first {
-                        service.appends(&account, &entry).await;
-                    }
-                    service.reads(&account).await
-                }
+                Some(service) => service.reads(&account).await,
                 None => Directory::Unreachable,
             };
             let tells = move |homes: &mut Homes, now| homes.account_read(&account, &came, now);

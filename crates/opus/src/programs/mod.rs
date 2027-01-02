@@ -43,11 +43,10 @@ use crate::locus::backends::Code;
 
 pub use brain::{
     Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall, BrainChoice,
-    BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel, BrainModels,
-    BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram, BrainQuestion,
-    BrainRefused, BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart,
-    BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse,
-    PROGRAM_PERMISSION_DENIED,
+    BrainCounts, BrainFailure, BrainLeft, BrainModel, BrainModels, BrainNo, BrainOption, BrainOver,
+    BrainPost, BrainPosted, BrainProgram, BrainQuestion, BrainRefused, BrainReplied, BrainReply,
+    BrainRun, BrainSaid, BrainSession, BrainStart, BrainStatus, BrainStop, BrainTool,
+    BrainToolKind, BrainUpdated, BrainUse, PROGRAM_PERMISSION_DENIED,
 };
 pub(crate) use held::Held;
 pub use sessions::{PROGRAMS_CHANGED, SESSION_ENDED, SESSION_ENDS};
@@ -81,10 +80,15 @@ const UNANSWERED: Refusal = Refusal::new(
     Reason::new("programs_unavailable"),
     "Programs can't run right now. Try again in a moment.",
 );
+const OTHER_RELEASE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("programs_other_release"),
+    "What runs programs is on a different release than this CYFR. Ask an administrator to bring both to the same one.",
+);
 const BROKEN: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("program_not_run"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// Why the service did not do something it was asked for a session that goes
@@ -101,11 +105,6 @@ const fn not_done(code: Code) -> Refusal {
             "program_folder_full",
             "The program's folder is full. Make it larger or empty it to run the program again.",
         ),
-        Code::ProgramFailed => (
-            Class::Conflict,
-            "program_failed",
-            "The program crashed too often. Change it to try again.",
-        ),
         Code::HostsUnresolved => (
             Class::Unavailable,
             "program_hosts_not_found",
@@ -118,6 +117,7 @@ const fn not_done(code: Code) -> Refusal {
         | Code::GuardUnavailable
         | Code::NonceCacheFull
         | Code::Replay => return UNANSWERED,
+        Code::Version => return OTHER_RELEASE,
         _ => return BROKEN,
     };
     Refusal::new(class, Reason::new(reason), sentence)

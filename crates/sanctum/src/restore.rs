@@ -21,7 +21,7 @@ use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::people::everyone;
 use crate::rows::{
-    AthanorRow, AthanorState, DeviceRow, EntryState, Kept, PersonRow, StandingState,
+    AthanorRow, AthanorState, DeviceRow, DeviceState, EntryState, Kept, PersonRow, StandingState,
 };
 use crate::tables::RowsMut;
 use crate::{Foundation, RestoreError, Restored, entropy};
@@ -83,7 +83,7 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
         for card in rows.cards_waiting(athanor.id)? {
             deck::withdrawn(rows, card, tx.now().0)?;
         }
-        deck::lapse_all(rows, athanor.id)?;
+        deck::lapse_where(rows, athanor.id, |_| Ok(true))?;
         let mut groups = suspended(rows, person, &athanor)?;
         // Whoever left after the snapshot was taken is let in again, and
         // nobody but an administrator can see to that.
@@ -153,7 +153,7 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
 
     let mut devices = Vec::new();
     for device in rows.devices_of(person.id)? {
-        if device.suspended {
+        if device.state == DeviceState::Suspended {
             devices.push(called(device));
         }
     }

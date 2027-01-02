@@ -37,7 +37,7 @@ fn page<T>(mut listed: Vec<T>) -> (Vec<T>, bool) {
 /// says what that is. Each has the name the home last read of them, whoever
 /// was removed too: an administrator is to know whom they let back in.
 fn people(rows: &Rows<'_, '_>, after: &str, now: u64) -> Result<DoorListAnswer, Refusal> {
-    let (known, more) = page(rows.people_after(after)?);
+    let (known, more) = page(rows.people_after(after, PAGE + 1)?);
     let mut people = Vec::new();
     for person in known {
         let athanor = rows.athanor_of(person.id)?;
@@ -112,7 +112,7 @@ impl DoorHandlers for Sanctum {
             match call.args().show {
                 DoorListArgsShow::People => people(&rows, after, now),
                 DoorListArgsShow::Rules => {
-                    let (listed, more) = page(rows.door_rules_after(after)?);
+                    let (listed, more) = page(rows.door_rules_after(after, PAGE + 1)?);
                     let rule = |row: crate::rows::DoorRow| -> Result<Rule, Refusal> {
                         Ok(Rule {
                             person: rows.person_of(&row.id)?.map(|person| person.id),
@@ -128,7 +128,8 @@ impl DoorHandlers for Sanctum {
                 }
                 DoorListArgsShow::Invitations => {
                     // One whose time is up lets nobody in, and is not shown.
-                    let (listed, more) = page(rows.door_invitations_after(after, now)?);
+                    let listed = rows.door_invitations_after(after, now, PAGE + 1)?;
+                    let (listed, more) = page(listed);
                     let invitation = |row: crate::rows::DoorRow| match row.door {
                         Door::Invitation {
                             label, expires_at, ..

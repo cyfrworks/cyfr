@@ -53,6 +53,11 @@ type Command struct {
 	JSON bool `json:"json,omitempty"`
 	// OnDisk is of what is on the disk, whatever hostd.db says or whether it reads.
 	OnDisk bool `json:"on_disk,omitempty"`
+	// Stays is of where nothing of a backup is put, since another node has the home, and Ours and Theirs the word of
+	// the operator on whose homes are of which hostd.db does not say it, by their ids.
+	Stays  bool     `json:"stays,omitempty"`
+	Ours   []string `json:"ours,omitempty"`
+	Theirs []string `json:"theirs,omitempty"`
 	// Null is an answer of paths alone, each ended by a NUL: whatever a path has in it, a
 	// shell hands it on whole.
 	Null bool `json:"null,omitempty"`
@@ -242,8 +247,9 @@ to: it stays shut for everybody until ` + "`home open`" + ` releases it.
 NEXT WAKE is when the home opens by itself for work of its own that is due
 then, as a schedule is, and "-" where nothing is due.
 
---json prints the same for a program: id, host, state, reported, disk_bytes,
-and next_wake in Unix milliseconds or null.`,
+--json prints the same for a program: id, host, state, reported, disk_bytes
+(null where that cannot be had, and the reason as disk_why), and next_wake in
+Unix milliseconds or null.`,
 	},
 	{
 		name: "node status", typed: "node status [--json]", asked: true,
@@ -327,7 +333,7 @@ it on again. That is so whether or not the home's files were changed while it
 was barred, which cyfr-hostd cannot know.`,
 	},
 	{
-		name: "node parts", typed: "node parts [--on-disk] [--null | --json]", asked: true, found: true,
+		name: "node parts", typed: "node parts [--on-disk [--stays] [--ours ID,ID] [--theirs ID,ID]] [--null | --json]", asked: true, found: true,
 		does: "print the paths a snapshot is made of, once nothing serves the homes",
 		more: `Prints the paths a snapshot of the node is made of: hostd.db and, for each
 home, its folder, its teller's, and what its programs kept. Beside a teller's folder there is a
@@ -336,9 +342,19 @@ while no cyfr-hostd serves the homes and none of it can change: ` + "`node stop`
 first.
 
 --on-disk is for deleting what is here before a snapshot is put back. It goes by what is
-on the disk alone, so it answers where hostd.db is damaged or gone too. It prints what is
+on the disk, so it answers where hostd.db is damaged or gone too. It prints what is
 beside hostd.db and beside each home's folders as well, and "-" for each hostname. It is
 no list for a snapshot.
+
+What programs keep is in that list only for this node's own homes. Programs of another
+node's home may run here too, and hostd.db alone says whose a home is. Where it does not
+say that, the command prints no list: it names each such folder, and asks. --ours answers
+for homes that are this node's, whose folders go into the list, and --theirs for another
+node's, whose folders stay.
+
+--stays prints, each on a line, where programs of other nodes' homes keep something, or
+may: no snapshot is to be put there. It asks of the homes of the snapshot too, so type it
+in the folder that the snapshot is in. Type --ours and --theirs there as well.
 
 --null prints the paths alone, each ended by a NUL, as xargs -0 reads them. A path may have a
 space in it, so nothing else is to be cut into words. --json prints the same for a program.`,
@@ -425,11 +441,11 @@ anything.
 
 STATE is ready, draining (nothing new comes to it) or offline, which is also one that
 has said nothing. It is held where hostd.db was put back: the node is not trusted before
-` + "`node unbar`" + `. MEMORY is how much a home could have there now, RUN and ASLEEP how
-many virtual machines there are, and DISKS how many it keeps. HEARD is how long
-ago it was asked for that, by this machine's own clock: every 5 seconds by a
-cyfr-hostd that was started with --place, and no home is placed on a node that was not
-heard for 15.
+` + "`node unbar`" + `. MEMORY is how much was left there for all homes together, of which one
+gets half of what the node has at the most. RUN and ASLEEP are how many virtual
+machines there are, and DISKS how many it keeps. HEARD is how long ago it was asked
+for that, by this machine's own clock: every 5 seconds by a cyfr-hostd that was started
+with --place, and no home is placed on a node that was not heard for 15.
 
 --json prints the same for a program: id, public_key, at, held, state, kvm, capacity_bytes,
 available_bytes, reserved_bytes, cpu_capacity, active_vms, hibernated_vms,
@@ -815,6 +831,13 @@ func Read(args []string) (c Command, root string, err error) {
 	if about.found {
 		flags.BoolVar(&c.OnDisk, "on-disk", false, "")
 		flags.BoolVar(&c.Null, "null", false, "")
+		flags.BoolVar(&c.Stays, "stays", false, "")
+		for name, ids := range map[string]*[]string{"ours": &c.Ours, "theirs": &c.Theirs} {
+			flags.Func(name, "", func(typed string) error {
+				*ids = append(*ids, strings.Split(typed, ",")...)
+				return nil
+			})
+		}
 	}
 	if about.sure || about.takes {
 		flags.BoolVar(&c.Yes, "yes", false, "")
@@ -933,6 +956,17 @@ func (c Command) check() error {
 	}
 	if c.Null && (!about.found || c.JSON) {
 		return fmt.Errorf("`%s` prints no paths alone", c.Do)
+	}
+	if (c.Stays || c.Ours != nil || c.Theirs != nil) && !c.OnDisk {
+		return errors.New("--stays, --ours and --theirs are of what is on the disk: type --on-disk with them")
+	}
+	for _, id := range slices.Concat(c.Ours, c.Theirs) {
+		if !homes.IsID(id) {
+			return fmt.Errorf("%q is no home's id, which is 16 letters and digits as abcdefghijklmnop is", id)
+		}
+		if slices.Contains(c.Ours, id) && slices.Contains(c.Theirs, id) {
+			return fmt.Errorf("the home %s is either this node's or another's: type it after one of --ours and --theirs", id)
+		}
 	}
 	if c.Last && !about.sure {
 		return fmt.Errorf("`%s` deletes no keyring", c.Do)

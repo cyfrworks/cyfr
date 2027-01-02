@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What an account's directory answers whoever reads its log
+//! What an account's directory answers whoever reads its log or writes to it
 //! (`directory_wire.json`), and what the registry at the same address says of
-//! the name the account holds (`registry_wire.json`, `answers`).
+//! the name an account holds, and of whose a name is (`registry_wire.json`,
+//! `answers`).
 //!
 //! The directory is believed about the order of a log, every entry of which
 //! is its reader's to verify (`State::walk`), and about an account being
@@ -12,15 +13,20 @@
 use std::fmt;
 
 use super::grammar::Address;
+use super::registry::Refused;
+use super::{Entry, Identifier};
+use crate::digest::Digest;
+use crate::jcs;
 use crate::json::{self, Value};
 
 /// The most bytes one page of a log spans, and an answer of one name.
 pub const MAX_PAGE_BYTES: usize = 256 * 1024;
 pub const MAX_NAME_BYTES: usize = 4 * 1024;
 
-/// The most pages a log is read by, and the most entries it has.
-pub const MAX_PAGES: usize = 64;
-pub const MAX_ENTRIES: usize = 4_096;
+/// What one account's log comes to at most, by the directory's own `limits`:
+/// the pages it is read by, and its entries.
+const MAX_PAGES: usize = 64;
+const MAX_ENTRIES: u64 = 2_000;
 
 /// The longest a name is.
 const MAX_LETTERS: usize = 39;
@@ -37,44 +43,92 @@ pub fn page_path(account: &str, from: u64) -> String {
     format!("/directory/v1/{account}?after={after}")
 }
 
+/// Where a directory takes the first entry of an account that is new, below its
+/// address.
+pub const REGISTER_PATH: &str = "/directory/v1/register";
+
 /// Where a directory takes one more entry of `account`'s log, below its
 /// address.
 pub fn append_path(account: &str) -> String {
     format!("/directory/v1/{account}/append")
 }
 
-/// One page of an account's log.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Page {
-    pub entries: Vec<Value>,
-    /// Where the next page begins. None for the last.
-    pub next: Option<u64>,
+/// An account's log on its way from the directory, page after page. Whoever
+/// reads one asks for the page that begins with the entry `from`, and has
+/// `take` read what came.
+#[derive(Debug)]
+pub struct Pages<'a> {
+    account: &'a str,
+    from: u64,
+    taken: usize,
+    entries: Vec<Value>,
 }
 
-impl Page {
-    /// The page `bytes` are, of `account`'s log from its entry `from`. One
-    /// that is not the last names its own last entry.
-    pub fn read(bytes: &[u8], account: &str, from: u64) -> Option<Self> {
-        let value = json::read(bytes).ok()?;
-        let named = value.get("identifier")?.as_text()? == account;
-        let begins = value.get("from")?.as_integer()? == from;
-        let entries = value.get("entries")?.as_list()?.to_vec();
-        let last = value.get("next")?;
-        let next = if *last == Value::Null {
-            None
-        } else {
-            Some(last.as_integer().filter(|last| *last >= from)? + 1)
-        };
-        (named && begins).then_some(Self { entries, next })
+/// How far a log is read.
+#[derive(Debug)]
+pub enum Came<'a> {
+    /// There is another page.
+    Part(Pages<'a>),
+    /// Every entry, from the one that was asked for first.
+    Whole(Vec<Value>),
+}
+
+impl<'a> Pages<'a> {
+    /// `account`'s log from its entry `from`.
+    pub const fn new(account: &'a str, from: u64) -> Self {
+        Self {
+            account,
+            from,
+            taken: 0,
+            entries: Vec::new(),
+        }
+    }
+
+    /// The entry that the next page begins with.
+    pub const fn from(&self) -> u64 {
+        self.from
+    }
+
+    /// What `bytes`, the next page, make of it. None where they are no page of
+    /// this log from there, or the log goes on for longer than one does. A page
+    /// that is not the last has entries and names its own last one. The last one
+    /// has the log's head, by its length and by the hash of its last entry: a log
+    /// that was cut says otherwise.
+    pub fn take(mut self, bytes: &[u8]) -> Option<Came<'a>> {
+        let page = json::read(bytes).ok()?;
+        let is_asked = page.get("identifier")?.as_text()? == self.account
+            && page.get("from")?.as_integer()? == self.from;
+        let entries = page.get("entries")?.as_list()?;
+        let end = self.from + u64::try_from(entries.len()).ok()?;
+        if !is_asked || end > MAX_ENTRIES {
+            return None;
+        }
+        self.entries.extend_from_slice(entries);
+        self.taken += 1;
+        let last = page.get("next")?;
+        if *last == Value::Null {
+            let is_whole = page.get("length")?.as_integer()? == end
+                && self.entries.last().is_none_or(|last| {
+                    let hash = jcs::canonical(last).map(|it| Digest::of(it.as_bytes()).to_string());
+                    hash.is_ok_and(|hash| page.get("head").and_then(Value::as_text) == Some(&hash))
+                });
+            return is_whole.then_some(Came::Whole(self.entries));
+        }
+        let goes_on = end > self.from && last.as_integer()? == end - 1 && self.taken < MAX_PAGES;
+        self.from = end;
+        goes_on.then_some(Came::Part(self))
     }
 }
 
 /// Whether `said`, an answer that a page is gone, is the directory's own that
 /// the account is closed. What is before it may say as much of any page.
 pub fn is_closed(said: &[u8]) -> bool {
-    let said = json::read(said).ok();
-    let error = said.as_ref().and_then(|said| said.get("error"));
-    error.and_then(Value::as_text) == Some("gone")
+    Unwritten::read(410, said) == Some(Unwritten::Gone)
+}
+
+/// The same of an answer that a page is not found: that it has no such account.
+pub fn is_unknown(said: &[u8]) -> bool {
+    Unwritten::read(404, said) == Some(Unwritten::NotFound)
 }
 
 /// Where a registry has the name that `account` holds, at its host.
@@ -100,14 +154,8 @@ impl Name {
     /// The name `answer` says `account` holds, where it is the answer of
     /// `registry`, the one that was asked, for that account and no other.
     pub fn read(answer: &[u8], account: &str, registry: &str) -> Option<Self> {
-        let value = json::read(answer).ok()?;
-        let fields = value.as_object()?;
-        let said = |field| fields.get(field).and_then(Value::as_text);
-        let directory = said("directory").and_then(Address::parse);
-        let its_own = said("protocol") == Some(PROTOCOL) && said("registry") == Some(registry);
-        let of_it = said("identifier") == Some(account) && directory.is_some();
-        let whole = fields.len() == 5 && its_own && of_it;
-        said("handle").filter(|_| whole).and_then(Self::parse)
+        let held = held(answer, registry)?;
+        (held.holder.to_string() == account).then_some(held.name)
     }
 
     pub fn into_text(self) -> String {
@@ -121,22 +169,134 @@ impl fmt::Display for Name {
     }
 }
 
+/// Which name is whose, and where that account's log is.
+struct Held {
+    name: Name,
+    holder: Identifier,
+    directory: Address,
+}
+
+/// What `answer` of `registry`'s says is whose.
+fn held(answer: &[u8], registry: &str) -> Option<Held> {
+    let value = json::read(answer).ok()?;
+    let fields = value.as_object()?;
+    let said = |field| fields.get(field).and_then(Value::as_text);
+    let its_own = said("protocol") == Some(PROTOCOL) && said("registry") == Some(registry);
+    (fields.len() == 5 && its_own).then_some(())?;
+    Some(Held {
+        name: Name::parse(said("handle")?)?,
+        holder: Identifier::parse(said("identifier")?)?,
+        directory: Address::parse(said("directory")?)?,
+    })
+}
+
+/// Where a registry says whose `name` is, at its host.
+pub fn holder_path(name: &Name) -> String {
+    format!("/v1/handles/{name}")
+}
+
+/// Whose `name` is by `answer`, where it is the answer of the registry beside
+/// `directory`, the one that was asked, for that name and no other, and the
+/// account is of that directory.
+pub fn holder(answer: &[u8], name: &Name, directory: &Address) -> Option<Identifier> {
+    let held = held(answer, directory.home().host())?;
+    (held.name == *name && held.directory == *directory).then_some(held.holder)
+}
+
 /// Whether `said`, an answer that a name is not found, is the registry's own
-/// that the account holds none: an object whose `errors` begin with one of
-/// that code and a message (`directory_wire.json`, `handles`). A page that is
-/// not found by anything else on the way is no word of the registry's.
+/// that the account holds none, or nobody the name. A page that is not found by
+/// anything else on the way is no word of the registry's.
 pub fn is_nameless(said: &[u8]) -> bool {
-    let said = json::read(said).ok();
-    let errors = said.as_ref().and_then(|said| said.get("errors"));
-    let first = errors.and_then(Value::as_list).and_then(<[_]>::first);
-    let text = |field| first?.get(field)?.as_text();
-    text("code") == Some("HANDLE_NOT_FOUND") && text("message").is_some()
+    Refused::read(said) == Some(Refused::NotFound)
+}
+
+/// Whether `answer`, one that an entry was taken, is the directory's own that
+/// `entry` is in `account`'s log where it says it is, now or since it was sent
+/// before. An answer of another entry says nothing of this one.
+pub fn is_written(answer: &[u8], account: &Identifier, entry: &Entry) -> bool {
+    let answer = json::read(answer).ok();
+    let said = |name| answer.as_ref()?.get(name);
+    let text = |name| said(name)?.as_text();
+    text("result").is_some_and(|it| ["created", "accepted", "exists"].contains(&it))
+        && text("identifier") == Some(&account.to_string())
+        && said("seq").and_then(Value::as_integer) == Some(entry.seq)
+        && text("entry_hash") == Some(&entry.hash().to_string())
+}
+
+/// Why a directory does not take an entry, as it says itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unwritten {
+    /// It has no such account.
+    NotFound,
+    /// The account is closed.
+    Gone,
+    /// The log goes on with another entry than the one this was made after.
+    StaleHead,
+    DuplicateKey,
+    /// It is no entry.
+    Invalid,
+    /// It is none that may come next.
+    Unverified,
+    WrongDirectory,
+    /// The log takes nothing more that this key signs. A recovery key's goes in
+    /// where a passkey's no longer does.
+    LogFull,
+    /// Nothing more goes into the directory.
+    Full,
+    TooOften,
+}
+
+impl Unwritten {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotFound => "not_found",
+            Self::Gone => "gone",
+            Self::StaleHead => "stale_head",
+            Self::DuplicateKey => "duplicate_key",
+            Self::Invalid => "invalid",
+            Self::Unverified => "unverified",
+            Self::WrongDirectory => "wrong_directory",
+            Self::LogFull => "log_full",
+            Self::Full => "full",
+            Self::TooOften => "rate_limited",
+        }
+    }
+
+    /// The refusal `answer` of this HTTP `status` is. Any of 500 and above is
+    /// none, whatever it says: the entry may be in the log. One is, all the same:
+    /// that there is no room, which the directory says with 503 before it writes.
+    pub fn read(status: u16, answer: &[u8]) -> Option<Self> {
+        let answer = json::read(answer).ok()?;
+        let said = |name| answer.get(name).and_then(Value::as_text);
+        let error = said("error")?;
+        let is_certain = match status {
+            400..500 => error != "capacity",
+            503 => error == "capacity",
+            _ => false,
+        };
+        Some(match error {
+            _ if !is_certain => return None,
+            "not_found" => Self::NotFound,
+            "gone" => Self::Gone,
+            "stale_head" => Self::StaleHead,
+            "duplicate_key" => Self::DuplicateKey,
+            "invalid" => Self::Invalid,
+            "unverified" => Self::Unverified,
+            "wrong_directory" => Self::WrongDirectory,
+            "log_full" => Self::LogFull,
+            "rate_limited" => Self::TooOften,
+            // An account has so many changes in a day.
+            "capacity" if said("exhausted") == Some("writes") => Self::TooOften,
+            "capacity" => Self::Full,
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::own_vectors;
+    use crate::testkit::{integer, own_vectors, text, vectors};
     use serde_json::json;
 
     const ALICE: &str = "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690";
@@ -146,28 +306,81 @@ mod tests {
         assert_eq!(page_path("per_1", 0), "/directory/v1/per_1?after=-1");
         assert_eq!(page_path("per_1", 1), "/directory/v1/per_1?after=0");
         assert_eq!(page_path("per_1", 64), "/directory/v1/per_1?after=63");
-        let page = |from: u64, next: serde_json::Value| {
-            let entries = json!([{"seq": from}, {"seq": from + 1}]);
-            json!({"identifier": ALICE, "from": from, "entries": entries, "next": next})
+        let page = |from: u64, entries: u64, next: serde_json::Value| {
+            let entries: Vec<_> = (from..from + entries)
+                .map(|seq| json!({"seq": seq}))
+                .collect();
+            let head = entries.last().map(|last| {
+                let last = json::read(last.to_string().as_bytes()).unwrap();
+                Digest::of(jcs::canonical(&last).unwrap().as_bytes()).to_string()
+            });
+            json!({
+                "identifier": ALICE, "from": from, "next": next,
+                "length": from + entries.len() as u64, "head": head, "entries": entries,
+            })
         };
-        let read = |page: &serde_json::Value, from| {
-            let page = Page::read(page.to_string().as_bytes(), ALICE, from)?;
-            Some((page.entries.len(), page.next))
+        // How many entries came, and where the log goes on.
+        let take = |page: &serde_json::Value, from| {
+            let pages = Pages::new(ALICE, from);
+            Some(match pages.take(page.to_string().as_bytes())? {
+                Came::Whole(all) => (all.len(), None),
+                Came::Part(part) => (part.entries.len(), Some(part.from())),
+            })
         };
-        assert_eq!(read(&page(0, json!(null)), 0), Some((2, None)));
-        assert_eq!(read(&page(2, json!(3)), 2), Some((2, Some(4))));
-        // One from elsewhere, one that goes back, and one that says less.
-        assert_eq!(read(&page(1, json!(null)), 0), None);
-        assert_eq!(read(&page(2, json!(1)), 2), None);
-        let mut others = page(0, json!(null));
-        others["identifier"] = "per_1".into();
-        assert_eq!(read(&others, 0), None);
-        for member in ["identifier", "from", "entries", "next"] {
-            let mut less = page(0, json!(null));
-            less.as_object_mut().unwrap().remove(member);
-            assert_eq!(read(&less, 0), None, "{member}");
+        for from in [0, 7] {
+            assert_eq!(take(&page(from, 2, json!(null)), from), Some((2, None)));
+            assert_eq!(take(&page(from, 0, json!(null)), from), Some((0, None)));
+            let goes_on = Some((2, Some(from + 2)));
+            assert_eq!(take(&page(from, 2, json!(from + 1)), from), goes_on);
+            // One that ends before its last entry, or after it, or at none.
+            for wrong in [json!(from), json!(from + 2), json!("1"), json!(-1)] {
+                assert_eq!(take(&page(from, 2, wrong), from), None);
+            }
+            assert_eq!(take(&page(from, 0, json!(from)), from), None);
         }
-        assert_eq!(Page::read(b"<html>", ALICE, 0), None);
+        // One from elsewhere, and one that says less.
+        assert_eq!(take(&page(1, 2, json!(null)), 0), None);
+        let mut others = page(0, 2, json!(null));
+        others["identifier"] = "per_1".into();
+        assert_eq!(take(&others, 0), None);
+        for member in ["identifier", "from", "entries", "next", "head", "length"] {
+            let mut less = page(0, 2, json!(null));
+            less.as_object_mut().unwrap().remove(member);
+            assert_eq!(take(&less, 0), None, "{member}");
+        }
+        assert!(Pages::new(ALICE, 0).take(b"<html>").is_none());
+        // One that was cut: it has more entries, or its head is another.
+        for (member, other) in [
+            ("length", json!(1)),
+            ("length", json!(3)),
+            ("head", json!(format!("sha256:{}", "9".repeat(64)))),
+        ] {
+            let mut cut = page(0, 2, json!(null));
+            cut[member] = other;
+            assert_eq!(take(&cut, 0), None, "{member}");
+        }
+
+        // No further than a log goes, in entries and in pages.
+        let limits = vectors("directory_wire");
+        let limits = limits.section("limits");
+        assert_eq!(integer(&limits["pages"]), MAX_PAGES as u64);
+        assert_eq!(integer(&limits["entries"]), MAX_ENTRIES);
+        assert_eq!(
+            take(&page(MAX_ENTRIES - 1, 2, json!(null)), MAX_ENTRIES - 1),
+            None
+        );
+        let mut pages = Pages::new(ALICE, 0);
+        for from in 0..integer(&limits["pages"]) - 1 {
+            assert_eq!(pages.from(), from);
+            let Some(Came::Part(part)) =
+                pages.take(page(from, 1, json!(from)).to_string().as_bytes())
+            else {
+                panic!("page {from}")
+            };
+            pages = part;
+        }
+        let one_more = page(63, 1, json!(63)).to_string();
+        assert!(pages.take(one_more.as_bytes()).is_none());
     }
 
     #[test]
@@ -175,6 +388,10 @@ mod tests {
         assert!(is_closed(br#"{"error":"gone"}"#));
         for other in [&b"<html>"[..], b"", b"{}", br#"{"error":"not_found"}"#] {
             assert!(!is_closed(other));
+        }
+        assert!(is_unknown(br#"{"error":"not_found"}"#));
+        for other in [&b"<html>"[..], b"", b"{}", br#"{"error":"gone"}"#] {
+            assert!(!is_unknown(other));
         }
         let refuses = |code: &str, more: serde_json::Value| {
             let mut first = json!({"code": code});
@@ -232,5 +449,104 @@ mod tests {
             assert_eq!(Name::read(bytes, ALICE, "registry.test"), None, "{said}");
         }
         assert_eq!(names, 3);
+    }
+    #[test]
+    fn a_name_is_somebodys_by_the_asked_registrys_own_word() {
+        let vectors = own_vectors("registry_wire");
+        let mut theirs = 0;
+        for vector in vectors.cases("answers") {
+            let (bytes, registry) = (text(&vector["bytes"]), text(&vector["registry"]));
+            let Some(name) = Name::parse(text(&vector["handle"])) else {
+                assert!(vector.get("error").is_some());
+                continue;
+            };
+            let ours = Address::parse(&format!("https://{registry}")).unwrap();
+            let holder = holder(bytes.as_bytes(), &name, &ours);
+            // One of another directory is an answer, and no account of ours.
+            let result = vector.get("result");
+            let result = result.filter(|it| it["directory"] == ours.as_str());
+            let expected = result.map(|it| text(&it["identifier"]));
+            let said = holder.map(|it| it.to_string());
+            assert_eq!(said.as_deref(), expected, "{}", vector["name"]);
+            theirs += usize::from(holder.is_some());
+        }
+        assert_eq!(theirs, 1);
+        let ada = Name::parse("ada").unwrap();
+        assert_eq!(holder_path(&ada), "/v1/handles/ada");
+    }
+
+    /// What a directory answers to every entry the vectors have it sent.
+    #[test]
+    fn an_entry_is_taken_or_refused_by_the_directorys_own_word() {
+        let vectors = vectors("directory_wire");
+        let (mut came, mut taken) = (std::collections::BTreeSet::new(), 0);
+        for scenario in vectors.cases("scenarios") {
+            let steps = scenario["steps"].as_array().unwrap();
+            for step in steps.iter().filter(|it| it["request"]["method"] == "POST") {
+                let (status, body) = (&step["expect"]["status"], &step["expect"]["body"]);
+                let status = u16::try_from(integer(status)).unwrap();
+                let answer = body.to_string();
+                let named = Unwritten::read(status, answer.as_bytes()).map(Unwritten::name);
+                let expected = match body["error"].as_str() {
+                    Some("capacity") => Some("full"),
+                    other => other,
+                };
+                assert_eq!(named, expected, "{answer}");
+                came.extend(named);
+                if status != 200 {
+                    continue;
+                }
+                taken += 1;
+                let entry = step["request"]["body"].to_string();
+                let entry = Entry::read(&json::read(entry.as_bytes()).unwrap()).unwrap();
+                let account = Identifier::parse(text(&body["identifier"])).unwrap();
+                let is_ours = |answer: &serde_json::Value| {
+                    is_written(answer.to_string().as_bytes(), &account, &entry)
+                };
+                assert!(is_ours(body), "{answer}");
+                // Of another account, place or entry, or of none.
+                for (name, other) in [
+                    ("identifier", json!(format!("per_{}", "0".repeat(64)))),
+                    ("seq", json!(entry.seq + 1)),
+                    ("entry_hash", json!(format!("sha256:{}", "0".repeat(64)))),
+                    ("result", json!("gone")),
+                ] {
+                    let mut changed = body.clone();
+                    changed[name] = other;
+                    assert!(!is_ours(&changed), "{name}");
+                    changed.as_object_mut().unwrap().remove(name);
+                    assert!(!is_ours(&changed), "{name}");
+                }
+                assert!(!is_written(b"<html>", &account, &entry));
+            }
+        }
+        assert!(taken > 10, "{taken}");
+        // No entry there is sent to an account that is not.
+        let none = Unwritten::read(404, br#"{"error":"not_found"}"#);
+        assert_eq!(none, Some(Unwritten::NotFound));
+        assert_eq!(came.len(), 9, "{came:?}");
+        let writes = br#"{"error":"capacity","exhausted":"writes"}"#;
+        assert_eq!(Unwritten::read(503, writes), Some(Unwritten::TooOften));
+    }
+
+    /// It may have been taken all the same.
+    #[test]
+    fn what_cannot_be_certain_is_no_refusal() {
+        for (status, answer) in [
+            (404, &b"<html>"[..]),
+            (422, b"{}"),
+            (422, br#"{"result":"gone"}"#),
+            (503, br#"{"error":"unavailable"}"#),
+            (500, br#"{"error":"corrupt"}"#),
+            (502, br#"{"error":"not_found"}"#),
+            (500, br#"{"error":"gone"}"#),
+            (503, br#"{"error":"invalid"}"#),
+            (500, br#"{"error":"capacity","exhausted":"identities"}"#),
+            (404, br#"{"error":"capacity","exhausted":"identities"}"#),
+            (200, br#"{"error":"gone"}"#),
+            (302, br#"{"error":"gone"}"#),
+        ] {
+            assert_eq!(Unwritten::read(status, answer), None, "{status}");
+        }
     }
 }

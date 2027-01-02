@@ -390,6 +390,11 @@ def signalled():
     return bool(_signalled)
 
 
+def image_pin(dockerfile, name):
+    """The image of that name a Dockerfile of this checkout begins from (scripts/lib/image-pin.sh)."""
+    return run(os.path.join(ROOT, "scripts", "lib", "image-pin.sh"), dockerfile, name).stdout.strip()
+
+
 def temporary_directory(prefix, mode=None):
     """A new temporary directory, removed at exit if the suite has not removed it by then."""
     path = tempfile.mkdtemp(prefix=PROJECT_PREFIX + prefix)
@@ -565,18 +570,26 @@ def no_kills(events):
     return events["oom"] == 0 and events["oom_kill"] == 0
 
 
+MARKER = "[secret]"
+
+
 def redact_diagnostics(text, masked=()):
-    """Redacts registered values and setup-token/cookie patterns from diagnostic output."""
+    """What tests/browser/lib.mjs's `redact` prints of a text, where no suite has Node: both are held to
+    tests/lib/redaction.json."""
     out = str(text)
-    out = re.sub(r"/setup#[0-9a-f]{64}", "/setup#<REDACTED>", out)
-    out = re.sub(r"cyfr://\S+", "cyfr://<REDACTED>", out)
-    out = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", r"\1 <REDACTED>", out)
-    out = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'&,}]+", r"\1<REDACTED>", out)
-    out = re.sub(r'("(?:cookie|setup_token|token)"\s*:\s*")[^"]+(")', r"\1<REDACTED>\2", out)
-    for item in masked:
-        if item:
-            out = out.replace(item, "<REDACTED>")
-    return out
+    for item in sorted(filter(None, masked), key=len, reverse=True):
+        out = out.replace(item, MARKER)
+        for n in range(len(item) - 1, 3, -1):
+            if out.endswith(item[:n]):
+                out = out[:-n] + MARKER
+                break
+    out = re.sub(r"(/(?:setup|invite|open|device)#)[^\s\"'\\]+", rf"\1{MARKER}", out)
+    out = re.sub(r"(cyfr://)[^\s\"'\\]+", rf"\1{MARKER}", out)
+    out = re.sub(r"(?im)^([ \t]*(?:set-cookie|cookie)[ \t]*:).*$", rf"\1 {MARKER}", out)
+    out = re.sub(r"((?:__Host-)?cyfr_session=)[^;\s\"'\\&,}]+", rf"\1{MARKER}", out)
+    out = re.sub(r"(?m)^.*[█▀▄].*(?:\n|$)", "", out)
+    out = re.sub(r'((?:\\)?"(?:session|token|proof|cookie|setup_token)(?:\\)?"\s*:\s*(?:\\)?")(?:[^"\\]|\\(?!"))*', rf"\1{MARKER}", out)
+    return re.sub(r"(?i)(Bearer\s+)(?!\[secret\])[^\s\"'\\]+", rf"\1{MARKER}", out)
 
 
 class Stack:

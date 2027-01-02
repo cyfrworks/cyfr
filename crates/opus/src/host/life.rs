@@ -21,7 +21,6 @@ use super::events::{legible, write};
 use super::{ENDED, Gone, LOST, Live, Of, Step, unread};
 use crate::core::run::Closed;
 use crate::locus::brain::reason::held;
-use crate::locus::calls::read_report_events;
 use crate::locus::host::{Answer, Call};
 use crate::locus::{LocusClient, now_ms, read_attempt_id};
 use crate::rows::{CloseAnswer, Known};
@@ -355,19 +354,12 @@ impl Opus {
         .await
     }
 
-    /// What a worker service reports of its runners.
+    /// What a worker service reports of a runner of its that ended.
     pub(crate) async fn host_report(
         &self,
         locus: &Arc<LocusClient>,
-        callback: Callback,
         args: &Members,
     ) -> Result<(), &'static str> {
-        if callback != Callback::RunnerExited {
-            // What its runners did is the operator's to read, and nobody
-            // here keeps it. One that is none of the events there are is
-            // refused with its whole batch.
-            return read_report_events(args).map(drop).ok_or("malformed");
-        }
         let exited = read_runner_exited(args).ok_or(LOST)?;
         let why = why_gone(&exited);
         let (store, sanctum) = (self.sanctum.store().clone(), self.sanctum.clone());

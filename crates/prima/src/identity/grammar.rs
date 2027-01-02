@@ -334,17 +334,27 @@ mod tests {
         }
     }
 
+    /// `addresses.json`: whatever reads an address reads it so.
+    #[test]
+    fn an_address_is_read_as_every_side_reads_it() {
+        let vectors = crate::testkit::vectors("addresses");
+        for case in vectors.cases("addresses") {
+            let (name, text) = (&case["name"], case["value"].as_str().unwrap());
+            assert_eq!(Home::parse(text).is_some(), case["home"], "{name}");
+            assert_eq!(Address::parse(text).is_some(), case["directory"], "{name}");
+        }
+    }
+
     #[test]
     fn a_text_is_shown_as_it_is_written() {
-        for text in [
-            "Household",
-            "Büro 2",
-            "البيت",
-            "בית",
-            "👩\u{200d}🚀",
-            "a\u{a0}b",
-        ] {
-            assert!(is_shown(text), "{text:?}");
+        let vectors = crate::testkit::vectors("sign_in");
+        for (list, shown) in [("shown", true), ("not_shown", false)] {
+            let texts = vectors.section("shown")[list].as_array().unwrap();
+            assert!(texts.len() > 5);
+            for text in texts {
+                let text = text.as_str().unwrap();
+                assert_eq!(is_shown(text), shown, "{text:?}");
+            }
         }
         let of = |codes: std::ops::RangeInclusive<u32>| codes.filter_map(char::from_u32);
         let hidden = of(0..=0x1f)

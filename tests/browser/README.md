@@ -155,7 +155,8 @@ by time.
 | `passkeys()` | one person's passkeys, which each page a ceremony runs in is given. Given those of another, it is a browser they were synced to |
 | `createAccount`, or `beginAccount` and `finishAccount` | makes an account at `/account/new` and reads the recovery code it shows. In two halves, nothing is sent before the second |
 | `usePasskey`, `refusedPasskey`, `continueToCyfr` | signs what the sign page asks; is refused there and looks at the ways on; signs a home's request with a new account |
-| `recoveryPage`, `devicesPage`, `addDevice` | changes an account's keys, each step done once the account's log has it. `addDevice` is the app too: it writes what the page has signed |
+| `recoveryPage`, `passkeysPage` | changes an account's passkeys and codes, each step done once the account's log has it |
+| `saysWho` | tells the app who somebody is, on the page it opens |
 | `readLog` | an account's log, as any reader reads it |
 | `signIn`, `setUp`, `join` | comes in at a home by one of its doors, `/auth/*` |
 | `confirmHere` | a change its person signs for in the tab they asked in |
@@ -169,15 +170,17 @@ The publish proof alone goes on from there to the screens a home serves
 
 `device.mjs` makes its key in the proof's own process, and speaks
 `/device/websocket` frame by frame. A device that is not let in waits
-(`greetDevice`) until its person signs there that it is (`letsIn`) or refuses it
-where they are signed in (`refuseDevice`), and one that is let in signs a card it
-reads by its reference (`confirmCard`). Its log has every frame's type and each
+(`greetDevice`) until its person signs there that it is (`letsIn`), and one that is
+let in signs a card it reads by its reference (`confirmCard`). Its log has every frame's type and each
 close with its code, and no argument, signature or token.
 
 **Redaction.** `redact` replaces each secret it is given by `[secret]`, and the
-beginning of one where a text was cut short in it. It does the same to the value
-of a `session`, `token` or `proof` member and to a bearer's credential, whoever
-knows of them.
+beginning of one where a text was cut short in it. It does the same to what
+hides itself, whoever knows of it: a member that names a secret, a bearer's
+credential, what is behind the `#` of a link that opens something, a private
+link and its code to scan, and cookies. `redact.mjs` is the same for a shell's
+pipe, and `../lib/redaction.json` the cases that it and the image suites' own,
+which have no Node, are held to.
 
 ## What the harness proves of itself
 

@@ -75,9 +75,16 @@ test("the way on has the focus on a page that gives nothing away by it, each of 
   const onward = sources.flatMap(([name, text]) => [...text.matchAll(/sends: ("[^"]+")[^}]*onward: ([^,}]+?)(?:,| \})/g)].map((made) => [name, made[1], made[2]]));
   assert.deepEqual(onward, [
     // Opens the account's page in the browser, where a passkey is asked for.
+    // Begins the making anew under the same name, where the passkey that began it is gone: nothing is made before the system has its person there.
+    ["making.ts", '"Start again"', "true"],
+    // Has the system ask for a passkey: nothing is signed before its person is there for it.
+    ["making.ts", '"Continue"', "true"],
+    // Begins the making anew: nothing is made before the system has its person there for a passkey.
+    ["making.ts", '"Try again"', "true"],
     ["signin.ts", '"Sign in"', "true"],
     ["signin.ts", '"Try again"', "true"],
-    // Fetches a newer app, which its own signature is held to before anything is put in its place. Where something is not sent it goes with that, and the key that stays has the focus.
+    // Fetches a newer app, which its own signature is held to before anything is put in its place. Where something is not sent it goes with that, and the key that stays has the focus. It is the same once it did not become it.
+    ["surface.ts", '"Try again"', "page.unsent.length === 0"],
     ["surface.ts", '"Update"', "page.unsent.length === 0"],
     // Puts on the clipboard the command that the page shows.
     ["surface.ts", '"Copy"', "true"],
@@ -90,8 +97,8 @@ test("nothing of the kernel's is pressed past its guard, but what signs in, sign
   assert.deepEqual(clicked, [
     // The guard's own hearing of a press.
     ["guard.ts", "control"],
-    // Leaves for the account's pages, from the bar and from the middle of a link's page: nobody is signed in.
-    ["shell.ts", "button"],
+    // Leaves for the account's pages, from the middle of the page: nobody is signed in.
+    ["shell.ts", "on"],
     // Opens the kernel's own page, which changes nothing by being opened.
     ["shell.ts", "security"],
     // Ends the session.
@@ -106,8 +113,6 @@ test("on the Security page only what takes something away is done before the lin
     ["Pause", "channel.update", true],
     ["Use again", "system.reenable", false],
     ["Resume", "channel.update", false],
-    ["Refuse", "pairing.refuse", true],
-    ["Remove", "pairing.remove", true],
     ["Remove", "pairing.remove", true],
     ["Remove", "pairing.remove", true],
     ["Sign out", "session.end", true],

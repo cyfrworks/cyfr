@@ -5,13 +5,13 @@ package admission
 
 import "time"
 
-// The pool's fixed numbers beside FloorBytes, each Prima.LocusPool's, which
-// contracts/vectors/locus_pool.json carries to this package's test.
+// The pool's fixed numbers beside FloorBytes, which this package's test holds
+// to contracts/vectors/locus_pool.json.
 const (
 	// FloorRunners is how many fresh runners the warm floor keeps.
 	FloorRunners = 1
 	// RoomWait is how long a start waits for room before it is refused:
-	// the close's own wait (Prima.LocusBackends.close_wait_ms).
+	// the close's own wait (locusbackends.CloseWaitMs).
 	RoomWait = 17 * time.Second
 	// AllowanceFor is how long after its spawn a place is charged at least
 	// its allowance; it is so charged from its place on.
@@ -49,8 +49,8 @@ var Kinds = map[string]Class{
 // its counter and of a refusal's holding of it, which hold what the VM
 // holds beyond its sessions' readings. It is no place's kind, so no role
 // places one: a counter or a holding carries one of Kinds or it
-// (Prima.LocusPool's counter kinds, which contracts/vectors/locus_pool.json
-// carries to this package's test).
+// (counter_kinds of contracts/vectors/locus_pool.json, which this package's
+// test holds them to).
 const ComputerKind = "computer"
 
 // FloorKind says whether only the floor's role places the kind: a runner's.
@@ -82,9 +82,9 @@ const RelayBytes uint64 = 6 << 20
 
 // BuildCapBytes is a build's memory bound. A runner's and a session's is
 // half of W, never under its least: a runner's a base of its own, the most
-// a runner holds of its own beside a guest at the ceiling
-// (Prima.LocusPool's), and the reagents' hard ceiling together
-// (Prima.Limits.Ceiling's), so a reagent at any cap an administrator may
+// a runner holds of its own beside a guest at the ceiling, and the
+// reagents' hard ceiling together (CEILING_MEMORY_BYTES of
+// crates/compendium/src/manifest.rs), so a reagent at any cap an administrator may
 // allow fits beside its runner; a session's its allowance.
 const BuildCapBytes uint64 = 1 << 30
 
@@ -121,11 +121,10 @@ func LimitsOf(kind string, work, runner uint64) Limits {
 
 const (
 	// MachineBytes is a person's VM's own allowance beside its first
-	// session's (Prima.LocusPool's machine_bytes/0, which holds the
-	// measurements).
+	// session's.
 	MachineBytes uint64 = 340 << 20
 	// MachineCeilingBytes is the most memory a person's VM may have where
-	// no setting says (Prima.LocusPool's machine_ceiling_bytes/0).
+	// no setting says.
 	MachineCeilingBytes uint64 = 8 << 30
 	// GrowStepBytes is the least a VM is let grow by where there is not
 	// room for all it asks.

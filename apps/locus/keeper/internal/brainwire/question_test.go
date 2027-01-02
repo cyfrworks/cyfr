@@ -60,10 +60,8 @@ func TestAQuestionWaitsForItsReplyAndTheReplyReachesTheProgram(t *testing.T) {
 	permission := Question{ID: "perm_1", Kind: QuestionPermission, Text: "Run npm test?", Decline: false,
 		Options: []Option{{"allow_once", "Allow once", AllowOnce}, {"allow_always", "Always allow", AllowAlways}, {"reject_once", "Deny", RejectOnce}},
 		About:   &About{Name: "Bash", Kind: KindRun, Detail: "npm test"}}
-	form := Question{ID: "ask_1", Kind: QuestionForm, Text: "Which colour?", Decline: true, Form: &Form{Fields: []Field{
-		{Name: "color", Title: "Colour", Type: "enum", Options: []FieldOption{{"red", "Red"}, {"blue", "Blue"}}, Other: true},
-		{Name: "sizes", Title: "Sizes", Type: "enums", Options: []FieldOption{{"s", "Small"}, {"l", "Large"}}},
-	}}}
+	form := FormQuestion("Which colour?")
+	form.ID = "ask_1"
 	for _, c := range []struct {
 		q     Question
 		reply string
@@ -71,8 +69,6 @@ func TestAQuestionWaitsForItsReplyAndTheReplyReachesTheProgram(t *testing.T) {
 	}{
 		{permission, `{"t":"reply","id":"r1","question":"perm_1","outcome":"chosen","choice":"allow_always"}`,
 			Reply{ID: "r1", Question: "perm_1", Outcome: Chosen, Choice: "allow_always"}},
-		{form, `{"t":"reply","id":"r1","question":"ask_1","outcome":"submitted","form":{"color":"green","sizes":["s"]}}`,
-			Reply{ID: "r1", Question: "ask_1", Outcome: Submitted, Form: map[string]json.RawMessage{"color": json.RawMessage(`"green"`), "sizes": json.RawMessage(`["s"]`)}}},
 		{form, `{"t":"reply","id":"r1","question":"ask_1","outcome":"declined"}`, Reply{ID: "r1", Question: "ask_1", Outcome: Declined}},
 	} {
 		in, holder := io.Pipe()
@@ -113,8 +109,7 @@ func TestAQuestionWaitsForItsReplyAndTheReplyReachesTheProgram(t *testing.T) {
 		}
 		write(c.reply)
 		got := <-d.given
-		if got.ID != c.want.ID || got.Question != c.want.Question || got.Outcome != c.want.Outcome || got.Choice != c.want.Choice ||
-			!sameForm(got.Form, c.want.Form) {
+		if got != c.want {
 			t.Fatalf("the reply reaches the program whole: %+v, not %+v", got, c.want)
 		}
 		if Str(next(), "t") != "accepted" || Str(next(), "t") != "idle" {
@@ -125,16 +120,27 @@ func TestAQuestionWaitsForItsReplyAndTheReplyReachesTheProgram(t *testing.T) {
 	}
 }
 
-func sameForm(a, b map[string]json.RawMessage) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if !bytes.Equal(v, b[k]) {
-			return false
+// A form is carried whatever it says: words past the bound are cut to it, and
+// none at all leave the question without any.
+func TestAFormIsCarriedWhateverItSays(t *testing.T) {
+	for words, want := range map[string]any{
+		"Which colour?":                          "Which colour?",
+		"":                                       nil,
+		withMark(MaxQuestionBytes) + " and more": withMark(MaxQuestionBytes),
+		strings.Repeat("é", MaxQuestionBytes):    strings.Repeat("é", MaxQuestionBytes/2),
+		"a stray \xff byte":                      "a stray \uFFFD byte",
+	} {
+		var out bytes.Buffer
+		q := FormQuestion(words)
+		q.ID = "q"
+		if err := NewConn("cyfr-stand-in", &out, io.Discard).Ask(q); err != nil {
+			t.Fatalf("%.40q is carried: %v", words, err)
+		}
+		var said map[string]any
+		if err := json.Unmarshal(out.Bytes(), &said); err != nil || said["text"] != want || said["kind"] != "form" || said["decline"] != true {
+			t.Fatalf("%.40q is carried as %.200s (%v)", words, out.String(), err)
 		}
 	}
-	return true
 }
 
 // A question outside the wire's shapes is not carried: the driver gets
@@ -148,14 +154,13 @@ func TestAQuestionTheWireCannotCarryIsWrittenNowhere(t *testing.T) {
 	}
 	for _, q := range []Question{
 		{ID: "q", Kind: QuestionChoice, Text: "Pick", Options: many},
-		{ID: "q", Kind: QuestionForm, Text: "Fill", Form: &Form{Fields: []Field{{Name: "d", Title: "When", Type: "date"}}}},
+		{ID: "q", Kind: QuestionForm, Text: "Fill", Options: many[:1]},
 		{ID: "q", Kind: QuestionPermission, Text: "Run?"},
 		{ID: "q", Kind: QuestionChoice, Text: strings.Repeat("x", MaxQuestionBytes+1), Options: many[:1]},
 		// What a mask is written as is no mask yet: each byte of it counts,
 		// wherever the program has it in what it asks.
 		{ID: "q", Kind: QuestionChoice, Text: withMark(MaxQuestionBytes + 1), Options: many[:1]},
 		{ID: "q", Kind: QuestionChoice, Text: "Pick", Options: []Option{{ID: "o", Label: withMark(MaxQuestionBytes + 1), Is: OptionOther}}},
-		{ID: "q", Kind: QuestionForm, Form: &Form{Fields: []Field{{Name: "d", Title: withMark(MaxQuestionBytes + 1), Type: "string"}}}},
 	} {
 		if err := c.Ask(q); !errors.Is(err, ErrNotCarried) {
 			t.Fatalf("%+v is not carried: %v", q, err)

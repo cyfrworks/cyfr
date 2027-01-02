@@ -61,16 +61,16 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/scripts/lib/run-names.sh"
 # The proofs' one redaction (`redact_log`), named from this checkout.
-REDACTION="$ROOT/tests/browser/lib.mjs"
+REDACTION="$ROOT/tests/browser/redact.mjs"
 READY_TIMEOUT="${RELEASE_BOOT_READY_TIMEOUT:-180}"
 BUILD_PATH="$ROOT/_build/release_boot"
 REL="$BUILD_PATH/rel"
 # What the proofs have beside the release, and no release has.
 FIXTURE="$BUILD_PATH/tools/cyfr-fixture"
-RUNS_IN="busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d"
+RUNS_IN="$("$ROOT/scripts/lib/image-pin.sh" Dockerfile busybox)" || exit
 TELLER_UID=10002
 # What a Locus runs in, whose runner is no static program: Dockerfile.locus's own.
-LOCUS_RUNS_IN="debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+LOCUS_RUNS_IN="$("$ROOT/scripts/lib/image-pin.sh" Dockerfile.locus debian)" || exit
 LOCUS_UID=10003
 # The runner and the role, as every Locus of the run has them.
 LOCUS_BINS="$BUILD_PATH/tools/locus"
@@ -650,15 +650,7 @@ LOG_SECRETS=()
 redact_log() {
   local link=""
   [ ! -f "$1/setup" ] || link="$(cat "$1/setup")"
-  REDACT_LIB="$REDACTION" REDACT_SECRETS="$(printf '%s\n' "${link##*#}" ${LOG_SECRETS[@]+"${LOG_SECRETS[@]}"})" \
-    node --input-type=module -e '
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-const { redact } = await import(pathToFileURL(process.env.REDACT_LIB).href);
-// Longest first, so a value that holds another goes whole.
-const known = [...new Set(process.env.REDACT_SECRETS.split("\n"))].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length);
-process.stdout.write(redact(readFileSync(0, "utf8"), known));
-'
+  REDACT_SECRETS="$(printf '%s\n' "${link##*#}" ${LOG_SECRETS[@]+"${LOG_SECRETS[@]}"})" node "$REDACTION"
 }
 
 # ---------------------------------------------------------------------------

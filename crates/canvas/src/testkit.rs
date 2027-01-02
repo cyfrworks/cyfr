@@ -42,7 +42,7 @@ use crate::scene::draft::News;
 use crate::scene::undo::Piece;
 use crate::scene::{act, digests};
 use crate::tables::{ADD_ASSET, ActRow, CanvasTables, TRIM_ANSWERS, TRIM_HISTORY, integer};
-use crate::{Canvas, FileAt, Files, OwnThread, OwnThreadKind, OwnThreads};
+use crate::{Canvas, FileAt, Files, OwnThread, OwnThreads};
 
 /// What makes the file of a closed home one that was left before the plain
 /// frame of a canvas was called a box.
@@ -63,12 +63,9 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct FakeThreads(Arc<Mutex<BTreeMap<ThreadId, (AthanorId, OwnThread)>>>);
 
 impl FakeThreads {
-    /// `thread` is a workspace of the person whose athanor is `own`.
+    /// `thread` is one of the person whose athanor is `own`.
     pub fn has(&self, own: AthanorId, thread: ThreadId) {
-        let there = OwnThread {
-            kind: OwnThreadKind::Workspace,
-            archived: false,
-        };
+        let there = OwnThread { archived: false };
         lock(&self.0).insert(thread, (own, there));
     }
 

@@ -97,7 +97,8 @@ operations:
       sentence: They are signed out everywhere. What they share and schedule stops, and what others shared with them by name ends for good. They leave every shared thread. One-to-one threads with them close, for you too. What they kept here stays, and nobody can open it.
       labels: { account: Account }
 
-  # A rule of the door for an account: it comes in when it next signs in. One
+  # A rule of the door for an account: it comes in when it next signs in. An
+  # administrator says so on a page of their host's, as they invite somebody. One
   # the home had removed is let in again, and its athanor opens as it was:
   # nothing that ended when it left comes back. A yes is to what was shown: to
   # letting back in whoever was removed then, or to an account nobody had
@@ -108,7 +109,7 @@ operations:
     planes: [external]
     caller: person
     scope: home
-    kernel_only: false
+    kernel_only: true
     replay: safe
     reduces_authority: false
     recorded: true
@@ -147,16 +148,16 @@ operations:
 
   # `pairing.expect` for somebody else who is let in here, whose only computer
   # is gone, where the private link is the only way: they have nowhere to ask
-  # for it from. It opens the door for ten minutes, to a hello of a device of
-  # that account and of nobody else's, or calls that off, and lets nobody in:
-  # the device waits as any other does, and its person alone lets it in, by a
-  # passkey of theirs. Whoever is not let in here is not found, whether or not
+  # for it from. It opens the door for ten minutes, for a device of that account
+  # and of nobody else's, or calls that off, and lets nobody in: its person alone
+  # lets a device in, by a passkey of theirs. Whoever is not let in here is not found, whether or not
   # there is such an account, and no directory is asked for it. It hands out the
   # private link, so the kernel alone asks for it. Asked again while the door is
   # open by it, it changes nothing, and it opens for one person six times a day at
   # the most. Where that person had it opened themselves, neither this nor calling
-  # it off touches that, and nothing is told of it. That person reads in `pairing.waiting` that an administrator opened it
-  # and when, and not who: nobody but an administrator is told who is one.
+  # it off touches that, and nothing is told of it. That person reads in
+  # `pairing.expected` that an administrator opened it and when, and not who: nobody
+  # but an administrator is told who is one.
   door.expect:
     summary: Let a new computer of someone's ask to be let in, or cancel that.
     effect: write

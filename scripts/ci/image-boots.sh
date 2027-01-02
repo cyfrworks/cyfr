@@ -47,6 +47,8 @@ usage() { echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus IMAGE" >&2; exit 64; }
 kind=$1
 image=$2
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=../lib/run-names.sh
+. "$root/scripts/lib/run-names.sh"
 python3 -I "$root/tests/release-boot/test_seams.py" --image-programs "$kind" "$image"
 name="${PROOF_RUN_PREFIX:-}image-boots-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 # Every container and volume a kind may make.
@@ -65,7 +67,6 @@ failed() {
   done
   exit 1
 }
-free_port() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 healthy() { [ "$(docker inspect --format '{{.State.Health.Status}}' "$1")" = healthy ]; }
 # within SECONDS WHAT COMMAND...: waits until COMMAND holds, while each
 # container there is by now runs.
@@ -92,7 +93,7 @@ ended_well() {
 
 case "$kind" in
   cyfr)
-    port=$(free_port)
+    port=$(run_names_free_port)
     confined=(--read-only --cap-drop ALL --ipc none --ulimit core=1:1 --security-opt no-new-privileges:true
       --security-opt "seccomp=$root/apps/locus/keeper/seccomp/container.json" --volume "$name-run:/run/cyfr")
     # A new volume takes its folder's owner and mode from the image.
@@ -131,7 +132,7 @@ PY
     ended_well
     ;;
   cyfr-enterprise)
-    port=$(free_port)
+    port=$(run_names_free_port)
     # What a home's program asks for (pidfd_getfd) and the daemon starts it
     # by (clone3) are denied by the engine's own seccomp profile.
     docker run --detach --init --name "$name" --network host --read-only --volume "$name-hosted:/var/lib/cyfr-hostd" \

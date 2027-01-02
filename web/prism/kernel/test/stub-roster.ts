@@ -98,10 +98,12 @@ export function reads(op: string, args: Json): Json | undefined {
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":
       return { listed: { more: false, devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT, here_at: AT }], sessions: [{ session: "s", address: "https://home.example", here: true, opened_at: AT, expires_at: AT }] } };
-    case "pairing.waiting":
-      return { waiting: { devices: [] } };
+    case "pairing.expected":
+      return { nobody: {} };
     case "pairing.expect":
       return args.open ? { expected: { links: { app: PLAIN_LINK }, expires_at: Date.now() + 600_000 } } : { called_off: {} };
+    case "door.allow":
+      return { allowed: { account: args.account } };
     case "door.expect":
       return args.open ? { expected: { account: args.account, links: { app: PLAIN_LINK }, expires_at: Date.now() + 600_000 } } : { called_off: { account: args.account } };
     case "session.whose":

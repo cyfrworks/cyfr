@@ -10,6 +10,7 @@ import { fromBase64Url, toBase64Url, utf8 } from "./bytes.ts";
 import { seal } from "./hpke.ts";
 import { canonical } from "./jcs.ts";
 import { isObject } from "./wire/port.ts";
+import { bare } from "../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../shared/src/lists.ts";
 
 /** The answer of `vault.intake`. */
@@ -35,7 +36,7 @@ export type Credential = {
   kind: "api_key" | "bundle" | "chat" | "signing" | "registry" | "oauth_client";
   /** None for a bundle and for a secret that signs: CYFR sends neither anywhere. */
   destination?: Destination;
-  /** Where in a request it goes, for what the home sends with its requests (`isPlaced`). */
+  /** Where in a request it goes, for what the home sends with its requests (`isPlaced` of `shared/src/called.ts`). */
   placement?: string;
   /** Whether code may be shown it, once its person says so on a card. */
   disclosable: boolean;
@@ -43,8 +44,6 @@ export type Credential = {
   /** Of an `oauth_client` alone. */
   client?: Client;
 };
-
-const bare = (path: string) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
 
 /**
  * Where a secret may be sent, from what was typed, in the one form the home
@@ -110,12 +109,12 @@ const HIDDEN = /(?:^| )\[REDACTED\]$/;
 /** Why `document` is no credential of `kind`, or nothing. Its teller holds it to the same (`Document::read` of `crates/teller`), but only once its person signed for it. */
 export function unfit(kind: Credential["kind"], document: Record<string, string>): string | undefined {
   const [names, values] = [Object.keys(document), Object.values(document)];
-  if (names.includes("")) return "Give each secret of the bundle a name.";
-  if (names.some((name) => /[\0-\x1f\x7f]/.test(name))) return "A secret’s name has a character that can’t be seen. Type it again.";
-  if (values.includes("")) return "Type the secret.";
-  if (values.some((value) => utf8(value).length > MAX_VALUE_BYTES) || utf8(canonical(document)).length > MAX_DOCUMENT_BYTES) return "That is too long for a secret.";
-  if (values.some((value) => HIDDEN.test(value))) return "This secret was hidden where you copied it: it reads [REDACTED]. Copy it from where it is shown in full.";
-  if (values.some((value) => MADE_OF[kind]?.test(value) === false)) return "That has a character this kind of secret never has, maybe a space. Copy it again.";
+  if (names.includes("")) return "Give each value of the bundle a name.";
+  if (names.some((name) => /[\0-\x1f\x7f]/.test(name))) return "A value’s name has a character that can’t be seen. Type it again.";
+  if (values.includes("")) return "Type the credential.";
+  if (values.some((value) => utf8(value).length > MAX_VALUE_BYTES) || utf8(canonical(document)).length > MAX_DOCUMENT_BYTES) return "That is too long for a credential.";
+  if (values.some((value) => HIDDEN.test(value))) return "This was hidden where you copied it: it reads [REDACTED]. Copy it from where it is shown in full.";
+  if (values.some((value) => MADE_OF[kind]?.test(value) === false)) return "That has a character this kind of credential never has, maybe a space. Copy it again.";
   return undefined;
 }
 

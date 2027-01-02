@@ -65,12 +65,17 @@ const mostClaim = 64 << 10
 const mostSafe = 1<<53 - 1
 
 var (
-	isHome   = regexp.MustCompile(`^[a-z2-7]{16}$`)
 	isDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	// isName is what a node or a write is called by: what every reader spells in
 	// the same way.
 	isName = regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`)
 )
+
+var isHome = regexp.MustCompile(`^[a-z2-7]{16}$`)
+
+// IsHome is whether the text is written as a home's id is: 16 characters, each
+// a letter in lower case or a digit from 2 to 7.
+func IsHome(text string) bool { return isHome.MatchString(text) }
 
 // ReadClaim reads a claim, which is written in one form alone.
 func ReadClaim(text []byte) (c Claim, err error) {
@@ -140,7 +145,7 @@ func (c Claim) whole() bool {
 			return false
 		}
 	}
-	return isHome.MatchString(c.Home) && isName.MatchString(c.Write) && isName.MatchString(c.Owner) && c.Generation >= 1 && c.Runs != nil && by <= c.Generation
+	return IsHome(c.Home) && isName.MatchString(c.Write) && isName.MatchString(c.Owner) && c.Generation >= 1 && c.Runs != nil && by <= c.Generation
 }
 
 // anew is the claim as its owner writes it again: no version of it is one that

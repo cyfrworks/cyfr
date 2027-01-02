@@ -5,7 +5,7 @@
 # The cyfr.run stand-in, a tool for the proofs only. It answers for cyfr.run's
 # registry, its identity directory and, with --pages, its account pages on one
 # plain-HTTP listener, and it checks no signature on any registry request or
-# directory entry and enforces no rate window or quota: a request is read for
+# directory entry and enforces no rate window, quota or limit of a log: a request is read for
 # its fields alone, and one about keys for the form of its signature too, which
 # is a passkey's. CYFR verifies every chain it reads from a directory, so
 # honest use behaves as at cyfr.run. It is the account service of each release
@@ -36,7 +36,14 @@
 #   GET  /v1/identities/{id}/handle    the same for the one name {id} holds,
 #                                      or HANDLE_NOT_FOUND
 #   GET  /v1/legal/version             {"policy_version", "policies"}
-#   POST /v1/legal/accept              a signed policy.accept
+#   GET  /v1/legal/terms/{version}     the terms as cyfr.run serves them,
+#                                      {"name", "title", "content_markdown",
+#                                      "policy_version"}, at the address the
+#                                      configuration names; 404 for any other
+#                                      version
+#   POST /v1/legal/accept              a signed policy.accept, 201
+#                                      {"accepted_at", "policy_version"}, or 200
+#                                      for a version accepted before
 #   POST /v1/namespaces/personal/claim a signed handle.claim, 201 {"handle",
 #                                      "identifier"}, or 200 for a name the
 #                                      identifier already holds; a name another
@@ -64,8 +71,8 @@
 #                                      published to and got from, here its own
 #   GET  /account/{name}               with --pages DIR, the account pages
 #                                      of that built bundle
-#                                      (web/account/dist): new, sign, device,
-#                                      recover, devices and publishing from
+#                                      (web/account/dist): new, sign, app,
+#                                      recover, passkeys and publishing from
 #                                      their .html files, and sw.js, account.js,
 #                                      open.js and account.css, each with the quoted
 #                                      SHA-256 hex of its bytes as ETag,
@@ -94,17 +101,14 @@
 # The directory (the shapes of contracts/vectors/directory_wire.json,
 # cyfr-directory/v2 over cyfr-identity/v2 entries):
 #   POST /directory/v1/register, POST /directory/v1/{identifier}/append,
-#   GET /directory/v1/{identifier}?after=N and
-#   GET /directory/v1/{identifier}/from/{hash}.
+#   and GET /directory/v1/{identifier}?after=N.
 # A write answers its result: created, accepted, or exists for an entry
 # already the one after its prev, with the current head. It decides every
 # refusal the vectors name that needs no signature: stale_head,
 # duplicate_key (it lists each log's kids from its entries), broken_link,
-# any entry that a device's key signs, and any but a `recover` for a log that
-# has one since its last recovery (wrong_signer),
-# an entry of the wrong kind for its route, wrong_directory (a genesis
+# a key that is no passkey, an entry of the wrong kind for its route, wrong_directory (a genesis
 # naming another directory than its own), a passkey's maker (`aaguid`)
-# beside a device key or in another spelling, a body over 16 KiB (413),
+# in another spelling, a body over 16 KiB (413),
 # not_found and gone. POST /stand-in/tombstone/{identifier} is its
 # operator's tombstone, the stand-in's alone: cyfr.run's is an
 # administrator's action, and a CYFR closes no account.
@@ -138,9 +142,9 @@ MAX_BODY = 16_384
 PAGES = [
     ("new", "new.html", "text/html; charset=utf-8"),
     ("sign", "sign.html", "text/html; charset=utf-8"),
-    ("device", "device.html", "text/html; charset=utf-8"),
+    ("app", "app.html", "text/html; charset=utf-8"),
     ("recover", "recover.html", "text/html; charset=utf-8"),
-    ("devices", "devices.html", "text/html; charset=utf-8"),
+    ("passkeys", "passkeys.html", "text/html; charset=utf-8"),
     ("publishing", "publishing.html", "text/html; charset=utf-8"),
     ("sw.js", "sw.js", "text/javascript; charset=utf-8"),
     ("account.js", "account.js", "text/javascript; charset=utf-8"),
@@ -149,10 +153,21 @@ PAGES = [
 ]
 # The page served at /open with --pages.
 OPEN = "open.html"
+# What no page of an account does: be based elsewhere, send a form, stand in another.
+CONFINED = "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 MAX_ENTRY = 16_384
+MAX_KEYS = 64
+POINT_BYTES = 65
+MAX_CREDENTIAL_ID = 1_023
 PAGE_BYTES = 65_536 - 1_024
 MAX_POSITION = 2_147_483_647
 POLICY_VERSION = "stand-in-1"
+TERMS = {
+    "name": "terms",
+    "title": "Terms of the stand-in",
+    "content_markdown": "These are no terms of anybody's.\n\n## What they are for\n\n- A page that **shows terms** has a text to show.\n- Accepting them binds nobody.\n",
+    "policy_version": POLICY_VERSION,
+}
 # The one name the stand-in holds reserved, as cyfr.run holds its own:
 # never claimed, and so never found.
 RESERVED_NAME = "admin"
@@ -219,6 +234,26 @@ def fields(value, required, optional=()):
             raise invalid("missing_field", key)
 
 
+def unb64(text):
+    """The bytes of unpadded base64url in its one spelling, or None."""
+    try:
+        value = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except (TypeError, ValueError):
+        return None
+    return value if base64.urlsafe_b64encode(value).rstrip(b"=").decode() == text else None
+
+
+def is_passkey(key):
+    """Whether `key` is a passkey's, the one kind an account lists: its members,
+    an uncompressed point and its digest. That it is on the curve is not checked."""
+    if not isinstance(key, dict) or sorted(key) != ["alg", "credential_id", "kid", "kind", "pub"]:
+        return False
+    point, credential = unb64(key["pub"]), unb64(key["credential_id"])
+    return ((key["alg"], key["kind"]) == ("es256", "passkey") and point is not None and len(point) == POINT_BYTES and point[0] == 4
+            and credential is not None and 1 <= len(credential) <= MAX_CREDENTIAL_ID
+            and key["kid"] == "sha256:" + hashlib.sha256(point).hexdigest())
+
+
 class State:
     def __init__(self, path, directory):
         self.path, self.lock = path, threading.Lock()
@@ -246,8 +281,8 @@ def etag(body):
 
 
 def read_pages(folder):
-    """Each page's bytes, type and ETag, read once at the start: a file
-    missing from the bundle refuses it."""
+    """Each page's bytes, type and ETag, which the one at /open has none of, read
+    once at the start: a file missing from the bundle refuses it."""
     pages = {}
     for name, file, content_type in [*PAGES, (OPEN, OPEN, "text/html; charset=utf-8")]:
         path = os.path.join(folder, file)
@@ -255,7 +290,7 @@ def read_pages(folder):
             raise SystemExit("standin: %s is not in the account pages' bundle %s" % (file, folder))
         with open(path, "rb") as f:
             body = f.read()
-        pages[name] = (body, content_type, etag(body))
+        pages[name] = (body, content_type, None if name == OPEN else etag(body))
     return pages
 
 
@@ -268,7 +303,7 @@ class StandIn:
         return 200, jcs({
             "directory": self.directory,
             "registry": self.origin,
-            "policy": {"version": POLICY_VERSION, "url": self.origin + "/v1/legal/version"},
+            "policy": {"version": POLICY_VERSION, "url": self.origin + "/v1/legal/terms/" + POLICY_VERSION},
         })
 
     def discovery(self):
@@ -286,8 +321,9 @@ class StandIn:
         return {
             "Referrer-Policy": "no-referrer",
             "Cache-Control": "public, max-age=0, must-revalidate",
+            "Cross-Origin-Opener-Policy": "same-origin",
             "Content-Security-Policy":
-                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' " + self.origin,
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' %s; %s" % (self.origin, CONFINED),
         }
 
     def account(self, name, request_headers):
@@ -297,11 +333,11 @@ class StandIn:
         if name == "config.json":
             _, text = self.config()
             body, content_type = text.encode("utf-8"), "application/json"
+            tag = etag(body)
         elif name in self.pages and name != OPEN:
-            body, content_type, _ = self.pages[name]
+            body, content_type, tag = self.pages[name]
         else:
             return 404, jcs({"error": "not_found"}), "application/json", headers
-        tag = etag(body)
         headers["ETag"] = tag
         if revalidated(request_headers.get_all("If-None-Match") or [], tag):
             return 304, b"", content_type, headers
@@ -316,7 +352,7 @@ class StandIn:
             "Cross-Origin-Opener-Policy": "same-origin",
             "Content-Security-Policy":
                 "default-src 'none'; script-src %s/account/open.js; style-src %s/account/account.css; "
-                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % (self.origin, self.origin),
+                "%s" % (self.origin, self.origin, CONFINED),
         }
 
     # ---- the registry -------------------------------------------------------
@@ -332,7 +368,7 @@ class StandIn:
 
     def signed(self, raw, operation, body_keys):
         """The signed request's identifier and body, its fields checked and
-        its signature not, but that no device's key signs one."""
+        its signature not."""
         if len(raw) > MAX_BODY:
             raise registry_refusal(400, "REQUEST_MALFORMED")
         try:
@@ -350,10 +386,6 @@ class StandIn:
             raise registry_refusal(400, "REQUEST_MALFORMED")
         if not isinstance(body, dict) or sorted(body) != sorted(body_keys):
             raise registry_refusal(400, "REQUEST_MALFORMED")
-        with self.state.lock:
-            log = self.state.data["logs"].get(request["identifier"])
-            if log is not None and request["signer"] in self.devices(log):
-                raise registry_refusal(401, "BAD_SIGNATURE")
         return request["identifier"], body
 
     def about_tokens(self, raw, operation, grammar):
@@ -385,9 +417,11 @@ class StandIn:
         if body["policy_version"] != POLICY_VERSION:
             raise registry_refusal(412, "POLICY_ACCEPTANCE_REQUIRED", "accept the policy", required_version=POLICY_VERSION)
         with self.state.lock:
+            before = self.state.data["accepted"].get(identifier)
             self.state.data["accepted"][identifier] = POLICY_VERSION
             self.state.save()
-        return 201, jcs({"identifier": identifier, "policy_version": POLICY_VERSION})
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        return (200 if before else 201), jcs({"accepted_at": now, "policy_version": POLICY_VERSION})
 
     def claim(self, raw):
         identifier, body = self.signed(raw, "handle.claim", ["handle"])
@@ -476,10 +510,14 @@ class StandIn:
             raise invalid("invalid_field", "directory")
         if value["kind"] != "genesis" and (not isinstance(value["prev"], str) or not DIGEST.fullmatch(value["prev"])):
             raise invalid("invalid_field", "prev")
-        # A passkey's maker, in its one spelling; a device key has none.
-        if "aaguid" in value and not (isinstance(value["key"], dict) and value["key"].get("kind") == "passkey"
-                                      and isinstance(value["aaguid"], str) and AAGUID.fullmatch(value["aaguid"])):
+        if value["kind"] == "add_key" and not is_passkey(value["key"]):
+            raise invalid("invalid_field", "key")
+        # Its maker, in its one spelling.
+        if "aaguid" in value and not (isinstance(value["aaguid"], str) and AAGUID.fullmatch(value["aaguid"])):
             raise invalid("invalid_field", "aaguid")
+        if value["kind"] == "recover" and not (isinstance(value["keys"], list) and len(value["keys"]) <= MAX_KEYS
+                                               and all(map(is_passkey, value["keys"]))):
+            raise invalid("invalid_field", "keys")
         return value
 
     def log(self, identifier):
@@ -534,44 +572,28 @@ class StandIn:
                 raise Refused(409, {"error": "stale_head", "head": head})
             if entry["seq"] != len(log["hashes"]):
                 raise Refused(422, {"error": "unverified", "reason": "broken_link"})
-            # What a device's key signs is taken by no directory, and nothing but a
-            # recovery by a log that has such an entry from before.
-            if entry["signer"] in self.devices(log) or self.is_spoiled(log) and entry["kind"] != "recover":
-                raise Refused(422, {"error": "unverified", "reason": "wrong_signer"})
             kids = self.kids_after(log["kids"], entry)
             log["entries"].append(canonical)
             log["hashes"].append("sha256:" + sha256(canonical))
             log["kids"] = kids
+            # Everything replaced, the account's keys for publishing end.
+            if entry["kind"] == "recover":
+                self.state.data["tokens"] = [t for t in self.state.data["tokens"] if t["by"] != identifier]
             self.state.save()
             return self.wrote(identifier, log, len(log["hashes"]) - 1, "accepted")
-
-    @staticmethod
-    def devices(log):
-        """The kid of every device's key that an entry of the log ever named."""
-        entries = [json.loads(entry) for entry in log["entries"]]
-        named = [key for entry in entries for key in [entry.get("key"), *entry.get("keys", [])]]
-        return {key.get("kid") for key in named if isinstance(key, dict) and key.get("kind") == "device"}
-
-    @classmethod
-    def is_spoiled(cls, log):
-        """Whether a device's key signed an entry of the log since its last recovery."""
-        devices, spoiled = cls.devices(log), False
-        for entry in map(json.loads, log["entries"]):
-            spoiled = entry["kind"] != "recover" and (spoiled or entry["signer"] in devices)
-        return spoiled
 
     @staticmethod
     def kids_after(kids, entry):
         """The kids the log lists after `entry`, or duplicate_key."""
         if entry["kind"] == "add_key":
-            kid = entry["key"].get("kid") if isinstance(entry["key"], dict) else None
+            kid = entry["key"]["kid"]
             if kid in kids:
                 raise Refused(409, {"error": "duplicate_key"})
             return kids + [kid]
         if entry["kind"] == "remove_key":
             return [k for k in kids if k != entry["kid"]]
         if entry["kind"] == "recover":
-            listed = [k.get("kid") for k in entry["keys"] if isinstance(k, dict)]
+            listed = [key["kid"] for key in entry["keys"]]
             if len(set(listed)) != len(listed):
                 raise Refused(409, {"error": "duplicate_key"})
             return listed
@@ -612,13 +634,6 @@ class StandIn:
         with self.state.lock:
             return self.page_after(identifier, int(after[0]))
 
-    def page_from(self, identifier, entry_hash):
-        with self.state.lock:
-            log = self.log(identifier)
-            if entry_hash not in log["hashes"]:
-                raise Refused(404, {"error": "not_found"})
-            return self.page_after(identifier, log["hashes"].index(entry_hash))
-
     # ---- routing ------------------------------------------------------------
 
     def route(self, method, path, query, read_body, headers):
@@ -638,6 +653,7 @@ class StandIn:
             ("account", "config.json"): ("GET", self.config),
             (".well-known", "cyfr-registry.json"): ("GET", self.discovery),
             ("v1", "legal", "version"): ("GET", lambda: (200, jcs({"policies": [], "policy_version": POLICY_VERSION}))),
+            ("v1", "legal", "terms", POLICY_VERSION): ("GET", lambda: (200, jcs(TERMS))),
             ("v1", "legal", "accept"): ("POST", lambda: self.accept(read_body())),
             ("v1", "namespaces", "personal", "claim"): ("POST", lambda: self.claim(read_body())),
             ("v1", "tokens", "mint"): ("POST", lambda: self.mint(read_body())),
@@ -654,8 +670,6 @@ class StandIn:
             owned = ("GET", lambda: self.page(parts[2], query))
         if owned is None and len(parts) == 4 and parts[:2] == ["directory", "v1"] and parts[3] == "append":
             owned = ("POST", lambda: self.append(parts[2], read_body()))
-        if owned is None and len(parts) == 5 and parts[:2] == ["directory", "v1"] and parts[3] == "from":
-            owned = ("GET", lambda: self.page_from(parts[2], parts[4]))
         if owned is None and len(parts) == 3 and parts[:2] == ["stand-in", "tombstone"]:
             owned = ("POST", lambda: self.tombstone(parts[2]))
         if owned is None:

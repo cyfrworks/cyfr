@@ -117,7 +117,7 @@ mod tests {
     fn account(signed_in: bool, seq: u64) -> Kept {
         let digit = "7".repeat(64);
         let account = format!(
-            r#"{{"identifier": "per_{digit}", "handle": "alice", "seq": {seq}, "head": "sha256:{digit}", "signed_in": {signed_in}}}"#
+            r#"{{"identifier": "per_{digit}", "handle": "alice", "seq": {seq}, "head": "sha256:{digit}", "key": "sha256:{digit}", "signed_in": {signed_in}}}"#
         );
         let account = Account::read(&json::read(account.as_bytes()).unwrap());
         let mut kept = Kept::default();
@@ -166,10 +166,26 @@ mod tests {
         assert_eq!(fs::read(folder.0.join(FILE)).unwrap(), half);
         store.keep(&account(true, 1));
         assert_eq!(folder.open().1, Ok(account(true, 1)));
-        // Nor is what is there and cannot be opened taken for nothing.
-        fs::remove_file(folder.0.join(FILE)).unwrap();
-        fs::create_dir(folder.0.join(FILE)).unwrap();
-        assert_eq!(folder.open().1, Err(Unread));
+    }
+
+    /// Nor is what is there and can't be opened taken for nothing. It is found once it
+    /// can be, and is what was written last from then on.
+    #[test]
+    fn what_cannot_be_opened_is_found_once_it_can_be() {
+        let folder = Own::new("found");
+        folder.open().0.keep(&account(true, 1));
+        let (file, away) = (folder.0.join(FILE), folder.0.join("away"));
+        fs::rename(&file, &away).unwrap();
+        fs::create_dir(&file).unwrap();
+        let (store, read) = folder.open();
+        assert_eq!((read, store.reads()), (Err(Unread), Err(Unread)));
+        fs::remove_dir(&file).unwrap();
+        fs::rename(&away, &file).unwrap();
+        assert_eq!(store.reads(), Ok(account(true, 1)));
+        folder.stuck();
+        let aside = account(true, 1).aside();
+        assert_eq!(store.keep(&account(false, 2)), There::is(aside.clone()));
+        assert_eq!(folder.open().1, Ok(aside));
     }
 
     #[test]

@@ -705,26 +705,12 @@ func lockProjectName(ctx context.Context, name string) (func(), error) {
 	path := filepath.Join(ProjectLocks(), "cyfr-project-"+sha256Hex([]byte(name))[:16]+".lock")
 	end := time.Now().Add(projectWait)
 	for {
-		f, err := openShared(path)
-		if err != nil {
-			return nil, fmt.Errorf("access: the lock of the project's name %s could not be opened, so nothing was started or changed: %w", name, err)
-		}
-		busy, err := lockExclusive(f)
-		if err == nil && !busy {
-			// One that was cleaned away meanwhile keeps nobody out.
-			held, heldErr := f.Stat()
-			if now, err := os.Stat(path); heldErr == nil && err == nil && os.SameFile(held, now) {
-				return func() {
-					unlockExclusive(f)
-					f.Close()
-				}, nil
-			}
-			unlockExclusive(f)
-		}
-		f.Close()
+		release, busy, err := TakeShared(path)
 		switch {
 		case err != nil:
 			return nil, fmt.Errorf("access: the lock of the project's name %s could not be taken, so nothing was started or changed: %w", name, err)
+		case !busy:
+			return release, nil
 		case !time.Now().Before(end):
 			return nil, fmt.Errorf("another cyfr command has been asking Docker about %s for %s (it holds %s). Nothing was started or changed. Run this again once it has ended", name, projectWait, path)
 		}

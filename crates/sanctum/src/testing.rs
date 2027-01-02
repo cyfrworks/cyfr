@@ -92,8 +92,8 @@ pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, revision,
-    unseated,
+    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour,
+    neighbours_account, revision, unseated,
 };
 
 pub use cards::{
@@ -183,6 +183,7 @@ pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
             revoked: going.revoked.or(&ended),
             ..going
         }),
+        at_latest: None,
     };
     let caller = PersonCaller {
         person,
@@ -784,7 +785,7 @@ impl Judge for Allow {
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
-        _reduces: bool,
+        _lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -1005,7 +1006,7 @@ impl Judge for Refuse {
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
-        _reduces: bool,
+        _lane: Lane,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -1422,6 +1423,17 @@ pub async fn follow_all(sanctum: &Sanctum) {
     followed.expect("the accounts are looked for");
 }
 
+/// The accounts of those the home follows by now, in the order of their ids.
+pub async fn followed(sanctum: &Sanctum) -> Vec<String> {
+    let core = sanctum.core.clone();
+    let here = sanctum.core.store.read(move |tx| {
+        let here = core.rows(tx).people_here(tx.now().0);
+        here.map_err(Refusal::from)
+    });
+    let here = here.await.expect("the people are looked for").into_iter();
+    here.map(|person| person.account).collect()
+}
+
 /// Has `person` be someone the home follows from here on: theirs is a
 /// session that goes on, opened as no door opens one.
 pub async fn comes(sanctum: &Sanctum, person: PersonId) {
@@ -1440,6 +1452,7 @@ pub async fn comes(sanctum: &Sanctum, person: PersonId) {
             device: None,
             opened_at: now,
             expires_at: now + 365 * 24 * 60 * 60 * 1_000,
+            at_latest: None,
             ended: false,
         })?;
         Ok::<_, Refusal>(())

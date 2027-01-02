@@ -22,6 +22,7 @@ use prism_host::keys::PublicKey;
 use prism_host::links::GrantState;
 use prism_host::lock::DeviceState;
 use prism_host::outside::{Clock as _, SystemClock, SystemDraw};
+use prism_host::prima::device::came::LEAST;
 use prism_host::prima::device::whose::Question;
 use prism_host::prima::link::PlainLink;
 use prism_host::prima::op::IdempotencyKey;
@@ -1061,6 +1062,28 @@ async fn whoever_answers_no_question_is_told_nothing_though_no_key_is_known() {
     }
 }
 
+/// A home of a release that this app speaks nothing with any more shows that as it says
+/// whose it is, at an address and by its link: it hears nothing of anybody.
+#[tokio::test]
+async fn an_older_home_is_told_apart_before_it_is_told_anything() {
+    for house in [
+        House::opens(key(), None).await,
+        House::behind_a_link(key()).await,
+    ] {
+        let gate = Gate::to(&house);
+        let way = match house.link {
+            Some(_) => through(&house, &gate),
+            None => house.way(),
+        };
+        held(&house.device).reads = LEAST - 1;
+        assert_eq!(directory_of(&way).await, Err(Unmet::TooOld));
+        let opened = Open::over(&way, Line::Device).await;
+        assert_eq!(opened.err(), Some(Unmet::TooOld));
+        assert!(house.asked().is_empty());
+        assert!(held(&house.device).texts.is_empty());
+    }
+}
+
 /// Nobody waits for a home that no way leads to.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_that_no_way_leads_to_is_said_to_be_silent_at_once() {
@@ -1971,16 +1994,17 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
         way: house.way(),
         directory: below,
     };
-    let mut log = FakeLog::new(1);
-    log.add(key());
+    let log = FakeLog::new(1);
     let (account, entries) = (log.account(), log.values());
+    let last = prism_host::prima::identity::Entry::read(entries.last().unwrap()).unwrap();
+    let (head, length) = (last.hash().to_string(), entries.len());
     let page = |from: u64, entries: &[json::Value], next: Json| {
         let entries: Vec<Json> = entries
             .iter()
             .map(|it| serde_json::from_str(&json::write(it)).unwrap())
             .collect();
         let page = json!({"identifier": account.to_string(), "from": from,
-            "entries": entries, "next": next});
+            "entries": entries, "next": next, "head": head, "length": length});
         ("200 OK", page.to_string())
     };
     let named = json!({"protocol": "cyfr-handle/v1", "registry": "localhost",
@@ -2001,7 +2025,7 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
             vec![whole.clone(), ("404 Not Found", nameless.to_string())],
             read(Called::Nothing),
         ),
-        // Nobody's word that there is no such account ends anything.
+        // A page that somebody else says is not there is no word of the directory's.
         (vec![("404 Not Found", "{}".to_owned())], None),
         // What is no registry's word is none of its name, and the log is there.
         (
@@ -2012,6 +2036,8 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
             vec![whole.clone(), ("503 Service Unavailable", String::new())],
             read(Called::Unread),
         ),
+        // A log that was cut: it says that there is more of it.
+        (vec![page(0, &entries[..1], Json::Null)], None),
         // A page of another place, and one after it that is lost.
         (vec![page(1, &entries, Json::Null)], None),
         (
@@ -2024,13 +2050,16 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
         serves(&house, &answers).await;
         let read = match service.reads(&account).await {
             Directory::Answered { log, handle } => Some((log, handle)),
-            Directory::Closed | Directory::Unreachable => None,
+            Directory::Closed | Directory::Unknown | Directory::Unreachable => None,
         };
         assert_eq!(read, came, "{answers:?}");
         assert!(held(&house.says).is_empty());
     }
     serves(&house, &[("410 Gone", gone)]).await;
     assert!(matches!(service.reads(&account).await, Directory::Closed));
+    let none = r#"{"error":"not_found"}"#.to_owned();
+    serves(&house, &[("404 Not Found", none)]).await;
+    assert!(matches!(service.reads(&account).await, Directory::Unknown));
     // Each was asked where it is, by nobody that says who they are.
     let asked = house.asked();
     let at = format!("GET /accounts/directory/v1/{account}?after=");

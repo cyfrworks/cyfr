@@ -274,7 +274,7 @@ async fn a_home_answers_every_name_of_the_catalog() {
     // The examples every surface is held to are the catalog, name for
     // name.
     let (operations, streams) = conformance::names();
-    assert_eq!((operations.len(), streams.len()), (151, 13));
+    assert_eq!((operations.len(), streams.len()), (150, 13));
     let catalog = home.sanctum.gate().catalog();
     let known = catalog.operations().map(|decl| decl.name.to_string());
     assert_eq!(BTreeSet::from_iter(known), operations);
@@ -413,12 +413,6 @@ async fn what_a_description_names_and_is_not_there_opens_nothing() {
         ("discord_api", "https://discord.com"),
         ("discord_gateway", "wss://gateway.discord.gg/"),
         ("whatsapp_api", "https://graph.facebook.com/v27.0/"),
-        ("blobs", r#"{"path": "/nowhere/blobs"}"#),
-        (
-            "blobs",
-            r#"{"s3": {"bucket": "homes", "region": "us-east-1", "access_key_id": "an-id",
-                "secret_access_key": "a-key"}}"#,
-        ),
     ] {
         let mut whole = least();
         whole[member] = serde_json::from_str(value).unwrap_or_else(|_| value.into());
@@ -432,11 +426,6 @@ async fn what_a_description_names_and_is_not_there_opens_nothing() {
             "{why}"
         );
     }
-    // Its own place for them may be said outright.
-    let mut whole = least();
-    whole["blobs"] = serde_json::json!({ "path": "/nowhere/home/blobs" });
-    let mut description = described(&whole).ok().unwrap();
-    assert!(Prepared::of(&mut description).is_ok());
     let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../seed");
     let seed = std::fs::canonicalize(seed).unwrap();
     let mut whole = least();

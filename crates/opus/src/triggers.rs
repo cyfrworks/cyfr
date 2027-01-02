@@ -19,6 +19,7 @@ use arca::{
     Record, Row, ScopedRead, ScopedTx, Tx, Value, WriteTx,
 };
 use compendium::Start;
+use prima::answer;
 use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
@@ -28,12 +29,13 @@ use prima::{
     StandingId, ThreadId,
 };
 use sanctum::asking::{About, Doing};
-use sanctum::cards::{Also, Defining, Fact, spelled};
+use sanctum::cards::{Also, Defining, Fact, MAX_VALUE_CHARS, spelled};
 use sanctum::ops::SystemReenable;
 use sanctum::ops::system::SystemReenableArgs;
-use sanctum::{CallKey, StandingLive};
+use sanctum::{Admitted, CallKey, StandingLive};
+use serde::Serialize;
 
-use crate::card::{self, MAX_LINE_CHARS, cut, said};
+use crate::card::{self, cut, said};
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::core::shape::Shape;
 use crate::ops::schedule::{Note, Reagent, Starts, When};
@@ -868,7 +870,7 @@ pub(crate) fn place_shown(
         Ok(Some(Called::Daily(called) | Called::Titled(called))) => {
             let called = spelled(&json::write(&called.as_str().into()));
             let which = format!(" ({thread})");
-            format!("{}{which}", cut(&called, MAX_LINE_CHARS - which.len()))
+            format!("{}{which}", cut(&called, MAX_VALUE_CHARS - which.len()))
         }
         Ok(None) | Err(_) => thread.to_string(),
     }
@@ -943,11 +945,10 @@ pub(crate) fn after<T: Record>(
     rows.many(query, [("after", Value::Text(after)), ("most", most)])
 }
 
-/// What one answer lists of those `after` found, and whether there are more.
-pub(crate) fn page<T>(mut found: Vec<T>) -> (Vec<T>, bool) {
-    let more = found.len() > AT_ONCE;
-    found.truncate(AT_ONCE);
-    (found, more)
+/// What the answer to `op` lists of `all`, which is of what `after` found, and
+/// whether there are more.
+pub(crate) fn page<T: Serialize, O: Operation>(all: Vec<T>, op: &Admitted<O>) -> (Vec<T>, bool) {
+    answer::page(all, AT_ONCE, answer::room(op.execution().is_some()))
 }
 
 /// The function `name` of the reagent, as its version's functions document

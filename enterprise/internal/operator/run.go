@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -38,7 +39,7 @@ type Node interface {
 	// of it is deleted. last is their word that a keyring may go that may be the last which opens the home,
 	// without which that is homes.ErrLast.
 	Remove(ctx context.Context, id string, last bool) (at string, err error)
-	List() ([]homes.Listed, error)
+	List() []homes.Listed
 	Status() Status
 	Stop(ctx context.Context) error
 	Bar(ctx context.Context, ids ...string) (held []string, err error)
@@ -134,7 +135,11 @@ type Answer struct {
 
 // Refusal is the answer to a command that is not done, and why.
 func Refusal(why error) Answer {
-	return Answer{Err: "cyfr-hostd: " + strings.ReplaceAll(why.Error(), "\n", "; ") + "\n", Exit: NotDone}
+	said := why.Error()
+	if !errors.As(why, new(unsettled)) {
+		said = strings.ReplaceAll(said, "\n", "; ") // Several errors, each on a line.
+	}
+	return Answer{Err: "cyfr-hostd: " + said + "\n", Exit: NotDone}
 }
 
 // Misuse is the answer to what is no command: why, and how the command it
@@ -284,11 +289,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		answer.Err += rests(node)
 		return answer, of
 	case "home list":
-		all, err := node.List()
-		if err != nil {
-			return Refusal(err), nil
-		}
-		return list(all, c.JSON), nil
+		return list(node.List(), c.JSON), nil
 	case "node status":
 		return status(node.Status(), c.JSON), nil
 	case "node stop":
@@ -489,7 +490,9 @@ type home struct {
 	Host     string `json:"host"`
 	State    string `json:"state"`
 	Reported bool   `json:"reported"`
-	Bytes    int64  `json:"disk_bytes"`
+	// Bytes is null where it cannot be said, and Why is the reason then.
+	Bytes    *int64 `json:"disk_bytes"`
+	Why      string `json:"disk_why,omitempty"`
 	NextWake *int64 `json:"next_wake"`
 }
 
@@ -497,7 +500,14 @@ func list(all []homes.Listed, asJSON bool) Answer {
 	rows := make([]home, 0, len(all))
 	cells := [][]string{{"ID", "HOST", "STATE", "DISK", "NEXT WAKE"}}
 	for _, one := range all {
-		row := home{one.ID, one.Host, string(one.State), one.Reported, one.Bytes, one.NextWake}
+		row := home{ID: one.ID, Host: one.Host, State: string(one.State), Reported: one.Reported, NextWake: one.NextWake}
+		var disk string
+		if one.Unmeasured != nil {
+			row.Why = letters.Printed(one.Unmeasured.Error())
+			disk = notMeasured + row.Why
+		} else {
+			row.Bytes, disk = &one.Bytes, size(one.Bytes)
+		}
 		rows = append(rows, row)
 		state, due := row.State, "-"
 		if row.Reported {
@@ -506,10 +516,13 @@ func list(all []homes.Listed, asJSON bool) Answer {
 		if row.NextWake != nil {
 			due = at(*row.NextWake)
 		}
-		cells = append(cells, []string{row.ID, row.Host, state, size(row.Bytes), due})
+		cells = append(cells, []string{row.ID, row.Host, state, disk, due})
 	}
 	return printed(rows, cells, asJSON)
 }
+
+// notMeasured is before the reason, where the machine does not say how much there is.
+const notMeasured = "not to be measured: "
 
 // size is so many bytes, for a person.
 func size(bytes int64) string {
@@ -624,7 +637,7 @@ func status(is Status, asJSON bool) Answer {
 	}
 	switch {
 	case is.Unmeasured != nil:
-		cells = append(cells, []string{"VIRTUAL MACHINES", "not to be measured: " + letters.Printed(is.Unmeasured.Error())})
+		cells = append(cells, []string{"VIRTUAL MACHINES", notMeasured + letters.Printed(is.Unmeasured.Error())})
 	case is.Runs != nil:
 		runs := runsOf(*is.Runs)
 		whole.Runs = &runs
@@ -657,15 +670,107 @@ type part struct {
 func (c Command) Unopened() bool { return c.Do == "node stop" || c.OnDisk }
 
 // Idle is the answer to a command that is Unopened, once no cyfr-hostd serves: all is what is
-// on the disk of homes, and beside what is there beside hostd.db.
-func Idle(c Command, database string, beside []string, all []homes.Part) Answer {
+// on the disk of homes, beside what is there beside hostd.db, and stays where programs of other
+// nodes' homes keep something, or may.
+func Idle(c Command, database string, beside []string, all []homes.Part, stays []string) Answer {
 	if err := c.check(); err != nil {
 		return Refusal(err)
 	}
 	if c.Do == "node stop" {
 		return Answer{Out: "nothing to stop: no cyfr-hostd serves these homes\n"}
 	}
-	return parts(all, database, beside, c)
+	if c.Stays {
+		return staying(stays, c)
+	}
+	answer := parts(all, database, beside, c)
+	for _, path := range stays {
+		answer.Err += "cyfr-hostd: " + path + " is for a home that another node has, and is not in the list. Put no backup there: --stays prints each such folder.\n"
+	}
+	return answer
+}
+
+// unsettled is what asks an operator whose homes are, in lines of its own.
+type unsettled string
+
+func (u unsettled) Error() string { return string(u) }
+
+// Settled is which homes are this node's own, whose programs' folders go before a backup is put
+// back, and where those of other nodes' homes are: nothing is deleted there, or put there.
+// Whose a home is hostd.db says, says being what it has written down and unsaid why it says
+// nothing, or where it does not the operator does by the command. kept are the homes of which
+// there is something to delete or to put back, and at is where. Where nobody says whose one of
+// those is it is an error that asks: whoever goes on without an answer deletes what is
+// another's, or has what is from the backup, or from since, where it is not to be.
+func Settled(c Command, kept []string, at func(id string) string, says store.Owners, unsaid error) (ours, stays []string, err error) {
+	for _, id := range c.Theirs {
+		if slices.Contains(says.Ours, id) {
+			return nil, nil, fmt.Errorf("the home %s is this node's own by hostd.db: type the command again without it after --theirs", id)
+		}
+	}
+	for _, id := range c.Ours {
+		if slices.Contains(says.Theirs, id) {
+			return nil, nil, fmt.Errorf("the home %s is another node's by hostd.db: type the command again without it after --ours", id)
+		}
+	}
+	once := func(ids ...[]string) []string {
+		return slices.Compact(slices.Sorted(slices.Values(slices.Concat(ids...))))
+	}
+	ours, theirs := once(says.Ours, c.Ours), once(says.Theirs, c.Theirs)
+	var open []string
+	var asks strings.Builder
+	for _, id := range once(kept) {
+		if slices.Contains(ours, id) || slices.Contains(theirs, id) {
+			continue
+		}
+		open = append(open, id)
+		fmt.Fprintf(&asks, "\n  %s  %s", id, at(id))
+		if why := says.Open[id]; why != "" {
+			asks.WriteString(": " + why)
+		} else if unsaid == nil {
+			asks.WriteString(": hostd.db does not say whose it is")
+		}
+	}
+	if len(open) == 0 {
+		for _, id := range theirs {
+			stays = append(stays, at(id))
+		}
+		return ours, stays, nil
+	}
+	because := ""
+	switch {
+	case errors.Is(unsaid, fs.ErrNotExist):
+		because = ", and hostd.db is gone"
+	case errors.Is(unsaid, store.ErrBefore):
+		because = ". " + unsaid.Error() + ", so it says only what was so before"
+	case unsaid != nil:
+		because = ", and hostd.db does not say it: " + unsaid.Error()
+	}
+	return nil, nil, unsettled(fmt.Sprintf(`nothing is listed, and nothing is to be deleted or put back yet. There are files of programs, here or in the backup, whose homes may be another node's by now%s:%s
+Look for each id in `+"`cyfr-hostd home list`"+` on each of your other nodes, and type this command again with the answer:
+  --theirs ID  where another node lists the home, and not as standby, moving or removed: nothing in the folder changes
+  --ours ID    for every other home: the folder is deleted, and the backup has what comes back
+A comma stands between two ids. If you have no other node, all of them are yours: --ours %s`, because, asks.String(), strings.Join(open, ",")))
+}
+
+// staying is where nothing is put back, each folder on a line where nothing else was asked for.
+func staying(paths []string, c Command) Answer {
+	if c.JSON {
+		return printed(struct {
+			Stays []string `json:"stays"`
+		}{append([]string{}, paths...)}, nil, true)
+	}
+	ends := "\n"
+	if c.Null {
+		ends = "\x00"
+	}
+	var out strings.Builder
+	for _, path := range paths {
+		if strings.Contains(path, ends) {
+			return Refusal(fmt.Errorf("%q is no line: type --null too", path))
+		}
+		out.WriteString(path + ends)
+	}
+	return Answer{Out: out.String()}
 }
 
 func parts(all []homes.Part, database string, beside []string, c Command) Answer {

@@ -12,15 +12,16 @@ use prima::device::proof::{Binding, Challenge, Proof};
 use prima::device::unlock::{SESSION_LIFETIME_MS, TICKET_LIFETIME_MS};
 use prima::device::wire::{Admission, FromDevice, Hello};
 use prima::identity::Identifier;
+use prima::identity::sign_in::Purpose;
 use prima::json as wire;
 use prima::op::Projected;
 use sanctum::ops::{
     AthanorGet, AthanorHandlers, DoorDeny, DoorHandlers, DoorPromote, InvitationCreate,
-    InvitationHandlers, PairingHandlers, PairingRefuse, PairingRemove, PairingWaiting,
-    SessionChanges, SessionEnd, SessionHandlers, SessionList, SessionLock, SessionRevoke,
-    SessionRevokeOthers, SessionUnlock, SharedThreadCreate, SharedThreadHandlers,
+    InvitationHandlers, PairingHandlers, PairingRemove, SessionChanges, SessionEnd,
+    SessionHandlers, SessionList, SessionLock, SessionRevoke, SessionRevokeOthers, SessionUnlock,
+    SharedThreadCreate, SharedThreadHandlers,
 };
-use sanctum::{DEVICES, Greeted, LetIn, NewSession, PersonCaller, Settled, Waits};
+use sanctum::{Greeted, LetIn, NewSession, PersonCaller, Waits};
 
 use super::*;
 
@@ -28,6 +29,15 @@ const HOUR_MS: u64 = 60 * MINUTE_MS;
 /// Another address the test's home is reached at.
 const ELSEWHERE: &str = "http://127.0.0.1:4000";
 const LAPTOP: &str = "laptop";
+/// What a device that is not let in shows whoever is at it.
+pub(super) const NEW_HERE: &str =
+    "This device is new here. Confirm with your passkey, on this device, to let it in.";
+pub(super) const NO_LONGER: &str = "This device is no longer let in here. Confirm with your \
+                                    passkey, on this device, to let it back in.";
+pub(super) const RESTORED: &str = "This CYFR was restored. Confirm with your passkey, on this \
+                                   device, to let it back in.";
+/// What a device's app draws as its person is asked to let it in.
+pub(super) const ATTEMPT: [u8; 32] = [7; 32];
 
 /// Makes one call of `$op` as `$caller`, answered by the home's own handler.
 macro_rules! call {
@@ -84,14 +94,9 @@ pub(super) fn proof_args(proof: &Proof) -> Value {
     json!({ "proof": plain(&proof.to_json()) })
 }
 
-/// Bob, with a device his log lists.
-pub(super) fn bob_and_device() -> Account {
-    bob().with_its_device("bob-recovery")
-}
-
-/// A home whose directory has Alice, and Bob with his device.
+/// A home whose directory has Alice and Bob.
 pub(super) fn home_of_both() -> Home {
-    let directory = Directory::holding(&[&alice(), &bob_and_device()]);
+    let directory = Directory::holding(&[&alice(), &bob()]);
     home_with(None, directory, &[])
 }
 
@@ -110,7 +115,7 @@ impl Unlocked {
 }
 
 impl Home {
-    /// `account`'s device says hello at `origin`, and signs in.
+    /// `account`'s device says hello at `origin`, and proves its key.
     pub(super) async fn says_hello(
         &self,
         account: &Account,
@@ -145,54 +150,41 @@ impl Home {
 
     pub(super) async fn waits(&self, account: &Account) -> Waits {
         match self.says_hello(account, ORIGIN, None).await.unwrap() {
-            Greeted::Waits(waits) => waits,
+            Greeted::Waits(waits) => *waits,
             Greeted::LetIn(_) => panic!("nobody was asked"),
         }
     }
 
-    pub(super) async fn refuses_device(&self, me: &Caller, account: &Account) -> Outcome {
-        let args = json!({ "device": account.device_kid() });
-        call!(
-            self,
-            me,
-            PairingRefuse,
-            PairingHandlers::refuse / refuse_repeat,
-            raw(args)
-        )
-    }
-
     /// `account`'s passkey signs, at the device that `waits`, that it is let in.
-    pub(super) async fn confirms(&self, waits: &Waits, account: &Account) -> Result<(), Refusal> {
+    pub(super) async fn confirms(
+        &self,
+        waits: &Waits,
+        account: &Account,
+    ) -> Result<LetIn, Refusal> {
         let devices = self.sanctum.devices();
-        let asked = devices.asked(waits).await?;
+        let asked = devices.asked(waits, ATTEMPT).await?;
         let signed = account.passkey_answers(&asked);
-        devices.confirmed(waits, signed).await
+        devices.confirmed(waits, &signed).await
     }
 
-    /// The device that `waits`, which was let in.
-    pub(super) async fn came_in(&self, waits: &mut Waits) -> LetIn {
-        match self.sanctum.devices().settled(waits).await {
-            Ok(Settled::LetIn(let_in)) => *let_in,
-            Ok(Settled::Waits | Settled::Refused) => panic!("it waits still"),
-            Err(why) => panic!("{why:?}"),
+    /// `account`'s device comes to `origin` with what it brings, and is let in by their
+    /// passkey, there.
+    pub(super) async fn brings(
+        &self,
+        account: &Account,
+        origin: &str,
+        admission: Option<Admission>,
+    ) -> Result<LetIn, Refusal> {
+        match self.says_hello(account, origin, admission).await? {
+            Greeted::Waits(waits) => self.confirms(&waits, account).await,
+            Greeted::LetIn(let_in) => Ok(*let_in),
         }
-    }
-
-    /// Another device of `account`, which its recovery key `key` adds to its
-    /// log.
-    pub(super) fn adds_device(&self, mut account: Account, key: &str) -> Account {
-        account.log = self.directory.log_of(&account.identifier);
-        let number = account.log.len() as u64;
-        let added = account.at_device(number).with_its_device(key);
-        self.directory.serve(&added.identifier, added.log.clone());
-        added
     }
 
     /// `account`'s device, let in by its person there: also one that was removed.
     pub(super) async fn lets_device_in(&self, account: &Account) -> LetIn {
-        let mut waits = self.waits(account).await;
-        self.confirms(&waits, account).await.unwrap();
-        self.came_in(&mut waits).await
+        let waits = self.waits(account).await;
+        self.confirms(&waits, account).await.unwrap()
     }
 
     /// `account`'s device connects at `origin` under `certificate`.
@@ -287,8 +279,22 @@ impl Home {
         found.map(Caller::from)
     }
 
+    /// A session of Alice's on a computer that she says isn't hers.
+    async fn borrows(&self) -> (Session, SessionToken) {
+        let people = self.sanctum.people().borrowing(true);
+        let asked = people.challenge(ORIGIN).await.unwrap();
+        let signed = SignInAnswer {
+            signed: alice().passkey_signs(&asked.request),
+            origin: ORIGIN.to_owned(),
+            ingress: Ingress::Loopback,
+        };
+        let token = people.sign_in(signed).await.unwrap().token;
+        let caller = self.finds(&token).await.unwrap();
+        (caller.session().unwrap().clone(), token)
+    }
+
     /// Whether `caller` may do anything.
-    async fn acts(&self, caller: &Caller) -> bool {
+    pub(super) async fn acts(&self, caller: &Caller) -> bool {
         self.probe(caller, raw(json!({}))).await.is_ok()
     }
 
@@ -301,12 +307,6 @@ impl Home {
         let args = raw(args);
         let listed = call!(self, caller, SessionList, SessionHandlers::list, args);
         answer(listed)["listed"].clone()
-    }
-
-    async fn asking_devices(&self, caller: &Caller) -> Value {
-        let args = raw(json!({}));
-        let waiting = call!(self, caller, PairingWaiting, PairingHandlers::waiting, args);
-        answer(waiting)["waiting"]["devices"].clone()
     }
 
     pub(super) async fn asks_removal(&self, me: &Caller, args: RawCall) -> Outcome {
@@ -348,7 +348,7 @@ impl Home {
     }
 
     /// Signs `other`, a session of `me`'s, out, which `account`'s passkey signs for.
-    async fn signs_out_of(&self, me: &Caller, account: &Account, other: &Caller) {
+    pub(super) async fn signs_out_of(&self, me: &Caller, account: &Account, other: &Caller) {
         let args = json!({ "session": other.session().unwrap().id() });
         let card = asked(self.asks_sign_out(me, raw(args.clone())).await);
         answer(self.signs(me, account, card).await);
@@ -379,7 +379,7 @@ impl Home {
         self.finds(&opened.token).await.unwrap()
     }
 
-    async fn invites_bob(&self, admin: &Caller) -> String {
+    pub(super) async fn invites_bob(&self, admin: &Caller) -> String {
         let args = raw(json!({ "label": "Bob" }));
         let invited = call!(
             self,
@@ -402,34 +402,16 @@ fn certificate_of(let_in: &LetIn) -> Certificate {
 }
 
 #[tokio::test]
-async fn a_device_waits_for_its_person_and_is_let_in_with_a_certificate() {
+async fn a_device_is_let_in_by_a_passkey_there_with_a_certificate() {
     let home = home();
     let me = home.alice().await;
     let alice = alice();
-    let devices = home.sanctum.devices();
-    let mut heard = home.sanctum.store().signal(DEVICES);
-    heard.mark_unchanged();
-    assert_eq!(home.asking_devices(&me).await, json!([]));
-
-    // Whoever holds its channel is told nothing until its person lets it in.
-    let mut waits = home.waits(&alice).await;
-    assert!(heard.has_changed().unwrap());
-    let stands = devices.settled(&mut waits).await;
-    assert!(matches!(stands, Ok(Settled::Waits)));
-    let (kid, at) = (alice.device_kid(), home.clock.now().0);
-    let waiting = json!([{ "at": at, "device": kid, "name": LAPTOP }]);
-    assert_eq!(home.asking_devices(&me).await, waiting);
-    // It asks once, however often it says hello, and is no device of theirs
-    // until then.
-    drop(home.waits(&alice).await);
-    assert_eq!(home.asking_devices(&me).await, waiting);
+    let waits = home.waits(&alice).await;
+    let kid = alice.device_kid();
     assert_eq!(home.listed(&me).await["devices"], json!([]));
 
     home.clock.advance_ms(MINUTE_MS);
-    heard.mark_unchanged();
-    home.confirms(&waits, &alice).await.unwrap();
-    assert!(heard.has_changed().unwrap());
-    let let_in = home.came_in(&mut waits).await;
+    let let_in = home.confirms(&waits, &alice).await.unwrap();
     let now = home.clock.now().0;
 
     // The certificate is the home's word of this device, here, for an hour.
@@ -460,7 +442,6 @@ async fn a_device_waits_for_its_person_and_is_let_in_with_a_certificate() {
     let device = device_of(&let_in);
     assert_eq!(person_of(&device), person_of(&me));
     assert!(device.session().is_none() && home.acts(&device).await);
-    assert_eq!(home.asking_devices(&me).await, json!([]));
     let mine = json!([{
         "at": now, "device": kid, "here_at": now, "name": LAPTOP, "state": "admitted",
     }]);
@@ -511,7 +492,7 @@ async fn a_device_connects_under_the_last_certificate_it_was_issued_and_renews_b
     let (one, two) = (asks().await.unwrap(), asks().await.unwrap());
     let of_two = alice.device_proves(two.challenge());
     not_let_in(&why_not(devices.proven(one, &of_two).await));
-    let forged = bob_and_device().device_proves(two.challenge());
+    let forged = bob().device_proves(two.challenge());
     not_let_in(&why_not(devices.proven(two, &forged).await));
     let late = asks().await.unwrap();
     let proof = alice.device_proves(late.challenge());
@@ -527,7 +508,7 @@ async fn a_device_connects_under_the_last_certificate_it_was_issued_and_renews_b
     ));
 }
 
-/// A device nobody knows, one that waits, one that was removed and one of
+/// A device nobody knows, one that said hello, one that was removed and one of
 /// somebody else's are refused by one and the same refusal, over a channel
 /// and to a person who names one. Only one that was removed is told so itself,
 /// as it says hello and proves its key.
@@ -536,7 +517,7 @@ async fn nobody_learns_why_a_device_is_none_of_theirs() {
     let home = home_of_both();
     let me = home.alice().await;
     let bob_here = home.bob_comes(&me).await;
-    let (alice, bob) = (alice(), bob_and_device());
+    let (alice, bob) = (alice(), bob());
     let devices = home.sanctum.devices();
     let client = |account: &Account| {
         let name = format!("pcl_{}", account.device_kid().hex());
@@ -556,17 +537,9 @@ async fn nobody_learns_why_a_device_is_none_of_theirs() {
     let told = |caller: &Caller, device: Value| {
         let (home, caller) = (&home, caller.clone());
         async move {
-            let named = json!({ "device": device });
-            let refuses = call!(
-                home,
-                &caller,
-                PairingRefuse,
-                PairingHandlers::refuse / refuse_repeat,
-                raw(named.clone())
-            );
             // Nobody is asked to sign for what is not there.
-            let removes = home.asks_removal(&caller, raw(named)).await;
-            [whole(refuses), whole(removes)]
+            let named = json!({ "device": device });
+            whole(home.asks_removal(&caller, raw(named)).await)
         }
     };
 
@@ -576,24 +549,18 @@ async fn nobody_learns_why_a_device_is_none_of_theirs() {
     assert_eq!(renews(Id::parse("pcl_anything").unwrap()).await, unknown);
     let kid = json!(alice.device_kid());
     let nothing = told(&me, kid.clone()).await;
-    for why in &nothing {
-        let said = (why.class, why.reason.as_str());
-        assert_eq!(said, (Class::NotFound, "device_not_found"));
-    }
+    let said = (nothing.class, nothing.reason.as_str());
+    assert_eq!(said, (Class::NotFound, "device_not_found"));
     assert_eq!(told(&me, json!("no key's id")).await, nothing);
 
-    // Waiting. It is its person's to answer, and nobody else's.
-    let mut waits = home.waits(&alice).await;
+    // It said hello. Nobody has shown whose it is, hers as little as anybody's.
+    let waits = home.waits(&alice).await;
     assert_eq!(renews(client(&alice)).await, unknown);
-    assert_eq!(told(&bob_here, kid.clone()).await, nothing);
-    let named = json!({ "device": alice.device_kid() });
-    assert_eq!(whole(home.asks_removal(&me, raw(named)).await), nothing[1]);
+    assert_eq!(told(&me, kid.clone()).await, nothing);
 
     // Let in: to anyone else it is there no more than it was.
-    home.confirms(&waits, &alice).await.unwrap();
-    let let_in = home.came_in(&mut waits).await;
+    let let_in = home.confirms(&waits, &alice).await.unwrap();
     assert_eq!(told(&bob_here, kid.clone()).await, nothing);
-    assert_eq!(whole(home.refuses_device(&me, &alice).await), nothing[0]);
     // Bob's device with Alice's certificate, and one that names hers.
     let hers = certificate_of(&let_in);
     let as_bobs = devices
@@ -616,54 +583,76 @@ async fn nobody_learns_why_a_device_is_none_of_theirs() {
     assert_eq!(renews(client(&alice)).await, unknown);
     assert_eq!(why_not(home.connects(&bob, ORIGIN, &hers).await), unknown);
     assert_eq!(why_not(home.connects(&alice, ORIGIN, &hers).await), unknown);
-    let says = home.waits(&alice).await.message;
-    assert!(says.starts_with("This device was removed here"), "{says}");
+    assert_eq!(home.waits(&alice).await.message, NO_LONGER);
     assert_eq!(told(&bob_here, kid).await, nothing);
-    assert_eq!(whole(home.refuses_device(&me, &alice).await), nothing[0]);
 }
 
-/// One that its person refuses while it waits is out from then on, and is told
-/// that where it waits. It asks nobody again, however often it comes, and its
-/// person lets it in there all the same.
+/// Every row that the home keeps in its file, by table.
+fn kept(home: &Home) -> Vec<Vec<(String, String)>> {
+    let (folder, _) = home.file.as_ref().unwrap();
+    let asks = |sql: &str| arca::testkit::read_by_hand(&folder.0, sql);
+    let tables = asks("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
+    let rows = tables.iter().flat_map(|table| {
+        let (_, name) = &table[0];
+        asks(&format!(
+            "SELECT '{name}' AS kept_in, * FROM {name} ORDER BY 2"
+        ))
+    });
+    rows.collect()
+}
+
+/// A hello proves a key. It says nothing of whose that is: nothing is written for it,
+/// no account is read, nobody is told, and what it brought is unspent. Whatever it
+/// brought and whoever's it is, it hears the same, but for a device that was let in
+/// here before.
 #[tokio::test]
-async fn a_device_that_is_refused_asks_nobody_again_and_is_let_in_where_it_waits() {
-    let home = home();
+async fn a_hello_proves_a_key_and_leaves_everything_as_it_was() {
+    let home = home_in_a_file();
     let me = home.alice().await;
-    let alice = alice();
-    let devices = home.sanctum.devices();
-    let mut waits = home.waits(&alice).await;
-    let refused = answer(home.refuses_device(&me, &alice).await);
-    let kid = alice.device_kid();
-    assert_eq!(refused, json!({ "refused": { "device": kid } }));
-    // It is told once.
-    for refused in [true, false] {
-        let stands = devices.settled(&mut waits).await.unwrap();
-        assert_eq!(matches!(stands, Settled::Refused), refused);
-        assert!(!matches!(stands, Settled::LetIn(_)));
+    let code = home.invites_bob(&me).await;
+    let (removed, suspended) = (alice().at_device(2), alice().at_device(3));
+    for known in [&removed, &suspended] {
+        drop(home.lets_device_in(known).await);
     }
-    let told = "This device was removed here, in a browser at https://home.example. Confirm with your passkey, on this device, to let it back in.";
-    assert_eq!(waits.message, told);
+    home.removes_device(&me, &removed).await;
+    let (folder, _) = home.file.as_ref().unwrap();
+    let out = format!(
+        "UPDATE sanctum_devices SET state = 'suspended' WHERE device_kid = '{}'",
+        suspended.device_kid()
+    );
+    arca::testkit::by_hand(&folder.0, &out);
 
-    let at = home.clock.now().0;
-    let mine = json!([{
-        "at": at, "device": kid, "here_at": at, "name": LAPTOP, "state": "removed",
-    }]);
-    let mut heard = home.sanctum.store().signal(DEVICES);
-    heard.mark_unchanged();
-    for name in ["another", LAPTOP] {
-        let greeted = home.says_hello_as(&alice, name).await.unwrap();
-        let Greeted::Waits(again) = greeted else {
-            panic!("it was refused")
+    let held = kept(&home);
+    home.directory.asked();
+    let invitation = || Some(Admission::Invitation(Secret::new(code.clone())));
+    let setup = || Some(Admission::Setup(Secret::new("0".repeat(64))));
+    for (account, brought, told) in [
+        (alice(), None, NEW_HERE),
+        (bob(), None, NEW_HERE),
+        (bob(), invitation(), NEW_HERE),
+        (bob(), setup(), NEW_HERE),
+        (removed, None, NO_LONGER),
+        (suspended, None, RESTORED),
+    ] {
+        let Ok(Greeted::Waits(waits)) = home.says_hello(&account, ORIGIN, brought).await else {
+            panic!("{told}")
         };
-        assert_eq!(again.message, told);
-        assert_eq!(home.asking_devices(&me).await, json!([]));
-        assert_eq!(home.listed(&me).await["devices"], mine);
+        assert_eq!(waits.message, told);
+        assert!(waits.message.chars().count() <= prima::device::MAX_SAID_CHARS);
+        // Nor does what it asks its person to sign.
+        let asked = home.sanctum.devices().asked(&waits, ATTEMPT).await.unwrap();
+        let out = matches!(asked.purpose, Purpose::LetIn { removed: true, .. });
+        assert_eq!(out, told == NO_LONGER);
     }
-    assert!(!heard.has_changed().unwrap(), "nobody else hears of it");
+    assert_eq!(kept(&home), held);
+    assert!(home.directory.asked().is_empty(), "no account was read");
 
-    home.confirms(&waits, &alice).await.unwrap();
-    let let_in = home.came_in(&mut waits).await;
-    assert!(home.acts(&device_of(&let_in)).await);
+    // A key that is not proved hears nothing at all.
+    let devices = home.sanctum.devices();
+    let hello = alice().device_hello(LAPTOP, None);
+    let asking = devices.hello(ORIGIN, Ingress::Loopback, hello).unwrap();
+    let forged = bob().device_answers(asking.request(), None);
+    not_let_in(&why_not(devices.answer(asking, &forged).await));
 }
 
 /// Names a card could not show its person, by which nothing would be signed
@@ -680,7 +669,7 @@ fn unshowable() -> [String; 4] {
 }
 
 /// A device is held to a name its person can be shown wherever it says one:
-/// as it begins here with them, as it asks to be let in and while it waits,
+/// as it is new here, while it waits to be let in,
 /// once it is let in, once it was removed and once it is let back in. It is
 /// told one and the same thing, and nothing of it changes.
 #[tokio::test]
@@ -703,16 +692,11 @@ async fn a_device_calls_itself_nothing_that_cannot_be_shown() {
     // So nobody began here: whoever comes next is the first.
     let me = home.alice().await;
     refuses("nobody knows it").await;
-    assert_eq!(home.asking_devices(&me).await, json!([]));
 
-    let mut waits = home.waits(&alice).await;
-    let waiting = home.asking_devices(&me).await;
-    assert_eq!(waiting[0]["name"], LAPTOP);
+    let waits = home.waits(&alice).await;
     refuses("it waits").await;
-    assert_eq!(home.asking_devices(&me).await, waiting);
 
-    home.confirms(&waits, &alice).await.unwrap();
-    let device = device_of(&home.came_in(&mut waits).await);
+    let device = device_of(&home.confirms(&waits, &alice).await.unwrap());
     let listed = home.listed(&me).await;
     refuses("it is let in").await;
     assert_eq!(home.listed(&me).await, listed);
@@ -769,8 +753,7 @@ async fn no_name_a_device_says_keeps_it_from_being_removed() {
     let removed = answer(home.asks_removal(&me, with(card, named.clone())).await);
     assert_eq!(removed, json!({ "removed": named }));
     assert!(!home.acts(&device).await);
-    let out = home.waits(&alice).await.message;
-    assert!(out.starts_with("This device was removed here"), "{out}");
+    assert_eq!(home.waits(&alice).await.message, NO_LONGER);
 }
 
 /// A device's own name is no part of what decides whether it goes: where the
@@ -862,29 +845,29 @@ async fn a_device_whose_row_says_it_is_out_does_nothing_though_nobody_was_told()
     ));
 }
 
+/// A row that cannot be read says nothing of whose right has ended.
+#[tokio::test]
+async fn a_right_that_cannot_be_read_is_not_told_as_one_that_ended() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let admitted = Arc::new(gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap());
+    assert_eq!(enters(&home, &admitted).await, Ok(()));
+    let (folder, _) = home.file.as_ref().unwrap();
+    let sql = "PRAGMA ignore_check_constraints = 1; UPDATE sanctum_people SET paused = 9";
+    arca::testkit::by_hand(&folder.0, sql);
+    let why = enters(&home, &admitted).await.unwrap_err();
+    assert_eq!(why, "store_corrupt");
+}
+
 #[tokio::test]
 async fn a_change_of_a_device_is_signed_for_and_told_again_under_its_key() {
     let home = home();
     let me = home.alice().await;
     let alice = alice();
-    drop(home.waits(&alice).await);
     let device = alice.device_kid();
     let named = || json!({ "device": device });
-    let refuses = async || {
-        call!(
-            home,
-            &me,
-            PairingRefuse,
-            PairingHandlers::refuse / refuse_repeat,
-            keyed("s", named())
-        )
-    };
-    for _ in 0..2 {
-        assert_eq!(answer(refuses().await), json!({ "refused": named() }));
-    }
-    // The first answer to a key is not said of what stands otherwise now.
     drop(home.lets_device_in(&alice).await);
-    assert_eq!(why(refuses().await).0, Class::Uncertain);
 
     let signed = async |card: CardId| answer(home.signs(&me, &alice, card).await);
     let again = |key: &str, card: Option<CardId>| RawCall {
@@ -909,44 +892,32 @@ async fn a_change_of_a_device_is_signed_for_and_told_again_under_its_key() {
 /// Alice's passkey let her device in. Once her account lists that passkey no
 /// more, the device is let in no more either, by the home's next reading.
 #[tokio::test]
-async fn a_device_ends_with_the_key_that_let_it_in_and_with_its_own() {
-    for (own, says) in [(false, "the key that let it in"), (true, "its own key")] {
-        let home = home();
-        let me = home.alice().await;
-        let alice = alice();
-        let let_in = home.lets_device_in(&alice).await;
-        let (device, certificate) = (device_of(&let_in), certificate_of(&let_in));
-        let unlocked = home.unlocks(&device, &alice).await;
-        let log = if own {
-            alice.without_its_device("alice-recovery")
-        } else {
-            alice.without_its_passkey()
-        };
-        home.directory.serve(&alice.identifier, log);
-        // Nobody has read it yet.
-        assert!(home.acts(&device).await && home.acts(&unlocked.caller).await);
+async fn a_device_ends_with_the_passkey_that_let_it_in() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    let let_in = home.lets_device_in(&alice).await;
+    let (device, certificate) = (device_of(&let_in), certificate_of(&let_in));
+    let unlocked = home.unlocks(&device, &alice).await;
+    home.directory
+        .serve(&alice.identifier, alice.without_its_passkey());
+    // Nobody has read it yet.
+    assert!(home.acts(&device).await && home.acts(&unlocked.caller).await);
 
-        // The device's own connection is what has the home read it.
-        not_let_in(&why_not(home.connects(&alice, ORIGIN, &certificate).await));
-        assert!(!home.acts(&device).await, "{says}");
-        assert!(!home.acts(&unlocked.caller).await, "{says}");
-        assert!(let_in.caller.device().unwrap().revoked().is_cancelled());
-        let client = &certificate.terms().client_id;
-        not_let_in(&why_not(home.renews(&alice, ORIGIN, client).await));
-        // The session her passkey opened ends with the passkey alone.
-        assert_eq!(home.acts(&me).await, own);
-        // A key that her account lists no more signs nothing. One that it does
-        // waits, and a passkey that is gone from it lets nothing in.
-        if own {
-            not_let_in(&why_not(home.says_hello(&alice, ORIGIN, None).await));
-        } else {
-            let waits = home.waits(&alice).await;
-            let told = "This device's key, or the passkey that let it in, was removed from your account. Confirm with your passkey, on this device, to let it back in.";
-            assert_eq!(waits.message, told);
-            let refused = why_not(home.confirms(&waits, &alice).await);
-            assert_eq!(refused.reason.as_str(), "signature_refused");
-        }
-    }
+    // The device's own connection is what has the home read it.
+    not_let_in(&why_not(home.connects(&alice, ORIGIN, &certificate).await));
+    assert!(!home.acts(&device).await && !home.acts(&unlocked.caller).await);
+    assert!(let_in.caller.device().unwrap().revoked().is_cancelled());
+    let client = &certificate.terms().client_id;
+    not_let_in(&why_not(home.renews(&alice, ORIGIN, client).await));
+    // So does the session that her passkey opened at a browser.
+    assert!(!home.acts(&me).await);
+    // It says hello as any that is let in no more, and a passkey that is gone from
+    // her account lets nothing in.
+    let waits = home.waits(&alice).await;
+    assert_eq!(waits.message, NO_LONGER);
+    let refused = why_not(home.confirms(&waits, &alice).await);
+    assert_eq!(refused.reason.as_str(), "signature_refused");
 }
 
 /// While the directory cannot be read, what was read lately stands, however
@@ -1026,7 +997,7 @@ async fn a_device_opens_one_session_with_one_ticket() {
 
     // A challenge is good for one try, the last one alone, and its time.
     let challenge = home.begins(&device).await;
-    let forged = proof_args(&bob_and_device().device_proves(&challenge));
+    let forged = proof_args(&bob().device_proves(&challenge));
     assert_eq!(why(home.unlock(&device, forged).await), refused);
     let true_one = proof_args(&alice.device_proves(&challenge));
     assert_eq!(why(home.unlock(&device, true_one).await), refused);
@@ -1102,6 +1073,123 @@ async fn an_unlocked_session_goes_on_only_while_its_device_is_there() {
     not_let_in(&why_not(devices.refresh(&person).await));
 }
 
+/// On a computer that whoever signs in says isn't theirs, a session goes on while a
+/// page of it is heard of, for ten minutes after that, and for four hours in all.
+/// *Security* says that of it, and of no other.
+#[tokio::test]
+async fn a_session_on_a_borrowed_computer_ends_with_its_last_page() {
+    let home = home();
+    let me = home.alice().await;
+    let people = || home.sanctum.people();
+    let is_open = async |session: &Session| people().is_open(session).await.unwrap();
+    let (away, whole) = (10 * MINUTE_MS, 4 * HOUR_MS);
+
+    // Nobody hears of a page of it.
+    let (session, token) = home.borrows().await;
+    let start = home.clock.now().0;
+    assert_eq!(session.expires_at().0, start + away);
+    let listed = home.listed(&me).await["sessions"].clone();
+    for of in listed.as_array().unwrap() {
+        let is_it = of["session"] == json!(session.id());
+        let at_latest = is_it.then(|| json!(start + whole));
+        assert_eq!(of.get("at_latest"), at_latest.as_ref());
+    }
+    home.clock.advance_ms(away - 1);
+    assert!(home.finds(&token).await.is_ok());
+    home.clock.advance_ms(1);
+    assert!(home.finds(&token).await.is_err());
+    is_open(&session).await;
+    assert!(home.finds(&token).await.is_err(), "it is over for good");
+
+    // While one is open it goes on, which is written once a minute at the most.
+    let (session, token) = home.borrows().await;
+    let start = home.clock.now().0;
+    home.clock.advance_ms(MINUTE_MS - 1);
+    is_open(&session).await;
+    assert_eq!(session.expires_at().0, start + away);
+    while home.clock.now().0 < start + whole - 2 * MINUTE_MS {
+        home.clock.advance_ms(MINUTE_MS);
+        is_open(&session).await;
+        assert!(home.finds(&token).await.is_ok());
+        let ends = session.expires_at().0 - start;
+        assert!(ends <= whole, "{ends}");
+    }
+    home.clock.advance_ms(2 * MINUTE_MS);
+    is_open(&session).await;
+    assert!(home.finds(&token).await.is_err());
+
+    // Any other has its own time from the beginning.
+    let own = me.session().unwrap();
+    let until = own.expires_at();
+    is_open(own).await;
+    assert_eq!(own.expires_at(), until);
+}
+
+/// A session that goes on with a page or a device is over once it was signed out or its
+/// time has come, though that still speaks: also once the home was opened again, when its
+/// row alone says so.
+#[tokio::test]
+async fn a_session_that_is_over_is_so_after_the_home_was_opened_again() {
+    for how in ["signed out", "borrowed", "unlocked"] {
+        let home = home_in_a_file();
+        home.alice().await;
+        let (people, devices) = (home.sanctum.people(), home.sanctum.devices());
+        let token = if how == "unlocked" {
+            let let_in = home.lets_device_in(&alice()).await;
+            let unlocked = home.unlocks(&device_of(&let_in), &alice()).await;
+            home.clock.advance_ms(SESSION_LIFETIME_MS);
+            devices.refresh(&let_in.caller).await.unwrap();
+            unlocked.token
+        } else {
+            let (session, token) = home.borrows().await;
+            let passed = if how == "borrowed" { 10 } else { 2 };
+            home.clock.advance_ms(passed * MINUTE_MS);
+            if how == "signed out" {
+                people.sign_out(&token, ORIGIN).await.unwrap();
+            }
+            people.is_open(&session).await.unwrap();
+            token
+        };
+        let at = home.clock.now().0;
+        drop((people, devices));
+        let home = home_of(Some(restore::closed(home).await));
+        home.clock.advance_ms(at - home.clock.now().0);
+        assert!(home.finds(&token).await.is_err(), "{how}");
+    }
+}
+
+/// Where the home's clock is put back, such a session is over for good once it is looked
+/// at, whether its page is open or not, since by that clock it would go on for longer than
+/// was said: also where the home is opened again before that time comes round. A step of
+/// less than a minute is let be.
+#[tokio::test]
+async fn a_borrowed_session_does_not_last_longer_by_a_clock_that_is_put_back() {
+    for speaks in [false, true] {
+        let home = home_in_a_file();
+        home.alice().await;
+        home.clock.advance_ms(3 * HOUR_MS);
+        let people = home.sanctum.people();
+        let (session, token) = home.borrows().await;
+        home.clock.set_back_ms(MINUTE_MS - 1);
+        people.is_open(&session).await.unwrap();
+        assert!(home.finds(&token).await.is_ok());
+        home.clock.set_back_ms(HOUR_MS);
+        if speaks {
+            people.is_open(&session).await.unwrap();
+        } else {
+            assert!(home.finds(&token).await.is_err());
+        }
+        assert!(session.revoked().is_cancelled());
+        home.clock.advance_ms(HOUR_MS);
+        assert!(home.finds(&token).await.is_err(), "it is over for good");
+        let at = home.clock.now().0;
+        drop(people);
+        let home = home_of(Some(restore::closed(home).await));
+        home.clock.advance_ms(at - home.clock.now().0);
+        assert!(home.finds(&token).await.is_err(), "its row says so");
+    }
+}
+
 #[tokio::test]
 async fn a_lock_ends_the_one_session_it_was_signed_for() {
     let home = home();
@@ -1139,7 +1227,7 @@ async fn a_lock_ends_the_one_session_it_was_signed_for() {
     // a call that is no device's lock nothing.
     let refused = at(Class::Unauthenticated, "proof_refused", Stage::Handler);
     let session = two.session().id().to_string();
-    let forged = bob_and_device().device_locks(&binding, &session);
+    let forged = bob().device_locks(&binding, &session);
     assert_eq!(why(home.lock(&device, &forged).await), refused);
     let elsewhere = Binding {
         home: prima::identity::grammar::Home::parse(ELSEWHERE).unwrap(),
@@ -1271,7 +1359,7 @@ async fn a_signed_call_that_is_made_again_is_answered_with_no_room() {
     let home = home_of_both();
     let me = home.alice().await;
     home.bob_comes(&me).await;
-    let args = json!({ "account": bob_and_device().identifier });
+    let args = json!({ "account": bob().identifier });
     let promotes = async |args: RawCall| {
         call!(
             home,
@@ -1470,21 +1558,6 @@ async fn a_device_was_last_here_as_its_last_channel_closed() {
     assert_eq!(listed["devices"][0]["here_at"], came + 3 * MINUTE_MS);
 }
 
-/// Its person let it in, and it was gone before it heard that.
-#[tokio::test]
-async fn a_device_was_here_as_it_was_let_in() {
-    let (home, alice) = (home(), alice());
-    let me = home.alice().await;
-    let waits = home.waits(&alice).await;
-    home.clock.advance_ms(MINUTE_MS);
-    home.confirms(&waits, &alice).await.unwrap();
-    drop(waits);
-    let let_in = home.clock.now().0;
-    home.clock.advance_ms(MINUTE_MS);
-    let device = &home.listed(&me).await["devices"][0];
-    assert_eq!([&device["at"], &device["here_at"]], [let_in, let_in]);
-}
-
 /// A home that stops without hearing a device leave knows that it was there as it
 /// opened its last window, and as it last got a certificate.
 #[tokio::test]
@@ -1633,7 +1706,7 @@ async fn a_reader_hears_where_they_are_signed_in_as_it_changes() {
     // ran out, which nothing says.
     let soon = std::time::Duration::from_millis(500);
     home.clock.advance_ms(SESSION_LIFETIME_MS);
-    let (bobs, _) = home.signs_in(&bob_and_device()).await.unwrap();
+    let (bobs, _) = home.signs_in(&bob()).await.unwrap();
     assert!(tokio::time::timeout(soon, hears()).await.is_err());
     answer(home.ends_session(&bobs, id(&bobs)).await);
     assert!(tokio::time::timeout(soon, hears()).await.is_err());
@@ -1684,23 +1757,20 @@ async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
     // Whoever brings the home's token administers it, by a device as by a
     // browser.
     let home = home_of_both();
-    let (alice, bob) = (alice(), bob_and_device());
+    let (alice, bob) = (alice(), bob());
     let token = Admission::Setup(home.sanctum.mint_setup_token().await.unwrap());
-    let greeted = home.says_hello(&alice, ORIGIN, Some(token)).await.unwrap();
-    let Greeted::LetIn(let_in) = greeted else {
-        panic!("nobody is there to ask")
-    };
+    let let_in = home.brings(&alice, ORIGIN, Some(token)).await.unwrap();
     let admin = device_of(&let_in);
     let code = home.invites_bob(&admin).await;
 
     // After that nobody comes in whom the door does not let in.
     let invited = |code: &str| Some(Admission::Invitation(Secret::new(code.to_owned())));
-    let alone = why_not(home.says_hello(&bob, ORIGIN, None).await);
+    let alone = why_not(home.brings(&bob, ORIGIN, None).await);
     assert_eq!(
         (alone.class, alone.reason.as_str()),
         (Class::Forbidden, "not_admitted")
     );
-    let guessed = home.says_hello(&bob, ORIGIN, invited("no such code"));
+    let guessed = home.brings(&bob, ORIGIN, invited("no such code"));
     assert_eq!(why_not(guessed.await), alone);
     // Nor by a key that is not the one the device named, however it signs.
     let devices = home.sanctum.devices();
@@ -1710,10 +1780,7 @@ async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
     not_let_in(&why_not(devices.answer(asking, &forged).await));
 
     // An invitation lets its device in with whoever it is for, once.
-    let greeted = home.says_hello(&bob, ORIGIN, invited(&code)).await.unwrap();
-    let Greeted::LetIn(let_in) = greeted else {
-        panic!("he begins here")
-    };
+    let let_in = home.brings(&bob, ORIGIN, invited(&code)).await.unwrap();
     let bobs = device_of(&let_in);
     assert_ne!(person_of(&bobs), person_of(&admin));
     let mine = home.listed(&bobs).await;
@@ -1735,11 +1802,7 @@ async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
     super::door::lets_back(&home, &admin, &bob).await;
     not_let_in(&why_not(home.connects(&bob, ORIGIN, &certificate).await));
     // He lets it back in himself.
-    let told = home.waits(&bob).await.message;
-    assert!(
-        told.starts_with("This device is no longer let in here."),
-        "{told}"
-    );
+    assert_eq!(home.waits(&bob).await.message, NO_LONGER);
     drop(home.lets_device_in(&bob).await);
 }
 
@@ -1747,43 +1810,37 @@ async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
 async fn a_depleted_home_still_ends_a_session_and_a_device() {
     let home = home_of_both();
     let me = home.alice().await;
-    let (alice, bob) = (alice(), bob_and_device());
+    let (alice, bob) = (alice(), bob());
     let bob_here = home.bob_comes(&me).await;
     let let_in = home.lets_device_in(&alice).await;
     let device = device_of(&let_in);
     let unlocked = home.unlocks(&device, &alice).await;
     let begun = home.begins(&device).await;
-    let mut waits = home.waits(&bob).await;
     home.depletes();
 
-    // It takes nobody on.
-    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
-    let refused = why_not(home.confirms(&waits, &bob).await);
-    assert_eq!(refused.reason.as_str(), "storage_depleted");
+    // It lets in a device of somebody it knows, and has one open its session: by that
+    // they may come to take away what fills it.
+    drop(home.lets_device_in(&bob).await);
     let proof = proof_args(&alice.device_proves(&begun));
-    assert_eq!(why(home.unlock(&device, proof).await), no_room);
+    drop(answer(home.unlock(&device, proof).await));
+    let anew = home.unlocks(&device, &alice).await;
+    let sessions = home.listed(&anew.caller).await["sessions"].clone();
+    assert_eq!(sessions.as_array().map(Vec::len), Some(3));
     // A device that is let in is there still, and so is what it unlocked.
     let devices = home.sanctum.devices();
     assert!(devices.refresh(&let_in.caller).await.is_ok());
     let client = certificate_of(&let_in).terms().client_id.clone();
     assert!(home.renews(&alice, ORIGIN, &client).await.is_ok());
 
-    // A device that waits is refused there: that only takes away.
-    let stands = devices.settled(&mut waits).await;
-    assert!(matches!(stands, Ok(Settled::Waits)));
-    let refused = answer(home.refuses_device(&bob_here, &bob).await);
-    assert_eq!(
-        refused,
-        json!({ "refused": { "device": bob.device_kid() } })
-    );
-    let stands = devices.settled(&mut waits).await;
-    assert!(matches!(stands, Ok(Settled::Refused)));
+    home.removes_device(&bob_here, &bob).await;
     answer(home.lock(&device, &unlocked.lock).await);
-    assert!(!home.acts(&unlocked.caller).await);
+    assert!(home.finds(&unlocked.token).await.is_err() && home.finds(&anew.token).await.is_ok());
     home.removes_device(&me, &alice).await;
-    assert!(!home.acts(&device).await);
-    answer(home.ends_session(&me, me.session().unwrap().id()).await);
-    assert!(!home.acts(&me).await);
+    assert!(home.finds(&anew.token).await.is_err());
+    assert!(let_in.caller.device().unwrap().revoked().is_cancelled());
+    let own = me.session().unwrap();
+    answer(home.ends_session(&me, own.id()).await);
+    assert!(own.revoked().is_cancelled());
 }
 
 /// A call that a home with no room left refuses holds no key of its
@@ -1822,19 +1879,22 @@ async fn a_call_refused_for_want_of_room_is_done_by_the_same_call_once_there_is_
 /// What a person signed where the home had no room is good once it has some, for
 /// as long as it was: the home took nothing on for it.
 #[tokio::test]
-async fn a_device_refused_for_want_of_room_is_let_in_by_the_same_signature() {
-    let home = home();
-    home.alice().await;
-    let alice = alice();
+async fn somebody_new_refused_for_want_of_room_is_let_in_by_the_same_signature() {
+    let home = home_of_both();
+    let me = home.alice().await;
+    let code = Secret::new(home.invites_bob(&me).await);
+    let bob = bob();
     let devices = home.sanctum.devices();
-    let mut waits = home.waits(&alice).await;
-    let signed = alice.passkey_answers(&devices.asked(&waits).await.unwrap());
+    let brought = Some(Admission::Invitation(code));
+    let Ok(Greeted::Waits(waits)) = home.says_hello(&bob, ORIGIN, brought).await else {
+        panic!("he is new here")
+    };
+    let signed = bob.passkey_answers(&devices.asked(&waits, ATTEMPT).await.unwrap());
     home.has_room(false);
-    let refused = why_not(devices.confirmed(&waits, signed.clone()).await);
+    let refused = why_not(devices.confirmed(&waits, &signed).await);
     assert_eq!(refused.reason.as_str(), "storage_depleted");
     home.has_room(true);
-    devices.confirmed(&waits, signed).await.unwrap();
-    home.came_in(&mut waits).await;
+    assert!(devices.confirmed(&waits, &signed).await.is_ok());
 }
 
 #[tokio::test]

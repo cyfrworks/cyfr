@@ -20,8 +20,7 @@ type wireSections struct {
 	AtCardsMs uint64          `json:"at_cards_ms"`
 }
 
-// The ceiling's timeout is the platform's, Prima.Limits.Ceiling's, and
-// reads as a duration.
+// The ceiling's timeout is the platform's, and reads as a duration.
 func TestTheCeilingsTimeoutIsThePlatformsHardCeiling(t *testing.T) {
 	var ceiling struct {
 		Timeout string `json:"timeout"`
@@ -51,10 +50,10 @@ func wireVectors(t *testing.T) wireSections {
 	return s
 }
 
-// Every duration reads to the milliseconds Prima.Limits.parse_duration/1
-// answers, the vector's own number compared as written, or is refused
-// with Prima; one past an int64, which Go does not hold, is the marked
-// difference and refused here.
+// Every duration reads to the milliseconds
+// prima::locus::authority::parse_duration answers, the vector's own number
+// compared as written, or is refused with Prima; one past an int64, which Go
+// does not hold, is the marked difference and refused here.
 func TestEveryDurationReadsAsPrimaReadsIt(t *testing.T) {
 	top := wireVectors(t)
 	if string(top.Version) != "1" {

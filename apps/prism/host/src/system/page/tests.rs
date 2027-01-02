@@ -4,7 +4,6 @@
 use serde_json::{Value as Json, json};
 
 use super::*;
-use crate::signin::How;
 
 fn submit(page: &Page, value: &Json) -> Result<Submit, Unfit> {
     Submit::read(
@@ -49,11 +48,15 @@ fn a_change_of_the_homes() {
             shown: true,
         }],
         account: None,
+        first: false,
         adds: false,
         adding: None,
         offered: None,
         passkey: false,
         confirms: None,
+        computer: None,
+        elsewhere: false,
+        named: false,
     };
     let written = serde_json::to_value(&page).unwrap();
     assert_eq!(
@@ -91,36 +94,88 @@ fn a_change_of_the_homes() {
     );
 }
 
+/// A computer that knows nobody asks for a home first, and whoever has none yet signs
+/// in without one. Who came through a browser says whether that is theirs, or stops.
+#[test]
+fn a_page_of_somebody_who_is_not_known_here_offers_what_they_can_do() {
+    const HOME: &str = "https://alice.example";
+    let page = |first, computer| Page::Homes {
+        homes: Vec::new(),
+        account: None,
+        first,
+        adds: false,
+        adding: None,
+        offered: None,
+        passkey: false,
+        confirms: None,
+        computer,
+        elsewhere: false,
+        named: false,
+    };
+    let computer = || {
+        Some(Box::new(Computer {
+            account: AccountFace {
+                id: "per_1".to_owned(),
+                name: Some("alice".to_owned()),
+            },
+            accounts: "account.example".into(),
+            home: HOME.to_owned(),
+            name: "Alice".to_owned(),
+            origin: HOME.to_owned(),
+            by_link: false,
+            code: "1234-5678".to_owned(),
+        }))
+    };
+    let add = json!({"add": {"address": HOME}});
+    let acts = [
+        json!({"sign_in": {}}),
+        add,
+        json!({"add_computer": {}}),
+        json!({"stop": {}}),
+        json!({"sign_out": {}}),
+    ];
+    for (page, offers) in [
+        (page(true, None), &["sign_in", "add"][..]),
+        (
+            page(true, computer()),
+            &["sign_in", "add", "add_computer", "stop"],
+        ),
+        (page(false, None), &["add"]),
+    ] {
+        for act in &acts {
+            let name = act.as_object().unwrap().keys().next().unwrap();
+            let taken = submit(&page, &json!({"page": "homes", "act": act}));
+            let is_offered = offers.contains(&name.as_str());
+            assert_eq!(taken.is_ok(), is_offered, "{page:?}: {act}");
+        }
+    }
+}
+
 #[test]
 fn a_step_of_a_sign_in_is_one_its_page_offers() {
-    let start = |passkey, taken: Option<TakenFace>| SignInPage::Start {
+    let start = |passkey| SignInPage::Start {
         accounts: "account.example".into(),
         passkey,
-        taken,
-        others: false,
+        first: false,
         offered: false,
         left: None,
+        yours: None,
     };
-    let taken = TakenFace::from(Taken {
-        how: How::Removed,
-        at: 9,
-    });
     let failed = |why: &str, passkey| SignInPage::Failed {
         why: why.into(),
         passkey,
         others: false,
+        yours: None,
     };
     let asks = SignInPage::Passkey {
         accounts: "account.example".into(),
-        touch: "first",
     };
     let waiting = SignInPage::Waiting {
         accounts: "account.example".into(),
-        instead: true,
     };
-    let back = |waits: Option<&str>| SignInPage::SigningIn {
+    let back = |held_up| SignInPage::SigningIn {
         accounts: "account.example".into(),
-        waits: waits.map(str::to_owned),
+        held_up,
     };
     let acts = [
         json!({"start": {}}),
@@ -129,17 +184,15 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         json!({"cancel": {}}),
     ];
     for (step, offers) in [
-        (start(false, None), &["start"][..]),
-        (start(true, None), &["start", "browse"]),
-        (start(false, Some(taken.clone())), &["start", "remove"]),
-        (start(true, Some(taken)), &["start", "browse", "remove"]),
+        (start(false), &["start"][..]),
+        (start(true), &["start", "browse"]),
         (failed("expired", false), &["start"]),
         (failed("expired", true), &["start", "browse"]),
         (failed(KEY_UNOPENED, false), &["start", "remove"]),
         (asks, &["browse", "cancel"]),
         (waiting, &["cancel"]),
-        (back(None), &["cancel"]),
-        (back(Some("untaken")), &["cancel"]),
+        (back(false), &["cancel"]),
+        (back(true), &["cancel"]),
     ] {
         let page = Page::SignIn(step.clone());
         for act in &acts {
@@ -152,7 +205,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
             );
         }
     }
-    let written = serde_json::to_value(Page::SignIn(start(false, None))).unwrap();
+    let written = serde_json::to_value(Page::SignIn(start(false))).unwrap();
     assert_eq!(
         written,
         json!({"page": "sign_in", "step": "start", "accounts": "account.example"})
@@ -172,4 +225,11 @@ fn a_form_and_what_is_at_work_send_nothing() {
             assert_eq!(submit(&page, &sent).err(), Some(Unfit("page")), "{sent}");
         }
     }
+}
+
+#[test]
+fn a_link_that_is_added_is_in_no_log() {
+    let address = Text("https://bob.example/invite#K7Q2MXW9D".to_owned());
+    let adds = HomesAct::Add { address };
+    assert!(!format!("{adds:?}").contains("K7Q2MXW9D"));
 }

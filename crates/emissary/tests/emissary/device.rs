@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A device's own channel (`contracts/vectors/device.json`): how one is let
-//! in, what it asks as its person, how it unlocks the browser beside it,
+//! in, what it asks as its person, how it unlocks a session,
 //! and how its channel ends.
 
 use std::sync::LazyLock;
@@ -15,7 +15,7 @@ use prima::device::whose::{Answer, Question};
 use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent, Ways, retry_after_s};
 use prima::digest::Digest;
 use prima::identity::grammar::Home as Address;
-use prima::identity::sign_in::Request;
+use prima::identity::sign_in::{Purpose, Request};
 use prima::json::{self, Members};
 use prima::link::PeerKey;
 use prima::secret::Secret;
@@ -26,8 +26,7 @@ use sanctum::{ANSWERS_WITHIN, Moved};
 use serde_json::{Value, json};
 
 use crate::support::{
-    ACCOUNTS, Ask, Heard, House, Kernel, ORIGIN, Reply, THREAD, WITHIN, bob_and_device, of_asset,
-    peer, piece,
+    ACCOUNTS, Ask, Heard, House, Kernel, ORIGIN, Reply, THREAD, WITHIN, of_asset, peer, piece,
 };
 
 /// A device at the other end of its channel.
@@ -179,6 +178,13 @@ impl Device {
         self.says(FromDevice::SignInAnswer(Box::new(answer))).await;
     }
 
+    /// The same, and its person signs there that it is let in, with what it brings.
+    async fn comes_in(&mut self, admission: Option<Admission>) {
+        self.signs_in(admission).await;
+        self.waits().await;
+        self.confirmed().await;
+    }
+
     /// What it is told that it waits for.
     async fn waits(&mut self) -> String {
         match self.hears().await {
@@ -189,11 +195,13 @@ impl Device {
 
     /// What its person is to sign, that it is let in.
     async fn asks_to_be_let_in(&mut self) -> Request {
-        self.says(FromDevice::LetIn).await;
-        match self.hears().await {
-            FromHome::LetInRequest(request) => *request,
-            _ => panic!("it is told what they sign"),
-        }
+        let attempt = [7; 32];
+        self.says(FromDevice::LetIn { attempt }).await;
+        let FromHome::LetInRequest(request) = self.hears().await else {
+            panic!("it is told what they sign")
+        };
+        assert!(matches!(&request.purpose, Purpose::LetIn { attempt: of, .. } if *of == attempt));
+        *request
     }
 
     /// Its person signs that, with their passkey.
@@ -259,7 +267,7 @@ impl Device {
         }
     }
 
-    /// The ticket that unlocks the browser beside it.
+    /// The ticket that unlocks a session.
     async fn ticket(&mut self) -> String {
         let begun = self.calls("int_1", "session.unlock", json!({})).await;
         let begun = begun.unwrap();
@@ -272,13 +280,13 @@ impl Device {
     }
 }
 
-/// Where a device's browser is unlocked, as every device's shell reads it
+/// Where a device's session is unlocked, as every device's app reads it
 /// (`contracts/vectors/device_unlock.json`).
 fn unlock_at() -> &'static Value {
     &vectors("device_unlock").section("exchange")["http"]["unlock_complete"]
 }
 
-/// What a device's browser posts to be unlocked.
+/// What a device's app posts for its session.
 fn completes(ticket: &str) -> Ask {
     Ask::verb("POST", text(&unlock_at()["post"]))
         .header("content-type", "application/x-www-form-urlencoded")
@@ -308,11 +316,11 @@ impl House {
 }
 
 #[tokio::test]
-async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
+async fn a_first_device_sets_the_home_up_and_unlocks_a_session() {
     let house = House::new();
     let token = house.sanctum.mint_setup_token().await.unwrap();
     let mut device = Device::opens(&house, alice()).await;
-    device.signs_in(Some(Admission::Setup(token))).await;
+    device.comes_in(Some(Admission::Setup(token))).await;
     let (client, certificate) = device.admitted().await;
     assert_eq!(certificate.terms().client_id, client);
     assert_eq!(certificate.terms().audience.as_str(), ORIGIN);
@@ -331,14 +339,11 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
     assert!(login.text().contains(&named), "{}", login.text());
 
     let ticket = device.ticket().await;
-    // A form holds the fields the vectors name, and no other.
-    let fields: Vec<&str> = unlock_at()["form"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(text)
-        .collect();
-    assert_eq!(fields, prima::device::unlock::COMPLETE_FORM);
+    // A form holds the field the vectors name, and no other.
+    assert_eq!(
+        text(&unlock_at()["form"]),
+        prima::device::unlock::COMPLETE_FIELD
+    );
     for (unread, why) in [
         (
             Ask::post(text(&unlock_at()["post"]), &json!({ "ticket": ticket })),
@@ -358,8 +363,13 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
     }
     let unlocked = house.page(completes(&ticket)).await;
     assert_eq!((unlocked.status, unlocked.json()), (200, json!({})));
-    let cookie = unlocked.header("set-cookie").unwrap();
-    let cookie = cookie.split(';').next().unwrap().to_owned();
+    // It goes on while its device is there, so its cookie says no time of its own.
+    let (cookie, rest) = unlocked
+        .header("set-cookie")
+        .and_then(|it| it.split_once(';'))
+        .unwrap();
+    assert_eq!(rest, " HttpOnly; SameSite=Strict; Path=/");
+    let cookie = cookie.to_owned();
     assert!(house.lets(&cookie).await);
     // A ticket is good once.
     let again = house.page(completes(&ticket)).await;
@@ -372,7 +382,7 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
 }
 
 #[tokio::test]
-async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_sign_there() {
+async fn a_device_waits_on_its_channel_until_its_person_signs_there() {
     let house = House::new();
     let cookie = house.alice().await;
     let mut device = Device::opens(&house, alice()).await;
@@ -438,29 +448,118 @@ async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_sign
     }
 }
 
-/// The same through the link, where the invitation that let it knock is used up by
-/// somebody else meanwhile: it is no stranger by then.
+/// Through the link it waits for as long as the door is open and no longer: nobody has
+/// shown whose it is.
 #[tokio::test]
-async fn a_device_that_waits_through_the_link_waits_on_once_nobody_new_may_come() {
+async fn a_device_that_waits_through_the_link_goes_as_nobody_new_may_come() {
     let house = House::new();
     let cookie = house.alice().await;
     let code = house.invites(&cookie).await;
     let mut device = Device::opens_through(&house, alice(), peer(2)).await;
     device.signs_in(None).await;
     device.waits().await;
-    house.joins_by(&code, &carol()).await;
     device.socket.hears_nothing().await;
-    device.confirmed().await;
+    house.joins_by(&code, &carol()).await;
+    assert_eq!(device.closes().await, Close::TryAgain.code());
+
+    // By one that is open she lets it in, and the installation is hers.
+    house.invites(&cookie).await;
+    let mut device = Device::opens_through(&house, alice(), peer(2)).await;
+    device.comes_in(None).await;
+    device.admitted().await;
+    let reach = house.sanctum.link().reach(&peer(2)).await.unwrap();
+    assert!(matches!(reach, sanctum::Reach::Standing(_)));
+}
+
+/// Somebody new who takes longer with their passkey than a stranger may stay is told
+/// to come again, and not that they are let in no more: so their app brings the
+/// invitation again, and what they signed lets them in by that.
+#[tokio::test]
+async fn whoever_is_longer_at_their_passkey_comes_again_with_their_invitation() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let code = house.invites(&cookie).await;
+    let brings = || Some(Admission::Invitation(Secret::new(code.clone())));
+    let port = std::num::NonZeroU16::new(4000).unwrap();
+    let link = house.sanctum.link().channel_open(port, "tc1").await;
+    let link = link.unwrap().unwrap();
+    let report = || vec![(peer(2), prima::link::Path::Relay)];
+
+    let mut device = Device::opens_through(&house, bob(), peer(2)).await;
+    device.signs_in(brings()).await;
+    device.waits().await;
+    let asked = device.asks_to_be_let_in().await;
+    link.reconcile(report()).await;
+    house.clock.advance_ms(30_000);
+    link.reconcile(report()).await;
+    assert_eq!(device.closes().await, Close::TryAgain.code());
+
+    let mut device = Device::opens_through(&house, bob(), peer(2)).await;
+    device.signs_in(brings()).await;
+    device.waits().await;
+    let answer = Box::new(bob().passkey_answers(&asked));
+    device.says(FromDevice::LetInAnswer(answer)).await;
     device.admitted().await;
 }
 
-/// A device that waits says two things and nothing else. Its person may refuse it
-/// meanwhile from elsewhere: it is told that, and waits on. What was signed on one
+/// A device proves its key by itself, and nobody is asked for anything by then: it has a
+/// minute for that, as any that nobody knows, and holds a stranger's place for no longer.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_does_not_prove_its_key_is_let_go_after_a_minute() {
+    let house = House::new();
+    house.alice().await;
+    let mut device = Device::opens(&house, alice()).await;
+    let hello = alice().device_hello("Laptop", None);
+    device.says(FromDevice::Hello(Box::new(hello))).await;
+    assert!(matches!(device.hears().await, FromHome::SignInRequest(_)));
+    tokio::time::sleep(std::time::Duration::from_secs(59)).await;
+    device.socket.hears_nothing().await;
+    assert_eq!(device.closes().await, Close::Unproven.code());
+}
+
+/// What a home has to say as it lets a device in it finds before anything comes of the
+/// device's answer: where its teller does not say which home it is, nobody is asked for
+/// their passkey, and no connection is left that nobody has.
+#[tokio::test]
+async fn a_home_that_cannot_say_which_it_is_lets_no_device_come_further() {
+    let house = House::new();
+    house.alice().await;
+    let away = prima::Reason::new("teller_away");
+    let away = prima::Refusal::new(Class::Unavailable, away, "Try again later.");
+    house.custody.vouches_by(move |_| Err(away.clone()));
+    let mut device = Device::opens(&house, alice()).await;
+    device.signs_in(None).await;
+    let FromHome::Refused { class, .. } = device.hears().await else {
+        panic!("it is told to come again")
+    };
+    assert_eq!(class, Class::Unavailable);
+    assert_eq!(device.closes().await, Close::TryAgain.code());
+}
+
+/// Whoever comes to set a home up by the private link says hello and nothing else: what
+/// is asked under a certificate is not looked up there, and counts for nobody's tries.
+#[tokio::test]
+async fn by_an_installation_that_is_not_listed_a_device_says_hello_alone() {
+    let house = House::new();
+    house.sanctum.mint_setup_token().await.unwrap();
+    for _ in 0..40 {
+        let mut device = Device::opens_through(&house, alice(), peer(1)).await;
+        let renew = FromDevice::Renew {
+            client_id: client_of(&alice()),
+            certificate: None,
+            reads: READS,
+        };
+        device.says(renew).await;
+        assert_eq!(device.closes().await, Close::Unproven.code());
+    }
+}
+
+/// A device that waits says two things and nothing else. What was signed on one
 /// channel lets it in on the next, and an answer to what it asked before does not.
 #[tokio::test]
-async fn a_device_that_waits_is_told_as_it_is_refused_and_is_let_in_by_the_last_it_asked() {
+async fn a_device_that_waits_is_let_in_on_any_channel_by_the_last_it_asked() {
     let house = House::new();
-    let cookie = house.alice().await;
+    house.alice().await;
     let renew = FromDevice::Renew {
         client_id: client_of(&alice()),
         certificate: None,
@@ -476,13 +575,8 @@ async fn a_device_that_waits_is_told_as_it_is_refused_and_is_let_in_by_the_last_
 
     let mut device = Device::opens(&house, alice()).await;
     device.signs_in(None).await;
-    device.waits().await;
-    let first = device.asks_to_be_let_in().await;
-    let refuse = json!({ "device": alice().device_kid() });
-    let refused = house.calls(&cookie, "pairing.refuse", &refuse).await;
-    assert_eq!(refused.status, 200, "{refused:?}");
     let told = device.waits().await;
-    assert!(told.starts_with("This device was removed here"));
+    let first = device.asks_to_be_let_in().await;
     let last = device.asks_to_be_let_in().await;
     assert_ne!(first.challenge, last.challenge);
     drop(device);
@@ -504,6 +598,41 @@ async fn a_device_that_waits_is_told_as_it_is_refused_and_is_let_in_by_the_last_
     }
 }
 
+/// An app that is too old for the home is told so, whatever else its channel's first
+/// message says and whether it is known here or comes to join: told anything else it
+/// would come again and again.
+#[tokio::test]
+async fn an_app_that_is_too_old_hears_that_before_anything_else() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    house.invites(&cookie).await;
+    let openings = vectors("device").section("openings").as_array().unwrap();
+    for (peers, opening) in (2..).zip(openings) {
+        let here = Device::opens(&house, bob()).await;
+        let joins = Device::opens_through(&house, bob(), peer(peers)).await;
+        for mut device in [here, joins] {
+            device.socket.says(&opening["message"]).await;
+            let name = &opening["name"];
+            let close = match (
+                opening.get("close"),
+                text(opening.get("opens").unwrap_or(name)),
+            ) {
+                (Some(close), _) => Close::ALL.into_iter().find(|it| it.name() == text(close)),
+                (None, "hello") => None,
+                // By no certificate does anybody connect whom the home does not know.
+                (None, _) => Some(Close::Unproven),
+            };
+            match close {
+                Some(close) => assert_eq!(device.closes().await, close.code(), "{name}"),
+                None => assert!(
+                    matches!(device.hears().await, FromHome::SignInRequest(_)),
+                    "{name}"
+                ),
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     let house = House::new();
@@ -519,9 +648,10 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
         assert_eq!(close.code(), code(close.name()));
     }
 
-    // Someone the home does not let in is told why, and the channel closes.
-    let mut stranger = Device::opens(&house, bob_and_device()).await;
-    stranger.signs_in(None).await;
+    // Someone the home does not let in is told why once they have shown who they
+    // are, and the channel closes.
+    let mut stranger = Device::opens(&house, bob()).await;
+    stranger.comes_in(None).await;
     let FromHome::Refused { class, .. } = stranger.hears().await else {
         panic!("it is refused")
     };
@@ -543,7 +673,7 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     let FromHome::SignInRequest(request) = forged.hears().await else {
         panic!("it is asked to sign in")
     };
-    let answer = bob_and_device().device_answers(&request, None);
+    let answer = bob().device_answers(&request, None);
     forged
         .says(FromDevice::SignInAnswer(Box::new(answer)))
         .await;
@@ -577,7 +707,7 @@ async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it
     let house = House::new();
     let token = house.sanctum.mint_setup_token().await.unwrap();
     let mut device = Device::opens_behind(&house, alice(), "https").await;
-    device.signs_in(Some(Admission::Setup(token))).await;
+    device.comes_in(Some(Admission::Setup(token))).await;
     let (client, certificate) = device.admitted().await;
     device.connects(&client, &certificate).await;
     let mut unsigned = house.emissary.unsigned();
@@ -624,7 +754,7 @@ async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it
 /// certificate it was just issued, its proof, what it can do, and a call.
 /// What the home calls it is answered.
 async fn comes_first(device: &mut Device, admission: Admission) -> Id {
-    device.signs_in(Some(admission)).await;
+    device.comes_in(Some(admission)).await;
     let (client, certificate) = device.admitted().await;
     let FromHome::Standing(standing) = device.connects(&client, &certificate).await else {
         panic!("it is told how it stands")
@@ -669,9 +799,9 @@ async fn a_first_device_connects_on_the_channel_that_let_it_in() {
         })
         .await;
     assert_eq!(early.closes().await, Close::Unproven.code());
-    let mut device = Device::opens_through(&house, bob_and_device(), by).await;
+    let mut device = Device::opens_through(&house, bob(), by).await;
     let his = comes_first(&mut device, Admission::Invitation(code)).await;
-    assert_eq!(his, client_of(&bob_and_device()));
+    assert_eq!(his, client_of(&bob()));
     // The installation is his from then on.
     let reach = house.sanctum.link().reach(&by).await.unwrap();
     assert!(matches!(reach, sanctum::Reach::Standing(_)));
@@ -679,7 +809,7 @@ async fn a_first_device_connects_on_the_channel_that_let_it_in() {
 
 /// What the home calls a device is of that device's key. Whoever comes by
 /// that name with another key is asked for the first one and gets no further;
-/// by a hello the home knows them as another device of the same person.
+/// by a hello they are another device.
 #[tokio::test]
 async fn a_device_with_a_new_key_is_a_new_device_whatever_it_was_called() {
     let house = House::new();
@@ -693,9 +823,7 @@ async fn a_device_with_a_new_key_is_a_new_device_whatever_it_was_called() {
     device.signs_in(None).await;
     let before = lets_in(&mut device).await;
 
-    // Its account lists both, as after its person signed in there anew.
-    let anew = alice().at_device(2).with_its_device("alice-recovery");
-    house.directory.serve(&anew.identifier, anew.log.clone());
+    let anew = alice().at_device(2);
     let mut device = Device::opens(&house, anew.clone()).await;
     let renew = FromDevice::Renew {
         client_id: before.clone(),
@@ -722,7 +850,7 @@ async fn a_device_is_answered_while_it_has_yet_to_prove_its_key_again() {
     let house = House::new();
     let token = house.sanctum.mint_setup_token().await.unwrap();
     let mut device = Device::opens(&house, alice()).await;
-    device.signs_in(Some(Admission::Setup(token))).await;
+    device.comes_in(Some(Admission::Setup(token))).await;
     let (client, _) = device.admitted().await;
     let ticket = device.ticket().await;
     let unlocked = house.page(completes(&ticket)).await;
@@ -781,7 +909,7 @@ async fn a_channel_that_is_cut_as_its_device_is_let_in_keeps_nothing_unlocked() 
     let house = House::new();
     let token = house.sanctum.mint_setup_token().await.unwrap();
     let mut device = Device::opens(&house, alice()).await;
-    device.signs_in(Some(Admission::Setup(token))).await;
+    device.comes_in(Some(Admission::Setup(token))).await;
     let (client, certificate) = device.admitted().await;
     let ticket = device.ticket().await;
     let unlocked = house.page(completes(&ticket)).await;
@@ -823,18 +951,16 @@ async fn a_channel_that_is_cut_as_its_device_is_let_in_keeps_nothing_unlocked() 
 async fn a_stranger_tries_only_so_often_to_be_let_in_as_a_device_or_by_a_ticket() {
     let house = House::new();
     house.alice().await;
-    // Nobody the home lets in: each hello is answered, and refused.
-    for _ in 0..30 {
-        let mut stranger = Device::opens(&house, bob_and_device()).await;
-        stranger.signs_in(None).await;
-        let FromHome::Refused { class, .. } = stranger.hears().await else {
-            panic!("it is refused")
-        };
-        assert_eq!(class, prima::Class::Forbidden);
-    }
-    // One more is told to come later, before its account is asked for.
+    // Nobody the home lets in: each proves the key it has, and waits. Nobody's
+    // account is asked for.
     house.directory.asked();
-    let mut stranger = Device::opens(&house, bob_and_device()).await;
+    for number in 0..30 {
+        let mut stranger = Device::opens(&house, bob().at_device(number)).await;
+        stranger.signs_in(None).await;
+        stranger.waits().await;
+    }
+    // One more is told to come later, whatever key it comes with.
+    let mut stranger = Device::opens(&house, bob()).await;
     stranger.signs_in(None).await;
     let FromHome::Refused { class, .. } = stranger.hears().await else {
         panic!("it is refused")
@@ -1023,12 +1149,12 @@ async fn a_device_that_locks_ends_the_sync_it_unlocked_and_no_other() {
     beside.hears_nothing().await;
 }
 
-/// A device that set the home up over its channel, with the browser beside
-/// it unlocked: what the home calls it, and the cookie the browser keeps.
+/// A device that set the home up over its channel, with a session unlocked:
+/// what the home calls the device, and the session's cookie.
 async fn set_up(house: &House) -> (Device, Id, String) {
     let token = house.sanctum.mint_setup_token().await.unwrap();
     let mut device = Device::opens(house, alice()).await;
-    device.signs_in(Some(Admission::Setup(token))).await;
+    device.comes_in(Some(Admission::Setup(token))).await;
     let (client, _) = device.admitted().await;
     let ticket = device.ticket().await;
     let unlocked = house.page(completes(&ticket)).await;
@@ -1044,7 +1170,7 @@ async fn a_device_reaches_a_home_behind_a_proxy_at_the_address_the_proxy_serves(
     // The proxy says the scheme it serves the home under, and the device is
     // asked to sign for the home at that address: its own.
     let mut device = Device::opens_behind(&house, alice(), "https").await;
-    device.signs_in(Some(Admission::Setup(token))).await;
+    device.comes_in(Some(Admission::Setup(token))).await;
     let (client, certificate) = device.admitted().await;
     assert_eq!(certificate.terms().audience.as_str(), BEHIND);
     let FromHome::Standing(_) = device.connects(&client, &certificate).await else {
@@ -1153,16 +1279,16 @@ async fn strangers_where_a_device_is_keep_it_from_nothing_it_has() {
     // Whoever else is where it is says hello as often as anyone may there.
     let mut told_later = false;
     for _ in 0..30 {
-        let mut stranger = Device::opens(&house, bob_and_device()).await;
+        let mut stranger = Device::opens(&house, bob()).await;
         stranger.signs_in(None).await;
-        let FromHome::Refused { class, .. } = stranger.hears().await else {
-            panic!("it is refused")
+        told_later |= match stranger.hears().await {
+            FromHome::Refused { class, .. } => class == prima::Class::RateLimited,
+            _ => false,
         };
-        told_later |= class == prima::Class::RateLimited;
     }
     assert!(told_later);
     // The next is told when to come again, as a device reads it.
-    let mut stranger = Device::opens(&house, bob_and_device()).await;
+    let mut stranger = Device::opens(&house, bob()).await;
     stranger.signs_in(None).await;
     assert!(matches!(stranger.hears().await, FromHome::Refused { .. }));
     assert_eq!(stranger.closes().await, Close::TryAgain.code());
@@ -1184,7 +1310,7 @@ async fn strangers_where_a_device_is_keep_it_from_nothing_it_has() {
     // As another device it proves nothing here.
     device
         .says(FromDevice::Renew {
-            client_id: client_of(&bob_and_device()),
+            client_id: client_of(&bob()),
             certificate: None,
             reads: READS,
         })
@@ -1288,7 +1414,7 @@ async fn a_device_that_reads_nothing_is_let_go_as_its_right_ends() {
         let house = House::new();
         let token = house.sanctum.mint_setup_token().await.unwrap();
         let mut device = Device::opens(&house, alice()).await;
-        device.signs_in(Some(Admission::Setup(token))).await;
+        device.comes_in(Some(Admission::Setup(token))).await;
         let (_, certificate) = device.admitted().await;
         let cookie = house.alice().await;
         let person = house.person(&cookie).await;
@@ -1396,10 +1522,14 @@ async fn of_two_channels_of_a_device_the_one_that_began_later_counts() {
         device.admitted().await;
     }
 
+    // By which installation it comes the later one says.
     let mut by_link = Device::opens_through(&house, alice(), peer(2)).await;
     let mut at_address = Device::opens(&house, alice()).await;
     at_address.signs_in(None).await;
-    at_address.admitted().await;
+    let (client, certificate) = at_address.admitted().await;
+    at_address.connects(&client, &certificate).await;
+    at_address.says(FromDevice::Tunnel(peer(1))).await;
+    assert!(matches!(at_address.hears().await, FromHome::Listed(true)));
     by_link.signs_in(None).await;
     let FromHome::Refused { class, .. } = by_link.hears().await else {
         panic!("it has come again since")

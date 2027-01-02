@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package macenvelope is Prima.MacEnvelope in Go: the construction two
-// parties sharing a 32-byte root secret use to sign messages and seal
-// values to each other, which package workerauth and the pool wire
-// (package locuspool) are built on. Prima's module is the one definition;
-// the vector files under contracts/vectors hold this package to it.
+// Package macenvelope is the construction two parties sharing a 32-byte root
+// secret use to sign messages and seal values to each other, which package
+// workerauth and the pool wire (package locuspool) are built on. The home's
+// end is prima::mac and prima::seal; the vector files under contracts/vectors
+// hold both to one construction.
 //
 //   - A key is HMAC-SHA256 of the root over a label (Derive); a key
 //     derived over field values too is CYFR's, which holds the root.
@@ -189,9 +189,9 @@ func Derive(key Key, label string) Key {
 }
 
 // DeriveFields is the key HMAC-SHA256 of key over label and the message's
-// fields derives, the label and each field's value one per line
-// (Prima.MacEnvelope.derive/4), or the InvalidField of a field that holds
-// no value of its type; from the zero Key, the zero Key.
+// fields derives, the label and each field's value one per line, or the
+// InvalidField of a field that holds no value of its type; from the zero Key,
+// the zero Key.
 func DeriveFields(key Key, label string, fields []Field, m Message) (Key, error) {
 	text, err := Lines(label, fields, m)
 	if err != nil {
@@ -618,10 +618,9 @@ func Open(key Key, label string, fields []Field, m Message, sealed string) ([]by
 // EncodeURL is unpadded base64url.
 func EncodeURL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// DecodeURL reads base64url as Elixir's Base.url_decode64/2 with padding
-// false does: without padding or with exactly the padding it would carry,
-// bits past the last byte ignored, and nothing outside the alphabet, line
-// breaks included (encoding/base64 would skip them).
+// DecodeURL reads base64url without padding or with exactly the padding it
+// would carry, bits past the last byte ignored, and nothing outside the
+// alphabet, line breaks included (encoding/base64 would skip them).
 func DecodeURL(text string) ([]byte, bool) {
 	if strings.ContainsAny(text, "\r\n") {
 		return nil, false
@@ -636,9 +635,8 @@ func DecodeURL(text string) ([]byte, bool) {
 	return b, err == nil
 }
 
-// DecodeStd reads standard base64 as Elixir's Base.decode64/1 does: its
-// padding required, bits past the last byte ignored, nothing outside the
-// alphabet.
+// DecodeStd reads standard base64, its padding required, bits past the last
+// byte ignored, nothing outside the alphabet.
 func DecodeStd(text string) ([]byte, bool) {
 	if strings.ContainsAny(text, "\r\n") {
 		return nil, false

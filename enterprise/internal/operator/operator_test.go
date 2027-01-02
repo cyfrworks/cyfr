@@ -126,12 +126,12 @@ func (n *node) Remove(_ context.Context, id string, last bool) (string, error) {
 }
 func (n *node) Stop(context.Context) error { return n.do("stop", "") }
 
-func (n *node) List() ([]homes.Listed, error) {
+func (n *node) List() []homes.Listed {
 	due := int64(1798761600000)
 	return []homes.Listed{
 		{ID: one, Host: "home.example", State: store.Open, NextWake: &due, Bytes: 5 << 30},
 		{ID: two, Host: "refuses.example", State: store.Closed, Reported: true, Bytes: 4096},
-	}, nil
+	}
 }
 
 // Bar holds every home it is asked for but the second, each by itself.
@@ -810,7 +810,7 @@ func TestANodeSaysHowItStands(t *testing.T) {
 		t.Errorf("it printed\n%s", out)
 	}
 	// Whoever has the node stop is told whether one was there to.
-	if out := Idle(Command{Do: "node stop"}, "/srv/hostd.db", nil, nil).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
+	if out := Idle(Command{Do: "node stop"}, "/srv/hostd.db", nil, nil, nil).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
 		t.Errorf("it printed %q", out)
 	}
 	if out := itself(t, &node{is: &down}, Command{Do: "node stop"}).Out; !strings.HasPrefix(out, "stopped: ") {
@@ -1052,5 +1052,64 @@ func TestAMistakeIsToldInTwoLines(t *testing.T) {
 	}
 	if strings.Contains(Usage, "\n  -") || strings.Contains(Usage, " -root") {
 		t.Errorf("a flag has one dash in\n%s", Usage)
+	}
+}
+
+// A home whose size cannot be had is printed with the others: for a person by the reason in its
+// place, and for a program as none, which is not a home of nothing.
+func TestAHomeThatCannotBeMeasuredIsListed(t *testing.T) {
+	all := []homes.Listed{
+		{ID: one, Host: "damaged.example", State: store.Closed, Unmeasured: errors.New("read home.db:\ninput/output error")},
+		{ID: two, Host: "home.example", State: store.Closed},
+	}
+	if out := list(all, false).Out; !strings.Contains(out, "closed  not to be measured: read home.db: input/output error  -\n") || !strings.Contains(out, "home.example     closed  0 B ") {
+		t.Errorf("it printed\n%s", out)
+	}
+	var read []struct {
+		ID    string
+		Bytes *int64 `json:"disk_bytes"`
+		Why   string `json:"disk_why"`
+	}
+	if err := json.Unmarshal([]byte(list(all, true).Out), &read); err != nil || len(read) != 2 || read[0].Bytes != nil || read[0].Why != "read home.db: input/output error" ||
+		read[1].Bytes == nil || *read[1].Bytes != 0 || read[1].Why != "" {
+		t.Errorf("%+v, %v", read, err)
+	}
+}
+
+// Whose a home is an operator is asked with all that they need to find it out and to answer.
+func TestAnOperatorIsAskedWhoseAHomeIs(t *testing.T) {
+	const one, two, three = "abcdefghijklmnop", "bcdefghijklmnopq", "cdefghijklmnopqr"
+	at := func(id string) string { return "/l/" + id }
+	_, _, err := Settled(Command{Ours: []string{three}}, []string{two, three, one, two}, at, store.Owners{Open: map[string]string{one: "it is removed, and something of it is still here"}}, nil)
+	const asks = `cyfr-hostd: nothing is listed, and nothing is to be deleted or put back yet. There are files of programs, here or in the backup, whose homes may be another node's by now:
+  abcdefghijklmnop  /l/abcdefghijklmnop: it is removed, and something of it is still here
+  bcdefghijklmnopq  /l/bcdefghijklmnopq: hostd.db does not say whose it is
+Look for each id in ` + "`cyfr-hostd home list`" + ` on each of your other nodes, and type this command again with the answer:
+  --theirs ID  where another node lists the home, and not as standby, moving or removed: nothing in the folder changes
+  --ours ID    for every other home: the folder is deleted, and the backup has what comes back
+A comma stands between two ids. If you have no other node, all of them are yours: --ours abcdefghijklmnop,bcdefghijklmnopq
+`
+	if err == nil {
+		t.Fatal("nobody is asked")
+	}
+	if is := Refusal(err); is.Err != asks || is.Out != "" || is.Exit != NotDone {
+		t.Errorf("it is asked by\n%s", is.Err)
+	}
+}
+
+// What is another node's is so by the record and by the answer, whether or not anything of it is
+// there, and an answer against the record is none.
+func TestWhoseAHomeIsIsSoWithNothingOfItThere(t *testing.T) {
+	const own, others, said = "abcdefghijklmnop", "bcdefghijklmnopq", "cdefghijklmnopqr"
+	at := func(id string) string { return "/l/" + id }
+	says := store.Owners{Ours: []string{own}, Theirs: []string{others}}
+	ours, stays, err := Settled(Command{Theirs: []string{said}}, nil, at, says, nil)
+	if err != nil || !slices.Equal(ours, []string{own}) || !slices.Equal(stays, []string{at(others), at(said)}) {
+		t.Errorf("this node's are %q, and it stays at %q, %v", ours, stays, err)
+	}
+	for _, c := range []Command{{Ours: []string{others}}, {Theirs: []string{own}}} {
+		if ours, stays, err := Settled(c, nil, at, says, nil); err == nil || ours != nil || stays != nil {
+			t.Errorf("%+v is heeded: %q, %q", c, ours, stays)
+		}
 	}
 }

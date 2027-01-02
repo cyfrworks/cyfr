@@ -20,9 +20,9 @@ import (
 // copy stays in the history for every later request, so unchanged ones
 // never are: the driver keeps the SHA-256 of what it last handed, one file
 // for each thread, `<codex>/cyfr-instructions/<thread>`, cleared before
-// others are injected, written once Codex took them and removed with the
-// thread (forget.go). A thread id that is no uuid names no file. So a record stands only for what was last handed:
-// one that could not be written is missing, and the next start hands the
+// others are injected and written once Codex took them. A thread id that is no
+// uuid names no file. So a record stands only for what was last handed: one
+// that could not be written is missing, and the next start hands the
 // instructions again. Where it cannot even be cleared nothing is injected,
 // since it would hide the change. Every start
 // still carries the instructions, which a compaction reads, so their

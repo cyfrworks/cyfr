@@ -246,7 +246,8 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     closes();
     void keys();
   }, { class: "link" });
-  const others = el("p", { class: "quiet" }, "Other ways: ", own, " · ", key);
+  const between = el("span", {}, " · ");
+  const others = el("p", { class: "quiet" }, "Other ways: ", own, between, key);
   const back = button("Back to the steps", () => leaves(false));
   const close = button("", () => (at?.isToSignIn ? leaves(true) : closes()));
   const element = el("dialog", { class: "window", "aria-labelledby": "setup-name" }, el("header", {}, name, about), steps, terminal, el("footer", {}, others, back, close));
@@ -298,7 +299,9 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     terminal.hidden = !isAtTerminal;
     others.hidden = isAtTerminal;
     back.hidden = !isAtTerminal || at?.isToSignIn === true;
-    own.disabled = !isThere || doing !== undefined;
+    // Its own terminal is a way once the program is there: before that it would only say that it is not installed.
+    own.hidden = between.hidden = !isThere;
+    own.disabled = doing !== undefined;
     close.disabled = isLeaving;
     close.textContent = isAtTerminal ? "Close" : isDone || isUsed ? "Done" : "Close, finish later";
 

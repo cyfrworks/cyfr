@@ -4,11 +4,10 @@
 //! `device_cert.json`'s certificates.
 
 use crate::digest::Digest;
-use crate::identity::Key;
 use crate::json::Value;
 use crate::testkit::{integer, text, vectors};
 
-use super::{Curve, bytes, home, key, refusal, result, said, value};
+use super::{Curves, bytes, home, key, refusal, result, said, value};
 use crate::device::Signer as _;
 use crate::device::cert::{Certificate, Held, PROTOCOL, Terms};
 
@@ -50,8 +49,8 @@ fn a_certificate_is_the_one_its_home_signed() {
         let json = value(&case["certificate"]);
         let read = Certificate::read(&json).unwrap();
         assert_eq!(read.to_json(), json, "{name}");
-        let public = bytes(&keys["device_1"]["public"]);
-        assert_eq!(read.terms().kid, Key::Device { public }.kid(), "{name}");
+        let public: [u8; 32] = bytes(&keys["device_1"]["public"]);
+        assert_eq!(read.terms().kid, Digest::of(&public), "{name}");
         assert_eq!(
             read.terms().not_before,
             integer(vectors.section("issued_at"))
@@ -85,7 +84,7 @@ fn a_certificate_is_held_to_its_home_head_and_time() {
             tolerance_ms: integer(&opts["skew"]),
         };
         let checked = certificate
-            .verify(&key, &held, &Curve)
+            .verify(&key, &held, &Curves)
             .map(|terms| assert_eq!(terms, certificate.terms()))
             .map_err(|why| (why.name().to_owned(), None));
         assert_eq!(checked, result(case), "{}", case["name"]);

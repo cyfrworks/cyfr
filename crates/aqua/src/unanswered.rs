@@ -79,6 +79,7 @@ fn of(why: &Refusal) -> Unanswered {
         "run_timed_out" => Unanswered::TooLong,
         "entry_not_found" => Unanswered::ReagentMissing,
         "entry_not_active" => Unanswered::ReagentOff,
+        "version_unusable" => Unanswered::ReagentUnusable,
         "program_not_found" | "program_no_brain" => Unanswered::ProgramMissing,
         "program_signed_out" => Unanswered::ProgramSignedOut,
         "program_not_ready" | "program_outdated" | "program_unrunnable" => {

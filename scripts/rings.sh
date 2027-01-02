@@ -25,7 +25,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 image=$(sed -n 's/^PLAYWRIGHT_IMAGE="\(.*\)"$/\1/p' "$root/tests/browser/harness.sh")
 [ -n "$image" ] || { echo 'tests/browser/harness.sh names no Playwright image' >&2; exit 1; }
-name=cyfr-rings-$$ fetched=false
+name=${PROOF_RUN_PREFIX:-}cyfr-rings-$$ fetched=false
 engines=(chromium firefox webkit)
 made=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 cleanup() {

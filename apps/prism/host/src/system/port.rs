@@ -10,6 +10,7 @@
 use std::fmt;
 
 use prima::GateRejection;
+use prima::identity::Identifier;
 use prima::json::{self, Value};
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -17,9 +18,9 @@ use zeroize::Zeroizing;
 use super::card::{Card, Verdict};
 use super::form::Came;
 use super::page::{Fact, Page};
-use crate::bridge::{MAX_ARGS_BYTES, MAX_BESIDE_BYTES, MAX_COPY_CHARS, MAX_MESSAGE_DEPTH};
+use crate::bridge::{MAX_ARGS_BYTES, MAX_BESIDE_BYTES, MAX_MESSAGE_DEPTH, copied};
 use crate::commands::Command;
-use crate::signin::Account;
+use crate::signin::{Account, Called};
 use crate::wire::{Fields, Raw, Text, Unfit, Wiped, text as text_of, written};
 
 /// Which home asks, from the host's own record of it.
@@ -37,6 +38,18 @@ pub struct AccountFace {
     /// The name it holds, where it holds one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+}
+
+impl AccountFace {
+    /// The account of this identifier, as the registry `called` it.
+    pub(crate) fn of(identifier: &Identifier, called: &Called) -> Self {
+        let name = match called {
+            Called::Held(name) => Some(name.clone()),
+            Called::Nothing | Called::Unread => None,
+        };
+        let id = identifier.to_string();
+        Self { id, name }
+    }
 }
 
 impl From<&Account> for AccountFace {
@@ -371,11 +384,7 @@ impl FromSystem {
             "copy" => Self::Copy {
                 token,
                 id: id()?,
-                text: Text(
-                    fields
-                        .need("text", |it| text_of(it, MAX_COPY_CHARS))?
-                        .to_owned(),
-                ),
+                text: fields.need("text", copied)?,
             },
             "visit" => Self::Visit { token, id: id()? },
             "sign_out" => Self::SignOut { token, id: id()? },
@@ -426,11 +435,15 @@ mod tests {
         let page = Page::Homes {
             homes: Vec::new(),
             account: None,
+            first: false,
             adds: false,
             adding: None,
             offered: None,
             passkey: false,
             confirms: None,
+            computer: None,
+            elsewhere: false,
+            named: false,
         };
         let told = [
             ToSystem::Page {

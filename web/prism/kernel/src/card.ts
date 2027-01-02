@@ -6,6 +6,7 @@
 // the answers it offers and no others. Which card is asked, and what becomes
 // of an answer, is for whoever shows it.
 
+import { systemVerdict } from "../../shared/src/gen/words.ts";
 import { quoted } from "../../shared/src/names.ts";
 import { el, trapFocus } from "./dom.ts";
 import { kinds } from "./gen/cards.ts";
@@ -21,6 +22,8 @@ export interface Fact {
   value: string;
   /** Written by an outsider: text that may say anything. */
   untrusted: boolean;
+  /** How something is done and never what: nobody has to judge it. */
+  aside?: boolean;
 }
 
 /** Where a card was answered: on a device or in a chat by its name, or in a browser by the address it was at. */
@@ -73,22 +76,22 @@ const said = (value: unknown) => typeof value === "string" && value !== "";
 
 /** Under how much time what is left is said in seconds, which count down. */
 const SHORT_MS = 2 * 60_000;
+/** Until when, by its reader's own clock, as every other time they read here: the time alone `today`, and the day before it on any other. */
+const until = (day: Date, today: boolean): string => `until ${today ? "" : `${day.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, `}${day.toLocaleTimeString(undefined, { timeStyle: "short" })}`;
 /** How long something may still be answered that runs out at `deadline`, by this browser's clock: to the second that has begun, and nothing once that is over. What came of it then is the home's to say, however long that takes. */
 export function lasts(deadline: number): string | undefined {
   const left = deadline - Date.now();
-  if (left >= SHORT_MS) {
-    const [day, at] = [new Date(deadline), new Date(deadline).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })];
-    return `until ${day.toDateString() === new Date().toDateString() ? "" : `${day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, `}${at}`;
-  }
+  if (left >= SHORT_MS) return until(new Date(deadline), new Date(deadline).toDateString() === new Date().toDateString());
+
   const seconds = secondsTo(deadline);
   return seconds > 0 ? `for ${seconds} more second${seconds === 1 ? "" : "s"}` : undefined;
 }
 /** How many seconds there are to `deadline`, by this browser's clock, with the one that has begun. */
 export const secondsTo = (deadline: number): number => Math.max(0, Math.ceil((deadline - Date.now()) / 1_000));
-/** Until when `card` may be answered, where it runs out at a time there is: what a home says may be any number. */
-export const runsOut = ({ deadline }: Card): number | undefined => (deadline === undefined || Number.isNaN(new Date(deadline).getTime()) ? undefined : deadline);
+/** Until when `card` may be answered, where it asks something and runs out at a time there is: what a home says may be any number. News asks nothing. */
+export const runsOut = ({ kind, deadline }: Card): number | undefined => (kind === "news" || deadline === undefined || Number.isNaN(new Date(deadline).getTime()) ? undefined : deadline);
 /** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */
-export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, "until 30 Sept, 00:00"] as const;
+export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, until(new Date(2000, 8, 30, 22, 0), false)] as const;
 /** What a card says once its time is over: the longest of all it says of its time. */
 const OVER = "Time’s up. Waiting for this CYFR to say what happened.";
 
@@ -96,9 +99,12 @@ const OVER = "Time’s up. Waiting for this CYFR to say what happened.";
 const MORE = "More below. Read to the end first.";
 
 /** How a card was answered, by its verdict: once and always are not the same to whoever pressed something else. */
-const ANSWERED: Record<Verdict, string> = { deny: "Denied", cancel: "Cancelled", dismiss: "Dismissed", allow_once: "Allowed once", allow_always: "Always allowed", sign: "Signed" };
-/** The same, where the home may have told of none. */
-export const answeredBy = (verdict: Verdict | undefined): string => (verdict === undefined ? "Answered" : ANSWERED[verdict]);
+const answered: Record<Verdict, string> = systemVerdict;
+/** The same as a sentence begins, where the home may have told of none. */
+export const answeredBy = (verdict: Verdict | undefined): string => {
+  const said = verdict === undefined ? "answered" : answered[verdict];
+  return said.charAt(0).toUpperCase() + said.slice(1);
+};
 
 /** What is said of a card that is over, which its person was looking at and did not answer here: what became of it and where, and what is so still. */
 export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card, "state" | "verdict" | "answered_on" | "undone">): [title: string, sentence: string] {
@@ -183,9 +189,15 @@ export function readCard(value: unknown): Card | undefined {
     // One that no longer waits needs none of it to be taken down.
     (kind !== "ask" || said(payload) || (state !== "open" && state !== "left")) &&
     Array.isArray(facts) &&
-    facts.every((fact) => isObject(fact) && typeof fact.label === "string" && typeof fact.value === "string" && typeof fact.untrusted === "boolean");
+    facts.every((fact) => isObject(fact) && typeof fact.label === "string" && typeof fact.value === "string" && typeof fact.untrusted === "boolean" && (fact.aside === undefined || typeof fact.aside === "boolean"));
   return whole ? (value as unknown as Card) : undefined;
 }
+
+/** What stands behind the name of whatever somebody else wrote, as a chat has it too (`prima::chat`). */
+const NOT_CHECKED = " (not checked by CYFR)";
+/** What a card says, each fact under its name. */
+export const drawn = (facts: readonly Pick<Card["facts"][number], "label" | "value" | "untrusted">[]): HTMLElement[] =>
+  facts.flatMap(({ label, value, untrusted }) => [el("dt", {}, untrusted ? label + NOT_CHECKED : label), el("dd", untrusted ? { class: "untrusted" } : {}, value)]);
 
 /** What a card that is asked has of whoever shows it. */
 export interface Asker {
@@ -270,7 +282,8 @@ export class CardDialog {
     const buttons = offered.map((verdict) => guard.button(words[verdict], () => this.#answer(card, verdict), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
     // It only takes something away, and is signed for.
     if (card.device !== undefined) buttons.push(guard.button(`Remove ${quoted(card.device.name, MOST_ON_A_KEY)}`, () => this.#removes(card), { class: "safe" }, "guard"));
-    const facts = card.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
+    const facts = drawn(card.facts.filter(({ aside }) => !aside));
+    const asides = drawn(card.facts.filter(({ aside }) => aside));
     if (card.asked_at !== undefined) facts.push(el("dt", {}, card.kind === "news" ? "At" : "Asked at"), el("dd", {}, new Date(card.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     this.dialog.setAttribute("class", `system ${card.kind}${card.line === "secret" ? " secret" : ""}`);
     this.#made = [
@@ -279,8 +292,10 @@ export class CardDialog {
       el("p", { id: "card-sentence" }, card.sentence ?? ""),
       ...(again ? [el("p", { class: "changed", role: "status" }, CHANGED)] : []),
       el("dl", {}, ...facts),
+      // How it is done and never what: nobody has to judge it, and whoever wants to can.
+      ...(asides.length > 0 ? [el("details", { class: "more" }, el("summary", {}, "Details"), el("dl", {}, ...asides))] : []),
       // What would be sent is read in the card's own length, down to its end, and a line too wide for the card is broken.
-      ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
+      ...(card.payload ? [el("h3", {}, `The request in full${NOT_CHECKED}`), el("pre", { class: "untrusted" }, card.payload)] : []),
       ...(card.writes?.parts.length ? [this.#written(card.writes.parts)] : []),
       ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
       // What is not shown of it, or not seen in what is, is the last that is read before it is answered.
@@ -301,7 +316,7 @@ export class CardDialog {
     const file = el("div", { class: isNew ? "file" : "file changes", translate: "no" }, ...first.map(drawn));
     const made = el("section", { class: "writes", "aria-labelledby": "card-writes" }, el("h3", { id: "card-writes" }, isNew ? "What is written" : "What changes"), file);
     if (more === 0) return made;
-    const closed = `Show what is written (${more.toLocaleString("en-GB")} more line${more === 1 ? "" : "s"})`;
+    const closed = `Show what is written (${more.toLocaleString()} more line${more === 1 ? "" : "s"})`;
     let isWhole = false;
     const { guard } = this.#asker;
     const shows = guard.button(closed, () => {

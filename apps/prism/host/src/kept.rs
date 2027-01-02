@@ -3,15 +3,15 @@
 
 //! What the device keeps between one start of the program and the next: the
 //! account, a sign-in that waits for its return, and the homes with what each
-//! calls this device. The device's key is none of it: that is `Holder`'s.
+//! calls this device. The device's key is none of it: that is `Holder`'s. The account
+//! names it by its ID, and no other is theirs. Nor is the recovery key of an account
+//! that was begun here (`unfinished`): what is kept of that is public.
 //!
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
 //! none. An account goes with all that is kept of it where its person says so, and
-//! with nothing else: one whose log lists the device no more is signed out, and
-//! its homes are there once they sign in to it again. What a home calls this
-//! device is kept with the key it was given to: by another key the device is a new
-//! one there.
+//! with nothing else. What a home calls this device is kept with the key it was given
+//! to: by another key the device is a new one there.
 //!
 //! A home that has let the device in is kept with its own key, by which it is
 //! known from then on (`whose`). One without that is a new one still: what such
@@ -38,15 +38,18 @@ use semver::Version;
 use crate::by_link::{ByLink, TunnelKey, home_of};
 use crate::channel::Known;
 use crate::links::AttemptId;
+use crate::making::Begun;
 use crate::routes::{Asked, Places};
-use crate::signin::{Account, Pending};
+use crate::signin::{Account, Attempt};
 use crate::system::page::{MAX_NAME_CHARS, Seen};
 use crate::wire::{Fields, Unfit, text};
 
 const VERSION: u64 = 1;
+/// The most accounts that are kept to be finished here.
+const MAX_UNFINISHED: usize = 8;
 
-/// There is a record, and it does not read: nothing is known of what was
-/// kept.
+/// There is a record, and it can't be read: nothing is known of what was kept, but
+/// that it is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unread;
 
@@ -80,7 +83,7 @@ fn told(value: &Value) -> Option<Ways> {
     }
 }
 
-/// A home the device is enrolled at, or asks to be.
+/// A home in an account's list here, whether it has let the device in or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptHome {
     /// Whose it is.
@@ -326,10 +329,14 @@ impl Owed {
 pub struct Kept {
     pub account: Option<Account>,
     pub owed: Option<Owed>,
-    pub pending: Option<Pending>,
-    /// What the app began of late, each attempt to sign in and the key made for
-    /// it: one that comes back once it is over is known for its own.
-    pub begun: Vec<Pending>,
+    /// The attempt to sign in that was open.
+    pub pending: Option<Attempt>,
+    /// The attempts to sign in that the app began of late: one that comes back once
+    /// it is over is known for its own.
+    pub begun: Vec<Attempt>,
+    /// The accounts that were begun here for somebody new, each once its person had saved
+    /// the code and until they are in by it, in the order that they were begun in.
+    pub unfinished: Vec<Begun>,
     /// The home its person was at last.
     pub shown: Option<Home>,
     /// The release the program ran as last: one that starts as a newer one
@@ -365,6 +372,7 @@ impl Kept {
                 "owed",
                 "pending",
                 "begun",
+                "unfinished",
                 "shown",
                 "release",
                 "hushed",
@@ -377,11 +385,17 @@ impl Kept {
         let mut kept = Self {
             account: fields.may("account", |it| Account::read(it).ok())?,
             owed: fields.may("owed", |it| Owed::named(it.as_text()?))?,
-            pending: fields.may("pending", |it| Pending::read(it).ok())?,
+            pending: fields.may("pending", |it| Attempt::read(it).ok())?,
             begun: fields
                 .may("begun", |it| {
                     let all = it.as_list()?.iter();
-                    all.map(|it| Pending::read(it).ok()).collect()
+                    all.map(|it| Attempt::read(it).ok()).collect()
+                })?
+                .unwrap_or_default(),
+            unfinished: fields
+                .may("unfinished", |it| {
+                    let all = it.as_list()?.iter();
+                    all.map(|it| Begun::read(it).ok()).collect()
                 })?
                 .unwrap_or_default(),
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
@@ -424,8 +438,12 @@ impl Kept {
             members.insert("pending".to_owned(), pending.to_json());
         }
         if !self.begun.is_empty() {
-            let begun = self.begun.iter().map(Pending::to_json).collect();
+            let begun = self.begun.iter().map(Attempt::to_json).collect();
             members.insert("begun".to_owned(), Value::List(begun));
+        }
+        if !self.unfinished.is_empty() {
+            let unfinished = self.unfinished.iter().map(Begun::to_json).collect();
+            members.insert("unfinished".to_owned(), Value::List(unfinished));
         }
         if let Some(shown) = &self.shown {
             members.insert("shown".to_owned(), shown.as_str().into());
@@ -455,10 +473,7 @@ impl Kept {
         let account = account.filter(|_| self.owed.is_none());
         let open = self.pending.as_ref();
         let open = open.filter(|_| self.owed != Some(Owed::Removal));
-        (
-            account.map(|it| it.identifier),
-            open.map(|it| it.attempt.id),
-        )
+        (account.map(|it| it.identifier), open.map(|it| it.id))
     }
 
     /// Whether a start that finds this would do what its person wants no more, who has
@@ -466,7 +481,8 @@ impl Kept {
     pub fn is_called_off_by(&self, next: &Self) -> bool {
         let ((account, open), (next_account, next_open)) = (self.lets_in(), next.lets_in());
         let removes = |it: &Self| it.owed == Some(Owed::Removal);
-        let has_any = next.account.is_some() || !next.homes.is_empty();
+        let has_any =
+            next.account.is_some() || !next.unfinished.is_empty() || !next.homes.is_empty();
         account.is_some() && account != next_account
             || open.is_some() && open != next_open
             || removes(self) && !removes(next) && has_any
@@ -518,13 +534,6 @@ impl Kept {
         kept.is_some_and(|it| it.client_by(key).is_some())
     }
 
-    /// Whether the home knew this device by another key than `key` last.
-    pub fn had_another_key(&self, account: &Identifier, home: &Home, key: Option<Digest>) -> bool {
-        let kept = self.homes.iter().find(|it| it.is_of(account, home));
-        let client = kept.and_then(|it| it.client.as_ref());
-        client.is_some_and(|it| Some(it.key) != key)
-    }
-
     /// The tunnel key that this account has at the home of `key`.
     pub fn tunnel(&self, account: &Identifier, key: &HomeKey) -> Option<&TunnelKey> {
         let kept = self.homes_of(account).find(|it| it.home_key == Some(*key));
@@ -562,7 +571,27 @@ impl Kept {
             let has_homes = self.homes_of(&account.identifier).next().is_some();
             self.unopened = has_homes;
         }
+        // It is finished once they are in by it, with its name.
+        if account.signed_in && account.handle.is_some() {
+            self.unfinished
+                .retain(|it| it.account() != account.identifier);
+        }
         self.account = Some(account);
+    }
+
+    /// Keeps `begun`, in the place of what was of the same account.
+    pub fn begins(&mut self, begun: Begun) {
+        let account = begun.account();
+        let its = self
+            .unfinished
+            .iter_mut()
+            .find(|it| it.account() == account);
+        match its {
+            Some(its) => *its = begun,
+            None => self.unfinished.push(begun),
+        }
+        let over = self.unfinished.len().saturating_sub(MAX_UNFINISHED);
+        self.unfinished.drain(..over);
     }
 
     /// Nothing is kept of anybody: no account, no home and nothing that was begun.
@@ -571,6 +600,7 @@ impl Kept {
         (self.account, self.owed) = (None, None);
         (self.pending, self.unopened) = (None, false);
         self.begun.clear();
+        self.unfinished.clear();
         self.retain(|_| false);
     }
 
@@ -605,13 +635,13 @@ mod tests {
         let digest = format!("sha256:{}", "7".repeat(64));
         json!({
             "v": 1,
-            "account": {"identifier": ALICE, "handle": "alice", "seq": 3, "head": digest, "signed_in": true},
+            "account": {"identifier": ALICE, "handle": "alice", "seq": 3, "head": digest, "key": digest, "signed_in": true},
             "pending": {
-                "attempt": "A".repeat(43), "kid": digest, "expires_at": 9,
+                "attempt": "A".repeat(43), "expires_at": 9,
             },
             "begun": [
-                {"attempt": format!("{}Q", "A".repeat(42)), "kid": digest, "expires_at": 3},
-                {"attempt": "A".repeat(43), "kid": digest, "expires_at": 9},
+                {"attempt": format!("{}Q", "A".repeat(42)), "expires_at": 3},
+                {"attempt": "A".repeat(43), "expires_at": 9},
             ],
             "shown": "https://alice.example",
             "release": "2.1.0",
@@ -694,10 +724,6 @@ mod tests {
             (
                 "one begun of no attempt",
                 changed(&|it| it["begun"][1]["attempt"] = "".into()),
-            ),
-            (
-                "one begun for no key",
-                changed(&|it| drop(it["begun"][0].as_object_mut().unwrap().remove("kid"))),
             ),
             (
                 "a home of no address",

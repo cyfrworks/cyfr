@@ -69,6 +69,7 @@ pub mod toolserver {
             fresh: None,
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "server",
@@ -163,6 +164,7 @@ pub mod toolserver {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "server",
@@ -252,6 +254,7 @@ pub mod toolserver {
             fresh: Some(::prima::op::Fresh::ProgramDefinition),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "server",
@@ -284,6 +287,7 @@ pub mod toolserver {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ToolserverDeleteArgs {
+        pub seen: u64,
         pub server: String,
     }
     ::prima::object_only!(ToolserverDeleteArgs);
@@ -294,6 +298,12 @@ pub mod toolserver {
     }
     impl ::prima::op::Bounded for ToolserverDeleteArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             Ok(())
         }
@@ -325,6 +335,7 @@ pub mod toolserver {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::Yes,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "server",
@@ -338,7 +349,7 @@ pub mod toolserver {
             args_schema: None,
             title: "Disconnect this server",
             sentence: Some(
-                "Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Automation → Programs with its folder.",
+                "Its tools are no longer offered, and what you always allowed of them is cleared. If this server is a program of yours that no other server uses, the program stops, and stays under Settings → Programs with its folder.",
             ),
         };
         type Args = ToolserverDeleteArgs;
@@ -407,6 +418,7 @@ pub mod toolserver {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: Some(::prima::op::Resource {
                 arg: "server",
@@ -534,6 +546,7 @@ pub mod toolserver {
             fresh: None,
             replay: ::prima::op::Replay::Safe,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: false,
             resource: None,
             labels: &[("after", "After"), ("server", "Server"), ("tool", "Tool")],
@@ -625,6 +638,7 @@ pub mod toolserver {
             fresh: Some(::prima::op::Fresh::ProgramDefinition),
             replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
+            gives_room: false,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "server",

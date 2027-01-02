@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package runnerwire is Prima.RunnerControl and Prima.RunnerRelay in Go:
-// the two channels between a worker service and each of its runners,
-// either side of each. The control channel (Encode, Decode) carries one
-// JSON object a line on the runner's file descriptor 3; the relay
-// (Channel) carries length-prefixed JSON frames on its descriptor 4,
-// numbered in each direction, and keeps one side's view of the calls
-// unanswered, the fetches open and each fetch's credit. Prima's modules
-// are the one definition, and contracts/vectors/runner_control.json and
-// runner_relay.json hold this package to them.
+// Package runnerwire is the two channels between a worker service and each of
+// its runners, either side of each. The control channel (Encode, Decode)
+// carries one JSON object a line on the runner's file descriptor 3; the relay
+// (Channel) carries length-prefixed JSON frames on its descriptor 4, numbered
+// in each direction, and keeps one side's view of the calls unanswered, the
+// fetches open and each fetch's credit. The runner speaks them in
+// cyfr_runner's control and relay modules (apps/locus/runner/src), and
+// contracts/vectors/runner_control.json and runner_relay.json hold both ends
+// to one wire.
 //
 // Every refusal is a *Refusal: its reason as the vectors spell it and,
 // where it refuses a member, that member's path. It carries no value of
@@ -82,7 +82,7 @@ const (
 )
 
 // Refusal is a refusal for Reason. Field is the path of the member it
-// refuses (clean, keys.attempt.fence, metadata.status), or "" for one
+// refuses (clean, keys.attempt.fence), or "" for one
 // that refuses no member; an unknown member's path is its name as the
 // peer spelled it.
 type Refusal struct {
@@ -109,15 +109,14 @@ func (r Reason) names() bool {
 	return false
 }
 
-// isVersion is whether v is the integer version, as Prima matches a
-// frame's v: 1, never 1.0 or "1".
+// isVersion is whether v is the integer version: never the same number with a
+// fraction, nor a text.
 func isVersion(v any, version uint64) bool {
 	n, ok := wirejson.Uint(v, wirejson.MaxSafeInteger)
 	return ok && n == version
 }
 
-// unknown is the first member of object by name that known does not
-// take, as Prima's decoders and encoders name one.
+// unknown is the first member of object by name that known does not take.
 func unknown(object map[string]any, known func(string) bool) (string, bool) {
 	first, found := "", false
 	for name := range object {

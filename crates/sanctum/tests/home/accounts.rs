@@ -11,7 +11,7 @@ use super::door::{
     asks, bob_administers, brings, caller_of, comes_at, home_of_three, invites, lets_back, refused,
     signed, waiting_invitations,
 };
-use super::sessions::{bob_and_device, device_of, home_of_both};
+use super::sessions::{device_of, home_of_both};
 use super::*;
 
 const LOCAL: &str = "http://127.0.0.1:4000";
@@ -41,12 +41,8 @@ async fn goes_on(home: &Home, caller: &Caller, what: &str) {
 async fn is_let_in(home: &Home, account: &Account) -> bool {
     match home.says_hello_as(account, "Laptop").await {
         Ok(Greeted::LetIn(_)) => true,
-        // Its key is listed: it is out until its person signs there.
         Ok(Greeted::Waits(_)) => false,
-        Err(why) => {
-            assert_eq!(why.reason.as_str(), "device_not_let_in");
-            false
-        }
+        Err(why) => panic!("{why:?}"),
     }
 }
 
@@ -65,43 +61,32 @@ async fn begins(
 }
 
 /// A key that is taken away and listed again before the home reads the log
-/// next ended what it had opened: a session, a device it let in, and the
-/// device whose own it is. Nothing the other keys opened ends with it.
+/// next ended what it had opened: a session, and a device it let in.
 #[tokio::test]
 async fn a_key_that_is_listed_again_ended_what_it_had_opened() {
-    for of_device in [false, true] {
-        let home = home();
-        let me = home.alice().await;
-        let device = device_of(&home.lets_device_in(&alice()).await);
-        let log = if of_device {
-            alice().with_its_device_again()
-        } else {
-            alice().with_its_passkey_again()
-        };
-        home.directory.serve(&alice().identifier, log.clone());
-        goes_on(&home, &me, "nothing was read yet").await;
-        goes_on(&home, &device, "nothing was read yet").await;
-        testing::follow_all(&home.sanctum).await;
-        ended(&home, &device, "the device").await;
-        if of_device {
-            goes_on(&home, &me, "the passkey's session").await;
-        } else {
-            ended(&home, &me, "the passkey's session").await;
-        }
+    let home = home();
+    let me = home.alice().await;
+    let device = device_of(&home.lets_device_in(&alice()).await);
+    let log = alice().with_its_passkey_again();
+    home.directory.serve(&alice().identifier, log.clone());
+    goes_on(&home, &me, "nothing was read yet").await;
+    goes_on(&home, &device, "nothing was read yet").await;
+    testing::follow_all(&home.sanctum).await;
+    ended(&home, &device, "the device").await;
+    ended(&home, &me, "the passkey's session").await;
 
-        // The key signs whoever has it in again, and what it opens from then
-        // on is ended by no reading of the same log, however often it comes.
-        let again = home.alice().await;
-        testing::follow_all(&home.sanctum).await;
-        testing::reading_arrives(&home.sanctum, person_of(&me), &log).await;
-        goes_on(&home, &again, "a session after").await;
-        // A device is out until its person lets it back in.
-        assert!(!is_let_in(&home, &alice()).await);
-        drop(home.lets_device_in(&alice()).await);
-        assert!(is_let_in(&home, &alice()).await);
-        testing::follow_all(&home.sanctum).await;
-        assert!(is_let_in(&home, &alice()).await);
-    }
+    // The key signs whoever has it in again, and what it opens from then
+    // on is ended by no reading of the same log, however often it comes.
+    let again = home.alice().await;
+    testing::follow_all(&home.sanctum).await;
+    testing::reading_arrives(&home.sanctum, person_of(&me), &log).await;
+    goes_on(&home, &again, "a session after").await;
+    // A device is out until its person lets it back in.
+    assert!(!is_let_in(&home, &alice()).await);
+    drop(home.lets_device_in(&alice()).await);
+    assert!(is_let_in(&home, &alice()).await);
+    testing::follow_all(&home.sanctum).await;
+    assert!(is_let_in(&home, &alice()).await);
 }
 
 /// Whoever recovers an account begins it anew: all it had opened ends, though
@@ -113,7 +98,10 @@ async fn a_recovered_account_ends_all_it_had_opened_whichever_keys_it_lists() {
     let device = device_of(&home.lets_device_in(&alice()).await);
     home.directory
         .serve(&alice().identifier, alice().recovered());
-    // By whoever signs in next, and by no reading of the home's own.
+    // By whoever signs in next, and by no reading of the home's own. What they were
+    // asked before the home learned of it counts by no key that it replaced.
+    let first = home.signs_in(&alice()).await.map(drop).unwrap_err();
+    assert_eq!(first.reason.as_str(), "let_in_over");
     let again = home.alice().await;
     ended(&home, &me, "the session before").await;
     ended(&home, &device, "the device before").await;
@@ -148,56 +136,15 @@ async fn an_account_with_an_entry_of_a_later_release_is_told_to_update_the_home(
     }
 }
 
-/// An account that a device's key changed lets nobody in, whether or not the
-/// home knows it, and whoever is of it reads that their recovery code mends it.
-/// Once it did they come in again, and all that was open before has ended. A
-/// log that is broken otherwise is told as that, with no word of a code.
-#[tokio::test]
-async fn an_account_that_a_device_changed_is_told_what_mends_it_and_comes_in_once_it_did() {
-    let refused = async |home: &Home, log: Vec<String>| {
-        home.directory.serve(&alice().identifier, log);
-        home.signs_in(&alice()).await.map(drop).unwrap_err()
-    };
-    let mut broken = alice().changed_by_its_device();
-    let last = broken.last_mut().unwrap();
-    *last = last.replace("\"seq\":3", "\"seq\":4");
-    for is_known in [false, true] {
-        let home = home();
-        let me = if is_known {
-            Some(home.alice().await)
-        } else {
-            None
-        };
-        let why = refused(&home, alice().changed_by_its_device()).await;
-        assert_eq!(why.reason.as_str(), "account_spoiled", "{is_known}");
-        assert!(
-            why.message.contains("with your recovery code"),
-            "{is_known}"
-        );
-        let why = refused(&home, broken.clone()).await;
-        assert_eq!(why.reason.as_str(), "account_unfollowed", "{is_known}");
-        assert!(!why.message.contains("recovery code"), "{is_known}");
-        if let Some(me) = &me {
-            goes_on(&home, me, "what the home had read stands").await;
-        }
-
-        home.directory.serve(&alice().identifier, alice().mended());
-        let again = home.alice().await;
-        goes_on(&home, &again, "the session after").await;
-        if let Some(me) = &me {
-            ended(&home, me, "the session before").await;
-        }
-    }
-}
-
 /// Two sign-ins of an account the home has not met may each read the whole of
 /// its log. The one that read further ends what the other's key had opened,
-/// where the key was taken away between them.
+/// where the key was taken away between them, and lets nobody in by it either: it was
+/// asked before the home learned that.
 #[tokio::test]
 async fn of_two_first_readings_the_later_ends_what_the_earlier_let_in() {
     let home = home_of_both();
     let admin = home.alice().await;
-    let bob = bob_and_device();
+    let bob = bob();
     lets_back(&home, &admin, &bob).await;
 
     let (first, second) = (home.directory.slow(), home.directory.slow());
@@ -209,9 +156,12 @@ async fn of_two_first_readings_the_later_ends_what_the_earlier_let_in() {
     let earlier = caller_of(&home, earlier.await.unwrap().unwrap()).await;
     goes_on(&home, &earlier, "the first to come").await;
     second.cancel();
-    let later = caller_of(&home, later.await.unwrap().unwrap()).await;
+    let later = later.await.unwrap().map(drop).unwrap_err();
+    assert_eq!(later.reason.as_str(), "let_in_over");
+    testing::follow_all(&home.sanctum).await;
+    let (again, _) = home.signs_in(&bob).await.unwrap();
     ended(&home, &earlier, "the first to come").await;
-    goes_on(&home, &later, "the other").await;
+    goes_on(&home, &again, "what was asked after").await;
 }
 
 /// An account its directory says is closed ends here as the home hears of it,

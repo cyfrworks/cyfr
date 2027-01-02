@@ -92,6 +92,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::identity::grammar::Home;
+use prima::json::Value;
 use prima::link::is_private_host;
 use prima::secret::eq_ct;
 use prima::{CardId, Class, GateRejection, b64};
@@ -106,7 +107,7 @@ use crate::sync::frame::Answer;
 use crate::wire::{Raw, Text};
 use card::{Card, CardState, Verdict};
 use form::{Form, MAX_FORM_CALLS};
-use page::{Fact, Notice, Over, Page, Submit};
+use page::{Fact, MAX_TYPED_CHARS, NAME_CALL, Notice, Over, Page, Submit};
 use port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 
 /// How long a presentation stands unchanged before a press on it counts.
@@ -170,6 +171,12 @@ pub enum Act {
         asked: Asked,
         op: String,
         args: Raw,
+    },
+    /// The page that chooses a name for an account asks whether `name` is free.
+    /// `Surface::came` is told.
+    Looks {
+        asked: Asked,
+        name: String,
     },
     /// A form puts text on the clipboard.
     Copy {
@@ -400,32 +407,6 @@ pub enum Next {
     Card(CardId),
 }
 
-/// A press as the container that takes it reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Input {
-    /// A button or a key went down on the control of a verdict. A held key
-    /// repeats.
-    Down {
-        on: Verdict,
-        repeats: bool,
-    },
-    Up {
-        on: Verdict,
-    },
-}
-
-/// The last press of a presentation, where its container reports presses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Press {
-    /// None was reported: the document holds its presses to the rule itself.
-    Unseen,
-    /// One began on this control while armed.
-    Held(Verdict),
-    /// It ended there too, with no transition between.
-    Whole(Verdict),
-    Spoiled,
-}
-
 /// What a form asked for in this presentation: the last number it used, and
 /// those that are not answered yet.
 #[derive(Default)]
@@ -443,7 +424,6 @@ struct Shown {
     /// that was given before something came between may arrive however late.
     arms: u64,
     stage: Stage,
-    press: Press,
     calls: Calls,
     /// Its document says that its person typed something which goes with it,
     /// and that they were not told so.
@@ -498,11 +478,52 @@ impl Shown {
         }
     }
 
+    /// The one thing that the page which chooses a name for an account calls for while
+    /// it stands: whether one is free. They type meanwhile, and nothing is done by it.
+    fn looks(&mut self, said: &FromSystem) -> Option<Act> {
+        let Subject::Page {
+            number: page,
+            page: of,
+        } = &self.item.subject
+        else {
+            return None;
+        };
+        let (page, showing) = (*page, self.seq);
+        let FromSystem::Call { id, op, args, .. } = said else {
+            return None;
+        };
+        if !of.asks_for_a_name() {
+            return None;
+        }
+        let args = args.value();
+        let name = args.get("name").and_then(Value::as_text);
+        let name = name.filter(|it| op == NAME_CALL && it.chars().count() <= MAX_TYPED_CHARS);
+        let taken = match name {
+            Some(_) => self.takes(*id, false),
+            None => Err(Fault::KernelOnly.rejection()),
+        };
+        let asked = Asked {
+            page,
+            showing,
+            id: *id,
+        };
+        Some(match (taken, name) {
+            (Ok(()), Some(name)) => Act::Looks {
+                asked,
+                name: name.to_owned(),
+            },
+            (Err(refusal), _) => Act::Tell(self.ret(*id, Err(refusal))),
+            (Ok(()), None) => return None,
+        })
+    }
+
     /// What a form asks for while it stands, each answered under its number.
-    /// Of a page that is no form it is dropped, and a call is held to the
-    /// form's own row.
+    /// Of a page that is no form it is dropped, but for the one that looks for a name,
+    /// and a call is held to the form's own row.
     fn asks(&mut self, said: FromSystem, is_armed: bool) -> Option<Act> {
-        let (page, form) = self.form()?;
+        let Some((page, form)) = self.form() else {
+            return self.looks(&said);
+        };
         let showing = self.seq;
         let asked = |id| Asked { page, showing, id };
         let (id, taken, act) = match said {
@@ -1636,7 +1657,6 @@ impl Surface {
             stage: Stage::Guarded {
                 until: now + GUARD_MS,
             },
-            press: Press::Unseen,
             calls: Calls::default(),
             typed: false,
             unread: 0,
@@ -1875,18 +1895,15 @@ impl Surface {
         }
     }
 
-    /// The window moved, was sized, covered or uncovered, or the app came back. A
-    /// press that is under way counts for nothing, and the guard starts over, of
-    /// which the document is told where it was over.
+    /// The window moved, was sized, covered or uncovered, or the app came back. The
+    /// guard starts over, of which the document is told where it was over: a press
+    /// that is under way there counts for nothing.
     pub fn disturbed(&mut self, now: Steady) -> Option<ToSystem> {
         let shown = self.shown.as_mut().filter(|shown| shown.is_live())?;
         let guarded = Stage::Guarded {
             until: now + GUARD_MS,
         };
         let was = std::mem::replace(&mut shown.stage, guarded);
-        if shown.press != Press::Unseen {
-            shown.press = Press::Spoiled;
-        }
         let token = shown.token.clone();
         matches!(was, Stage::Armed).then_some(ToSystem::Hold { token })
     }
@@ -1901,25 +1918,6 @@ impl Surface {
 
     pub(crate) fn is_in_front(&self) -> bool {
         self.in_front
-    }
-
-    /// A press as a container that sees them reports it. From then on a
-    /// verdict counts only by a press that began and ended on its control
-    /// while the presentation was armed.
-    pub fn input(&mut self, input: Input) {
-        let Some(shown) = &mut self.shown else {
-            return;
-        };
-        let armed = matches!(shown.stage, Stage::Armed);
-        shown.press = match (input, shown.press) {
-            (Input::Down { on, repeats: false }, _) if armed => Press::Held(on),
-            // It repeats what began before it.
-            (Input::Down { on, repeats: true }, Press::Held(held)) if held == on => {
-                Press::Held(held)
-            }
-            (Input::Up { on }, Press::Held(held)) if armed && held == on => Press::Whole(on),
-            (Input::Down { .. } | Input::Up { .. }, _) => Press::Spoiled,
-        };
     }
 
     /// A response of the document of `instance`, by the command it came by.
@@ -2055,7 +2053,7 @@ impl Surface {
     }
 
     /// A verdict under the live token of an armed presentation. Where the
-    /// card offers it and the press was whole, the token is spent here.
+    /// card offers it, the token is spent here.
     fn verdict(&mut self, verdict: Verdict) -> Vec<Act> {
         let decision = self.last + 1;
         let Some(shown) = &mut self.shown else {
@@ -2064,8 +2062,7 @@ impl Surface {
         let (Subject::Card(card), Some(place)) = (&shown.item.subject, &shown.item.place) else {
             return Vec::new();
         };
-        let pressed = matches!(shown.press, Press::Unseen) || shown.press == Press::Whole(verdict);
-        if !card.verdicts.contains(&verdict) || !pressed {
+        if !card.verdicts.contains(&verdict) {
             return Vec::new();
         }
         self.unanswered.take(&place.home, card.id);

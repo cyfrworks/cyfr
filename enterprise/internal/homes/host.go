@@ -365,45 +365,77 @@ func (h *Host) Lacks(row store.Home) bool {
 // Usage is what the home's two folders have on the disk.
 func (h *Host) Usage(row store.Home) (bytes int64, err error) {
 	for _, folder := range []string{place(row.Folder).home(), place(row.Folder).teller()} {
-		err := filepath.WalkDir(folder, func(_ string, entry fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil // It went meanwhile, or the home was removed.
-			}
-			if err != nil {
-				return err
-			}
-			if about, err := entry.Info(); err == nil {
-				bytes += about.Sys().(*syscall.Stat_t).Blocks * 512
-			}
-			return nil
-		})
+		has, err := usage(folder)
 		if err != nil {
 			return 0, err
 		}
+		bytes += has
 	}
 	return bytes, nil
 }
 
-// onDisk are the homes that have a folder under the hosting root, by what is on the disk alone:
-// hostd.db may not read, or be gone.
-func onDisk(root string) (rows []store.Home, err error) {
+// usage is what the folder has. Its own user may write in it meanwhile, so whoever walks it
+// goes by no link out of it.
+func usage(folder string) (bytes int64, err error) {
+	root, err := os.OpenRoot(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil // The home was removed.
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	err = fs.WalkDir(root.FS(), ".", func(_ string, entry fs.DirEntry, err error) error {
+		var about fs.FileInfo
+		if err == nil {
+			about, err = entry.Info()
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // It went meanwhile.
+		}
+		if err == nil {
+			bytes += about.Sys().(*syscall.Stat_t).Blocks * 512
+		}
+		return err
+	})
+	return bytes, err
+}
+
+// Folders are the ids of the homes that have a folder under the hosting root, by what is on
+// the disk alone: hostd.db may not read, or be gone.
+func Folders(root string) (ids []string, err error) {
 	all, err := os.ReadDir(filepath.Join(root, "homes"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	for _, one := range all {
 		if one.IsDir() && IsID(one.Name()) {
-			rows = append(rows, store.Home{ID: one.Name(), Folder: filepath.Join(root, "homes", one.Name())})
+			ids = append(ids, one.Name())
 		}
+	}
+	return ids, err
+}
+
+// onDisk are the homes that have a folder under the hosting root (Folders), and these beside
+// them: there may be something of one whose folder was lost.
+func onDisk(root string, these []string) (rows []store.Home, err error) {
+	ids, err := Folders(root)
+	for _, id := range these {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range ids {
+		rows = append(rows, store.Home{ID: id, Folder: filepath.Join(root, "homes", id)})
 	}
 	return rows, err
 }
 
 // Quiets ends what an earlier node left running of each home that has a folder under the
-// hosting root, as Clear does, with nothing of hostd.db. The caller knows that no node serves
-// them, nor comes to.
-func (h *Host) Quiets(ctx context.Context, root string) error {
-	all, err := onDisk(root)
+// hosting root, and of each of these, as Clear does, with nothing of hostd.db. The caller
+// knows that no node serves them, nor comes to.
+func (h *Host) Quiets(ctx context.Context, root string, these []string) error {
+	all, err := onDisk(root, these)
 	for _, row := range all {
 		err = errors.Join(err, h.clearGroups(ctx, row.ID, false))
 	}
@@ -414,10 +446,10 @@ func (h *Host) Quiets(ctx context.Context, root string) error {
 // alone. Whatever else is beside a home's two folders is there too, as the one for their sockets:
 // that is held against the users that the home has once another hostd.db is in the place of this one
 // (check). kept is where a home keeps something in the node's Locus, or empty where it does
-// not. That is the home's own where the home was ever open here. Of one that this node only
-// stands by for it is for the other node to say.
-func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, err error) {
-	all, err := onDisk(root)
+// not. It is asked of the node's own alone, whatever became of their folders: what there is
+// of any other home under the root says nothing of whose its programs are.
+func OnDisk(root string, own []string, kept func(store.Home) (string, error)) (parts []Part, err error) {
+	all, err := onDisk(root, own)
 	if err != nil {
 		return nil, err
 	}
@@ -431,7 +463,7 @@ func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, e
 			}
 		}
 		all, err := os.ReadDir(row.Folder)
-		if err != nil {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 		for _, one := range all {
@@ -439,7 +471,7 @@ func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, e
 				part.Rest = append(part.Rest, path)
 			}
 		}
-		if !(*Host)(nil).Lacks(row) {
+		if slices.Contains(own, row.ID) {
 			if part.Kept, err = kept(row); err != nil {
 				return nil, err
 			}

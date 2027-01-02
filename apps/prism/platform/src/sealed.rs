@@ -20,7 +20,6 @@ use prism_host::keys::{
 use prism_host::lock::{DeviceState, LockWatch};
 use prism_host::outside::SystemDraw;
 use prism_host::prima::digest::Digest;
-use prism_host::signin::Attempt;
 
 use crate::own;
 
@@ -121,9 +120,9 @@ impl<S: Seal> Holder for Files<S> {
         self.read(OWN).ok().map(|(key, _)| key)
     }
 
-    /// It is opened once before anybody is offered it: a key that its system
-    /// seals and cannot open is of no use to the account it is added to.
-    fn create_pending(&self, _: &Attempt) -> Result<PublicKey, HolderError> {
+    /// It is opened once before any home is asked to let it in: one that its system
+    /// seals and cannot open would sign nothing there.
+    fn create_pending(&self) -> Result<PublicKey, HolderError> {
         let seed = Seed::drawn(&SystemDraw);
         let key = seed.key();
         let sealed = self.seal.seal(&seed).ok_or(HolderError::Unavailable)?;
@@ -218,11 +217,7 @@ mod tests {
         }
 
         fn offers(&self) -> PublicKey {
-            let attempt = Attempt {
-                id: AttemptId::draw(&SystemDraw),
-                expires_at: 1,
-            };
-            self.files.create_pending(&attempt).unwrap()
+            self.files.create_pending().unwrap()
         }
 
         fn signs_with(&self, key: PublicKey) -> bool {
@@ -291,11 +286,7 @@ mod tests {
     fn a_key_that_cannot_be_opened_is_offered_to_nobody() {
         let device = Device::new();
         let files = Files::new(Shut, &device.folder, device.watch.clone());
-        let attempt = Attempt {
-            id: AttemptId::draw(&SystemDraw),
-            expires_at: 1,
-        };
-        let offered = files.create_pending(&attempt);
+        let offered = files.create_pending();
         assert_eq!(offered, Err(HolderError::Unavailable));
         assert_eq!(files.adopt(), Err(HolderError::Absent));
     }

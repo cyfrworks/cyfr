@@ -137,7 +137,7 @@ def provenance(of, commit, by="cyfrworks/cyfr", workflow=".github/workflows/rele
 @functools.cache
 def template():
     """The tree that a release is made of, as little of it as its scripts read."""
-    folder = Path(tempfile.mkdtemp(prefix="cyfr-release-cut."))
+    folder = Path(tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-release-cut."))
     tree = folder / "tree"
     for path in ("scripts/release", "scripts/ci"):
         shutil.copytree(ROOT / path, tree / path)
@@ -193,7 +193,8 @@ class Release:
 
     def begins(self):
         """A run from the start: of what came before nothing is done."""
-        self.done, self.outputs = {}, {}
+        # What the merge handed on goes by its number, for which its name stands here.
+        self.done, self.outputs = {}, {"merge": {image: f"merged-{image}" for image in IMAGES}}
         self.digests = {image: self.site.push(image, self.commit) for image in IMAGES}
         self.artifacts = {f"merged-{image}": {"digest": f"{digest}\n".encode()} for image, digest in self.digests.items()}
         self.artifacts["proved-against"] = {"proved-against": b"none\n"}
@@ -286,12 +287,13 @@ class Release:
         for step in its["steps"]:
             say = lambda text: self.words(text, temp, steps, matrix)  # noqa: E731
             action = str(step.get("uses", "")).partition("@")[0]
-            # The app's packages are asked for by their number, and GoReleaser's
-            # stand-in has them.
+            # The app's packages GoReleaser's stand-in has.
             # And one that speaks where another failed has nothing to say here.
-            if action in PASSED_OVER or "artifact-ids" in step.get("with", {}) or str(step.get("if")).startswith("failure()"):
+            if action in PASSED_OVER or step.get("with", {}).get("artifact-ids") == "${{ needs.updates.outputs.app }}" or str(step.get("if")).startswith("failure()"):
                 continue
             given = {key: say(value) for key, value in step.get("with", {}).items()}
+            if "artifact-ids" in given:
+                given["name"] = given["artifact-ids"]
             if action == "actions/download-artifact" and given["name"] not in self.artifacts:
                 return False
             if action == "actions/download-artifact":

@@ -109,7 +109,7 @@ func initMain() int {
 		logf("refusing to start: %v", err)
 		return 1
 	}
-	if err := startGuard(self, p != nil); err != nil {
+	if err := startGuard(self, p); err != nil {
 		logf("refusing to start: the guard: %v", err)
 		return 1
 	}
@@ -322,7 +322,7 @@ func handOff(l *net.UnixListener, roleUID, control, attach int, relay *relayLink
 // the guard's routes lead nowhere: a space it routes reaches only what the
 // guard's own namespace does, which is nothing past the guest. Its control
 // plane is a documentation address (RFC 5737), refused as cyfr's would be.
-func startGuard(self string, person bool) error {
+func startGuard(self string, p *person) error {
 	for file, value := range map[string]string{
 		"/proc/sys/net/ipv4/ip_forward":     "1",
 		"/proc/sys/net/ipv4/icmp_ratelimit": "0",
@@ -332,7 +332,7 @@ func startGuard(self string, person bool) error {
 		}
 	}
 	cmd := exec.Command(self, "guard")
-	cmd.Env = guardEnv(person)
+	cmd.Env = guardEnv(p)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err

@@ -70,7 +70,7 @@ impl Home {
 }
 
 /// Someone of the home beside whoever signed in, whom it follows as it does
-/// them: `neighbour-<number>.dir.test`.
+/// them (`testing::neighbours_account`).
 async fn here(home: &Home, number: u64) -> PersonId {
     let person = neighbour(&home.sanctum, number).await;
     comes(&home.sanctum, person).await;
@@ -131,7 +131,8 @@ fn listed(mut people: Vec<(PersonId, Option<&str>)>) -> Vec<Value> {
 async fn everyone_the_home_lets_in_is_told_by_the_name_their_account_holds() {
     let home = home();
     home.directory.names(&alice().identifier, "alice");
-    home.directory.names("neighbour-2.dir.test", "gone");
+    home.directory
+        .names(&testing::neighbours_account(2), "gone");
     let me = home.alice().await;
     let a = person_of(&me);
     let nameless = here(&home, 1).await;
@@ -286,7 +287,7 @@ async fn an_account_the_registry_does_not_answer_of_holds_nobody_else_up() {
     let me = home.alice().await;
     let silent = here(&home, 1).await;
     let other = here(&home, 2).await;
-    let [first, second] = [1, 2].map(|number| format!("neighbour-{number}.dir.test"));
+    let [first, second] = [1, 2].map(testing::neighbours_account);
     home.directory.names(&first, "one");
     home.directory.names(&second, "two");
     reads_names(&home.sanctum).await;
@@ -334,7 +335,7 @@ async fn whoever_the_home_does_not_follow_is_not_told_to_the_registry_and_keeps_
     let home = home();
     let me = home.alice().await;
     let away = neighbour(&home.sanctum, 1).await;
-    let account = "neighbour-1.dir.test".to_owned();
+    let account = testing::neighbours_account(1);
     home.directory.names(&account, "one");
     reads_names(&home.sanctum).await;
     assert_eq!(home.directory.named(), [alice().identifier]);
@@ -353,6 +354,43 @@ async fn whoever_the_home_does_not_follow_is_not_told_to_the_registry_and_keeps_
     reads_names(&home.sanctum).await;
     assert_eq!(home.directory.named(), [alice().identifier]);
     assert_eq!(home.name_of(&me, away).await.as_deref(), Some("one"));
+}
+
+/// Each of what the home follows an account for has it read, and its name with it,
+/// and nothing else has either.
+#[tokio::test(start_paused = true)]
+async fn whoever_is_followed_for_any_reason_is_asked_of_by_name() {
+    let home = home_in_a_file();
+    let (folder, _) = home.file.as_ref().unwrap();
+    let late = i64::MAX;
+    let reasons = [
+        "UPDATE sanctum_people SET paused = 1 WHERE person_id = :p".to_owned(),
+        format!("INSERT INTO sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, opened_at, expires_at, ended) VALUES ('s', 's', :p, 'a', 'k', 'loopback', 1, {late}, 0)"),
+        "INSERT INTO sanctum_devices (device_kid, device_key, person_id, name, signing_kid, state, at, here_at) VALUES ('d', 'k', :p, 'n', 'k', 'admitted', 1, 1)".to_owned(),
+        "INSERT INTO sanctum_standings (standing_id, athanor_id, kind, state, security_rev, made_at) VALUES ('st', :a, 'feed', 'active', 1, 1)".to_owned(),
+        "INSERT INTO sanctum_shares (share_id, athanor_id, entry_id, audience_kind, state, made_at) VALUES ('sh', :a, 'e', 'everyone', 'live', 1)".to_owned(),
+        format!("INSERT INTO sanctum_door (door_id, kind, expires_at, by_person, at) VALUES ('i', 'invitation', {late}, :p, 1)"),
+        "UPDATE sanctum_people SET administrator = 1 WHERE person_id = :p; INSERT INTO sanctum_vault_entries (entry_id, athanor_id, name, kind, destination, disclosable, preferred, state, revision, entered) VALUES ('v', :a, 'c', 'oauth_client', '{}', 0, 0, 'live', 1, 1)".to_owned(),
+        // Nobody follows an administrator for that alone.
+        "UPDATE sanctum_people SET administrator = 1 WHERE person_id = :p".to_owned(),
+    ];
+    let mut followed = Vec::new();
+    for (number, reason) in (1..).zip(&reasons) {
+        let person = neighbour(&home.sanctum, number).await;
+        let athanor = testing::athanor_of(person);
+        let sql = reason
+            .replace(":p", &format!("'{person}'"))
+            .replace(":a", &format!("'{athanor}'"));
+        arca::testkit::by_hand(&folder.0, &sql);
+        let account = testing::neighbours_account(number);
+        followed.push(account);
+    }
+    followed.pop();
+    reads_names(&home.sanctum).await;
+    let mut asked = home.directory.named();
+    asked.sort();
+    assert_eq!(asked, followed);
+    assert_eq!(testing::followed(&home.sanctum).await, followed);
 }
 
 #[tokio::test(start_paused = true)]
@@ -377,7 +415,7 @@ async fn nobody_who_left_while_another_was_asked_of_is_told_to_the_registry() {
     looking.await.unwrap();
     asked.extend(home.directory.named());
     asked.sort();
-    let mut still_here = ["neighbour-1.dir.test".to_owned(), alice().identifier];
+    let mut still_here = [testing::neighbours_account(1), alice().identifier];
     still_here.sort();
     assert_eq!(asked, still_here);
 }
@@ -430,7 +468,7 @@ async fn whoever_cannot_be_seated_is_not_listed_and_not_asked_of() {
     let home = home();
     let me = home.alice().await;
     let away = here(&home, 1).await;
-    home.directory.names("neighbour-1.dir.test", "one");
+    home.directory.names(&testing::neighbours_account(1), "one");
     reads_names(&home.sanctum).await;
     assert_eq!(home.name_of(&me, away).await.as_deref(), Some("one"));
 
@@ -490,8 +528,8 @@ async fn nobody_learns_an_account_by_the_ids_they_are_told() {
         assert_eq!(sat["others"].as_array().map(Vec::len), Some(1), "{sat}");
         let people = raw(json!({ "thread": sat["thread"] }));
         let there = answer(home.thread(&caller, "people", people).await).to_string();
-        assert!(!there.contains("account") && !there.contains("dir.test"));
-        assert!(!sat.to_string().contains("dir.test"));
+        assert!(!there.contains("account") && !there.contains("per_"));
+        assert!(!sat.to_string().contains("per_"));
     }
 }
 
@@ -517,7 +555,7 @@ async fn whoever_goes_before_they_are_answered_of_is_asked_of_no_more_and_keeps_
     for _ in 0..2 {
         home.clock.advance_ms(DAY_MS);
         reads_names(&home.sanctum).await;
-        assert_eq!(home.directory.named(), ["neighbour-1.dir.test".to_owned()]);
+        assert_eq!(home.directory.named(), [testing::neighbours_account(1)]);
     }
     let named = home.name_of(&by_device(stays), a).await;
     assert_eq!(named.as_deref(), Some("alice"));
@@ -535,7 +573,7 @@ async fn whoever_goes_before_they_are_answered_of_is_asked_of_no_more_and_keeps_
         asked = home.directory.named();
     }
     // The one that was never asked of comes first, and the other after.
-    assert_eq!(asked, ["neighbour-2.dir.test".to_owned()]);
+    assert_eq!(asked, [testing::neighbours_account(2)]);
     testing::goes(&home.sanctum, stays).await;
     on_its_way.cancel();
     looking.await.unwrap();
@@ -550,7 +588,7 @@ async fn three_accounts_that_are_never_answered_of_hold_up_nobody_behind_them() 
     let mut people = Vec::new();
     for number in 1..=4 {
         people.push(here(&home, number).await);
-        let account = format!("neighbour-{number}.dir.test");
+        let account = testing::neighbours_account(number);
         match number {
             4 => home.directory.names(&account, "four"),
             _ => home.directory.never_answers_of(&account),
@@ -564,10 +602,7 @@ async fn three_accounts_that_are_never_answered_of_hold_up_nobody_behind_them() 
     // The next begins with whoever was not tried.
     reads_names(&home.sanctum).await;
     let asked = home.directory.named();
-    assert_eq!(
-        asked.first().map(String::as_str),
-        Some("neighbour-4.dir.test")
-    );
+    assert_eq!(asked.first(), Some(&testing::neighbours_account(4)));
     assert_eq!(home.name_of(&me, people[3]).await.as_deref(), Some("four"));
 }
 
@@ -597,7 +632,7 @@ async fn an_answer_that_is_none_leaves_whoever_came_in_to_be_asked_of_again() {
     // Three such answers in a row are a registry that does not answer.
     for number in 1..=4 {
         here(&home, number).await;
-        let account = format!("neighbour-{number}.dir.test");
+        let account = testing::neighbours_account(number);
         home.directory.answers_of_name(&account, b"{}".to_vec());
     }
     reads_names(&home.sanctum).await;

@@ -410,7 +410,7 @@ macro_rules! statements {
             const ALL: &'static [$crate::Statement] = &[$($all),*];
         }
     };
-    (@of $domain:ident [$($all:expr,)*] $name:ident = query $sql:literal; $($rest:tt)*) => {
+    (@of $domain:ident [$($all:expr,)*] $name:ident = query $sql:expr; $($rest:tt)*) => {
         $crate::statements!(@one Query $domain $name $crate::Shape::Query { sql: $sql });
         $crate::statements!(@of $domain [$($all,)* *$name.statement(),] $($rest)*);
     };

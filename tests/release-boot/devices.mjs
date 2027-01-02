@@ -1,65 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The `devices` case of boot.sh: ADMITS and REFUSES, who are signed in at the
-// home of CELL by the two cookies on standard input and have no device there
-// yet, and the device the account of each lists.
+// The `devices` case of boot.sh: ADMITS, who is signed in at the home of CELL by
+// the cookie on standard input and has no device there yet, the computer that is
+// kept beside their account, and ANOTHER, whom the home knows too.
 //
-//   node tests/release-boot/devices.mjs CELL ADMITS REFUSES < COOKIES
+//   node tests/release-boot/devices.mjs CELL ADMITS ANOTHER < COOKIE
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { confirmCard, deviceOf, greetDevice, letsIn, newDevice, refuseDevice } from "../browser/device.mjs";
+import { confirmCard, deviceOf, greetDevice, letsIn, newDevice } from "../browser/device.mjs";
 import { passkeyAnswers } from "../lib/home.mjs";
 import { Cell } from "./fixture.mjs";
 
 const [folder, ...names] = process.argv.slice(2);
 const cell = new Cell(folder);
-const cookies = readFileSync(0, "utf8").trim().split(" ");
-/** Who `name` is here: their session, their account's device and how that says hello. */
-const [admits, refuses] = names.map((name, nth) => {
-  const [session, account] = [cell.session(cookies[nth]), cell.account(name)];
-  const { home } = session;
-  const device = deviceOf(account);
-  const greets = () => greetDevice(device, { identifier: account.identifier, base: home.origin, upgrades: () => home.upgrade("/device/websocket") });
-  /** Has it say hello and wait, until their passkey signs on it that it is let in, and answers its channel and what was signed. */
-  const comesIn = async () => {
-    const { channel, outcome } = greets();
-    const { waits, request } = await letsIn(channel, (request) => passkeyAnswers(account, request));
-    const came = await outcome;
-    assert.ok(waits && came.channel, `a device its person let in does not stand: ${came.code} ${JSON.stringify(came.refused)}`);
-    return { channel: came.channel, request };
-  };
-  return { session, home, device, greets, comesIn };
-});
+const session = cell.session(readFileSync(0, "utf8").trim());
+const [admits, another] = names.map((name) => cell.account(name));
+const { home } = session;
+const device = deviceOf(admits);
+const greets = () => greetDevice(device, { base: home.origin, upgrades: () => home.upgrade("/device/websocket") });
 
-/** Holds a device that is out to asking its person nothing where they are signed in, and to being let back in where it is. */
-async function isOut({ session, greets, comesIn }) {
-  const out = greets();
-  await out.channel.waits;
-  assert.deepEqual((await session.call("pairing.waiting", {})).waiting.devices, []);
-  out.channel.close();
-  const { channel, request } = await comesIn();
-  assert.equal(request.removed, true);
-  channel.close();
+/** Has the device say hello and wait, until `account`'s passkey signs on it that it is let in: what it was told, what was signed, and what came of it. */
+async function signedBy(account) {
+  const { channel, outcome } = greets();
+  const said = await letsIn(channel, (request) => passkeyAnswers(account, request));
+  return { ...said, ...(await outcome) };
+}
+/** The same by its person's own, which lets it in. */
+async function comesIn() {
+  const came = await signedBy(admits);
+  assert.ok(came.channel, `a device its person let in does not stand: ${came.code} ${JSON.stringify(came.refused)}`);
+  return came;
 }
 
-// One its person refuses is told so where it waits, and waits on as one that is out.
-const waits = refuses.greets();
-const { waited, refused: answered } = await refuseDevice(refuses.session, refuses.device);
-assert.deepEqual([waited.name, answered], [refuses.device.name, { device: refuses.device.kid }]);
-for (const until = Date.now() + 30_000; waits.channel.told.length < 2; await new Promise((resolve) => setTimeout(resolve, 50))) assert.ok(Date.now() < until, "a device that was refused is not told so");
-assert.match(waits.channel.told[1], /^This device was removed here, /);
 // It gets nothing while it waits: what it asks the home ends its channel.
-assert.equal((await waits.channel.intent("athanor.get")).error.class, "closed");
-assert.equal(await waits.channel.closed, 4401);
-await isOut(refuses);
+const early = greets();
+assert.match(await early.channel.waits, /^This device is new here\./);
+assert.equal((await early.channel.intent("athanor.get")).error.class, "closed");
+assert.equal(await early.channel.closed, 4401);
+assert.deepEqual((await session.call("session.list", {})).listed.devices, []);
 
-const { session, home, device, comesIn } = admits;
 const change = { label: "signed on a device" };
-
 const { channel, request } = await comesIn();
 assert.deepEqual([request.audience, request.removed], [home.origin, undefined]);
 
@@ -67,7 +51,7 @@ assert.deepEqual([request.audience, request.removed], [home.origin, undefined]);
 const idem = randomUUID();
 const asks = (confirmation) => session.call("channel.create", change, { idem, confirmation });
 const { card } = await asks().then(() => assert.fail("a change is made that nobody signed for"), (why) => why.rejection);
-// An answer that is well made, by a key the account does not list.
+// An answer that is well made, by a key that is not the device's.
 const stranger = { ...newDevice(), kid: device.kid };
 const wrong = await confirmCard(channel, stranger, card, { home: home.origin });
 assert.equal(wrong.error?.class, "unauthenticated", "another key's signature is taken");
@@ -85,4 +69,11 @@ assert.ok((await channel.intent("channel.create", { label: "asked for on a devic
 await session.confirmed("pairing.remove", { device: device.kid });
 assert.equal(await channel.closed, 4403);
 assert.equal((await channel.intent("athanor.get")).error.class, "closed");
-await isOut(admits);
+
+// It is out until its person signs for it: nobody else's passkey lets it in, for them or for its person.
+const theirs = await signedBy(another);
+assert.match(theirs.waits, /^This device is no longer let in here\./);
+assert.deepEqual([theirs.code, theirs.refused?.class], [4401, "unauthenticated"], "somebody else's passkey lets a person's device in");
+const back = await comesIn();
+assert.equal(back.request.removed, true);
+back.channel.close();

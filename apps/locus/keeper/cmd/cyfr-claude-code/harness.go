@@ -29,7 +29,7 @@ import (
 var (
 	nodePath   = "/usr/local/bin/node"
 	bridgePath = "/opt/cyfr/lib/claude-code/bridge.mjs"
-	stubBinary = "/opt/cyfr/bin/cyfr-stub"
+	stubBinary = brainwire.StubPath
 )
 
 // bridgeArgv starts the bridge on the SDK in the row's folder `home`, where

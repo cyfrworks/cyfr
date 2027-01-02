@@ -173,7 +173,7 @@ $defs:
       header: { type: string, minLength: 1, maxLength: 64 }
       prefix: { type: string, maxLength: 32 }
       # The header that tells one delivery from another. One sent twice is
-      # taken once.
+      # taken once. The signature does not cover it: it is the sender's word.
       delivery: { type: string, minLength: 1, maxLength: 64 }
   Starts:
     oneOf:

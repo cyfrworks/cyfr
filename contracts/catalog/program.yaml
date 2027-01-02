@@ -199,9 +199,11 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [program]
+      required: [program, seen]
       properties:
         program: { $ref: "#/$defs/Name" }
+        # The revision it was removed at: one added under its name since stays.
+        seen: { $ref: "#/$defs/Revision" }
     answers:
       deleted:
         type: object

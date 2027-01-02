@@ -36,8 +36,8 @@ use prima::{
     StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::cards::{
-    Also, Checked, Code, Defined, Defining, Definition, Fact, FactKind, Line, LineKind, To,
-    ToolVersion, credential_sent, credential_shown, one_of_several,
+    Also, Chain, Checked, Code, Defined, Defining, Definition, Fact, FactKind, Line, LineKind,
+    Link, To, ToolVersion, credential_sent, credential_shown, one_of_several,
 };
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
@@ -125,9 +125,12 @@ const REAGENT: &str = "r:local.http:2.0.4";
 /// The same, whichever version of it.
 const TOOL: &str = "r:local.http";
 /// What a card says beside what is always allowed to it.
-const VERSIONS: &str = "Every version of r:local.http you use from the same maker";
+/// It answers what waits already too, which its card says.
+const VERSIONS: &str = "Every version of r:local.http you use from the same maker, and cards already waiting for the same";
 /// What is allowed for good to one of a crew is allowed to all of them.
 const CREW: &str = "Your Aqua and everyone in your crew";
+const CREW_TOO: &str =
+    "Your Aqua and everyone in your crew, and cards already waiting for the same";
 /// What a test's teller seals a secret into.
 const SEALED: &str = "sealed-by-the-teller";
 
@@ -176,6 +179,7 @@ const fn declared(
         fresh: None,
         replay: Replay::Keyed,
         reduces_authority: Reduces::No,
+        gives_room: false,
         recorded: true,
         resource,
         labels: &[],
@@ -312,9 +316,13 @@ impl EntryFacts for Reagents {
     fn makers(
         &self,
         _rows: &AthanorRead<'_, '_>,
-        _entry: &EntryRef,
+        entry: &EntryRef,
     ) -> Result<Vec<(Digest, String)>, Refusal> {
-        Ok(Vec::new())
+        // Versions of this one from two makers were chosen.
+        let is_of_two = entry.to_string() == "r:local.twice";
+        let makers = ["one", "another"].into_iter().filter(|_| is_of_two);
+        let maker = |it: &str| (Digest::of(it.as_bytes()), format!("{it} maker"));
+        Ok(makers.map(maker).collect())
     }
 }
 
@@ -580,7 +588,8 @@ fn home_of_parts(
             .with::<grants_of::Connect>()
             .with::<grants_of::Add>()
             .with::<grants_of::Issue>()
-            .with::<tally::Forget>(),
+            .with::<tally::Forget>()
+            .with::<tally::Clear>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         // What the teller is asked of is what the home's own rows keep.
@@ -1701,15 +1710,12 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
         .iter()
         .map(|fact| (fact.label.as_str(), fact.value.as_str()))
         .collect();
-    // It is known by its name before its id, and the digest nobody reads is
-    // the last of it.
+    // It is known by its name alone, and the digest nobody reads is the last of it.
     let at = |label| facts.iter().position(|fact| fact.0 == label);
-    let on = format!("“OpenAI” ({KEY})");
     assert_eq!(facts[at("Name").unwrap()].1, "OpenAI");
-    assert_eq!(facts[at("On").unwrap()].1, on);
-    assert!(at("Name") < at("On"), "{facts:?}");
+    assert_eq!(at("On"), None, "{facts:?}");
     assert_eq!(
-        at("Fingerprint of what this secret is limited to"),
+        at("Fingerprint of what this credential is limited to"),
         Some(facts.len() - 1),
         "{facts:?}"
     );
@@ -1766,6 +1772,7 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
 async fn a_confirmation_is_signed_by_a_key_of_the_account_and_no_other() {
     let home = home();
     let me = home.alice().await;
+    drop(home.lets_device_in(&alice()).await);
     let args = a_key("OpenAI", "api_key", KEY, 1);
     let card = asked(home.put(&me, raw(args.clone())).await);
     let shown = home.card(&me, card).await;
@@ -2100,6 +2107,17 @@ fn gets(host: &str) -> LineKind {
     }
 }
 
+/// Each of these reagents started the next, and the last asks.
+fn reagents<const N: usize>(links: [(&str, Code); N]) -> Chain {
+    let links = links.into_iter().map(|(entry, code)| Link {
+        code,
+        entry: Some(EntryRef::parse(entry).unwrap()),
+    });
+    let mut links: Vec<_> = links.collect();
+    let asks = links.pop().unwrap();
+    Chain::of(links, asks)
+}
+
 fn http(run: RunId, me: PersonId, number: u64, code: &str) -> Line {
     Line {
         by: Actor::Run {
@@ -2108,8 +2126,7 @@ fn http(run: RunId, me: PersonId, number: u64, code: &str) -> Line {
         },
         fence: Generation::FIRST,
         number,
-        code: Code::whole(Digest::of(code.as_bytes())),
-        entry: Some(EntryRef::parse(REAGENT).unwrap()),
+        chain: reagents([(REAGENT, Code::whole(Digest::of(code.as_bytes())))]),
         digest: Digest::of(format!("GET https://example.com/{number}").as_bytes()),
         kind: gets("example.com"),
         facts: vec![Fact {
@@ -3136,7 +3153,9 @@ async fn a_key_its_account_removed_signs_nobody_in_and_keeps_nobody_in() {
 #[tokio::test]
 async fn a_log_that_lost_entries_or_goes_another_way_is_not_believed() {
     let home = home();
-    let alice = alice();
+    let mut alice = alice();
+    alice.log = alice.recovered();
+    home.directory.serve(&alice.identifier, alice.log.clone());
     home.signs_in(&alice).await.unwrap();
     let refused = |log: Vec<String>| {
         home.directory.serve(&alice.identifier, log);
@@ -3568,7 +3587,7 @@ async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
     let bound = |card: &Card| {
         let facts = card.facts.iter();
         let fact =
-            facts.filter(|fact| fact.label == "Fingerprint of what this secret is limited to");
+            facts.filter(|fact| fact.label == "Fingerprint of what this credential is limited to");
         let said: Vec<_> = fact.map(|fact| fact.value.clone()).collect();
         assert_eq!(said.len(), 1, "{:?}", card.facts);
         said[0].clone()

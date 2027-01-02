@@ -29,8 +29,9 @@ import (
 // its folder.
 
 const (
-	// mostBundle is the longest that a teller's sealed files are, and mostSealed
-	// the most it says as it seals them.
+	// mostBundle is the longest that a teller's sealed files are
+	// (contracts/vectors/teller_transfer.json), and mostSealed the most it says as it
+	// seals them.
 	mostBundle = 3 << 20
 	mostSealed = mostBundle + 4096
 )

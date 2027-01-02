@@ -32,7 +32,7 @@ import { assetInterrupted } from "./port.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
 import { Sent } from "./sent.ts";
-import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
+import { CanvasStore, type Draft, type Notice, type Told, labelOf, saidOf } from "./store.ts";
 import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { ACTED, kindOf, propsOf } from "./types.ts";
 import { type StageLoad, Viewports } from "./viewport3d.ts";
@@ -42,6 +42,8 @@ export interface CanvasOptions {
   port: CanvasPort;
   /** The tiles of the thread this is the canvas of. */
   tiles: Tiles;
+  /** What its person filled in in forms of this canvas and did not send, where the thread keeps that beyond this view. */
+  drafts?: Map<NodeId, Draft>;
   thread: string;
   live?: boolean;
   /** Whether others are seated in this thread. */
@@ -130,10 +132,11 @@ function does({ did, revision }: Acted, of: NodeView | undefined): string {
   if ("switched" in did) return did.switched ? "Switched on" : "Switched off";
   const fields = propsOf(of, "form")?.fields ?? [];
   const asItWas = of?.changed === revision;
+  // Its fields are called as the form calls them now, which may be otherwise than as it was sent: that is said.
   return `Sent: ${did.sent.map(({ key, value }) => {
     const field = fields.find((one) => one.key === key);
     return `${field ? labelOf(field) : key} = ${saidOf(value, asItWas ? field?.choices : [])}`;
-  }).join("; ")}`;
+  }).join("; ")}${asItWas ? "" : " (the form has changed since)"}`;
 }
 
 export function canvasView(options: CanvasOptions): CanvasView {
@@ -218,7 +221,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   undo.replaceChildren(symbol("undo"), el("span", {}, "Undo"));
   const bar = el("header", { class: "cv-bar" }, el("strong", { class: "cv-name" }, "Canvas"), status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip, more);
 
-  const store = new CanvasStore(port, thread, notice, (person) => name(person) === "You");
+  const store = new CanvasStore(port, thread, notice, (person) => name(person) === "You", options.drafts);
   const presence = new Presence(
     port,
     thread,
@@ -513,7 +516,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function notice({ node, by, says }: Notice): void {
     const of = node === undefined ? undefined : store.view(node);
-    const line = el("li", {}, `${of ? `${calledAmong(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
+    const line = el("li", {}, `${of ? `${calledAmong(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? aquaOf(drawing, by.person) : name(by.person)}.` : ""}`);
     notices.append(line);
     clock.after(NOTICE_MS, () => line.remove());
   }
@@ -599,20 +602,35 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let listing = 0;
   /** Whose users the open list is of. */
   let actsOf: NodeId | undefined;
+  /** Closes the open list, as its own key does. */
+  let closesActs = () => {};
+  acts.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || acts.hidden) return;
+    event.stopPropagation();
+    closesActs();
+  });
   async function showActs(node: NodeId): Promise<void> {
     const of = store.view(node);
     if (!of) return;
     actsOf = node;
     const mine = ++listing;
     const list = el("ol", {});
-    acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, button("Close", () => (acts.hidden = true)));
+    // The keyboard is in the list while it stands there, and back at what opened it once it is closed.
+    const from = document.activeElement as HTMLElement | null;
+    closesActs = () => {
+      acts.hidden = true;
+      if (from?.isConnected) focuses(from);
+    };
+    const close = button("Close", closesActs);
+    acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, close);
     acts.hidden = false;
+    focuses(close);
     try {
       const wanted = () => listing === mine && !acts.hidden;
       const read = await readActs(of, (page) => void list.append(...page.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act, store.view(node))}`))), wanted);
       if (read && list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
     } catch {
-      if (!ended && listing === mine) list.append(el("li", { class: "trouble" }, "That couldn’t be read."));
+      if (!ended && listing === mine) list.append(el("li", { class: "trouble", role: "alert" }, "That couldn’t be read."));
     }
   }
 

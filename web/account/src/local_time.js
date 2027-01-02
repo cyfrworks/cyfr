@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The one form of a time a person reads on the pages they open after
-// signing in (Settings, Devices and the account pages): the day, month,
+// signing in (Settings, Security and the account pages): the day, month,
 // year, hour and minute in the browser's own time zone, with that zone
 // named, so a time never reads as another zone's.
 

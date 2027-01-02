@@ -299,7 +299,7 @@ fn cleared<'x>(
     let said = Said {
         by: call.actor(),
         fence,
-        code: asking::aqua(own),
+        chain: asking::aqua(own),
         read_scopes: drew_on,
         digest: said(args, files)?,
         asked: None,
@@ -325,8 +325,7 @@ fn cleared<'x>(
         by: said.by,
         fence,
         number: asking::number(question, |it| cards.is_used_up(tx, said.by, fence, it))?,
-        code: said.code,
-        entry: None,
+        chain: said.chain,
         digest: said.digest,
         kind: LineKind::Aloud { widening },
         facts: shown(args, called),

@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The one file of what the device keeps (`kept`). It is read as the program starts, and
-//! written whole or not at all: a program that ends in the middle leaves the one that
-//! was there.
+//! again where it could not be. It is written whole or not at all: a program that ends in
+//! the middle leaves the one that was there.
 //!
 //! **What came of a write is what is there after it,** and not what one of its steps
 //! said: a step may be done that says it was not. So wherever one fails it is read again
@@ -45,15 +45,25 @@ impl<In: Folder> Store<In> {
     /// What is kept in `folder`: nothing yet, where there is no file. Of one that does
     /// not read nothing is taken, and it stands until the next is written.
     pub fn open(folder: In) -> (Self, Result<Kept, Unread>) {
-        let read = found(&folder).unwrap_or(Err(Unread));
-        let there = Mutex::new(There::is(read.clone().unwrap_or_default()));
-        (Self { folder, there }, read)
+        let there = Mutex::default();
+        let store = Self { folder, there };
+        let read = store.reads();
+        (store, read)
+    }
+
+    /// The same as it is now, for a program that could not read it before.
+    pub fn reads(&self) -> Result<Kept, Unread> {
+        let mut there = self.there.lock().unwrap_or_else(PoisonError::into_inner);
+        // Where the folder says nothing, what a write may have left is there still.
+        let read = found(&self.folder).map_err(|_| Unread)?;
+        *there = There::is(read.clone().unwrap_or_default());
+        read
     }
 
     /// Keeps `kept` in the place of all before, and answers what is there then. Where it
-    /// could not be written, the next start goes by what was there before, but never by
-    /// one that would let somebody in whom its person did not want in any more, or
-    /// remove what is to stay.
+    /// could not be written, the next start goes by what was there before. One that would
+    /// let somebody in whom its person did not want in any more, or remove what is to
+    /// stay, is set aside, and where the disk takes not even that its person is told.
     pub fn keep(&self, kept: &Kept) -> There {
         // It is held while the file is written: what is written last is what was kept
         // last.
@@ -64,13 +74,17 @@ impl<In: Folder> Store<In> {
 
     fn writes(&self, kept: &Kept, before: &There) -> There {
         let next = self.folder.write(NEXT, kept.write().as_bytes());
+        // Until then the file itself is as it was, whatever became of the next.
+        let is_next = next.is_ok();
         let put = next.and_then(|()| self.folder.rename(NEXT, FILE));
         let mut there = if put.is_ok() {
             There::is(kept.clone())
         } else {
-            // Where nothing can be read either, it is the one or the other.
-            self.finds()
-                .unwrap_or_else(|| before.clone().or(kept.clone()))
+            self.finds().unwrap_or_else(|| {
+                // Where nothing can be read either, it is the one or the other.
+                let may_be = is_next.then(|| kept.clone());
+                may_be.into_iter().fold(before.clone(), There::or)
+            })
         };
         if there.all(|it| it == kept) {
             // What is set aside counts no more, where it is not that which is there. One
@@ -116,14 +130,14 @@ mod tests {
     use super::*;
     use crate::kept::Owed;
     use crate::links::AttemptId;
-    use crate::signin::{Account, Attempt, Pending};
-    use crate::testkit::{Fails, FakeDraw, FakeFolder, FakeHolder};
+    use crate::signin::{Account, Attempt};
+    use crate::testkit::{Fails, FakeDraw, FakeFolder};
 
     /// A record of each kind that the next start takes otherwise.
     fn records() -> Vec<Kept> {
         let digit = "7".repeat(64);
         let account = format!(
-            r#"{{"identifier": "per_{digit}", "handle": "alice", "seq": 1, "head": "sha256:{digit}", "signed_in": true}}"#
+            r#"{{"identifier": "per_{digit}", "handle": "alice", "seq": 1, "head": "sha256:{digit}", "key": "sha256:{digit}", "signed_in": true}}"#
         );
         let account = Account::read(&json::read(account.as_bytes()).unwrap()).unwrap();
         let of = |signed_in: bool, owed: Option<Owed>| {
@@ -138,10 +152,8 @@ mod tests {
         let draw = FakeDraw::default();
         let opens = || {
             let id = AttemptId::draw(&draw);
-            let kid = FakeHolder::of_seed([3; 32]).key().kid();
-            let attempt = Attempt { id, expires_at: 9 };
             let mut kept = of(false, None);
-            kept.pending = Some(Pending { attempt, kid });
+            kept.pending = Some(Attempt { id, expires_at: 9 });
             kept
         };
         let mut hushed = of(true, None);
@@ -159,7 +171,8 @@ mod tests {
     }
 
     /// What is answered is what the next start finds, whichever step fails, and whether
-    /// or not it was done all the same. Where nothing can be read it is among what may be.
+    /// or not it was done all the same. Where nothing can be read it is among what may be,
+    /// also once that was tried again.
     #[test]
     fn what_a_write_came_to_is_what_is_there() {
         let whole = [Fails::FULL, Fails::STUCK];
@@ -180,9 +193,10 @@ mod tests {
             .flat_map(|it| records.iter().map(move |next| (it, next)))
             .enumerate()
         {
-            for (then, fails) in records
+            for (then, fails, reads) in records
                 .iter()
                 .flat_map(|it| fails.iter().map(move |f| (it, *f)))
+                .flat_map(|(then, fails)| [(then, fails, false), (then, fails, true)])
             {
                 let folder = FakeFolder::of(before);
                 let (store, read) = Store::open(folder.clone());
@@ -191,6 +205,9 @@ mod tests {
                 let mut all = vec![before];
                 for kept in [next, then] {
                     all.push(kept);
+                    if reads {
+                        let _ = store.reads();
+                    }
                     let (there, is) = (store.keep(kept), folder.finds());
                     assert!(there.any(|it| *it == is), "{nth} {fails:?}");
                     if !fails.is_blind {
