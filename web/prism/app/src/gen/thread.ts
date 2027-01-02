@@ -192,7 +192,7 @@ export const operations = {
     }
   },
   "thread.stop": {
-    "replay": "safe",
+    "replay": "keyed",
     "words": {
       "labels": {
         "thread": "Thread"

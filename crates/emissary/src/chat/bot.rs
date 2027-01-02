@@ -258,6 +258,18 @@ impl Bot {
         answered
     }
 
+    /// The key of what `message` asks there, made of the platform's own id of it:
+    /// delivered twice, it is done once, also where the chat was paired again
+    /// meanwhile. An id is as long as its platform likes and of any characters, and
+    /// a key is not: it has the hash of it.
+    fn once(&self, chat: &str, message: &str) -> String {
+        let platform = self.voice.bridge.platform().name();
+        let bot = self.bot.to_string();
+        let parts = [platform, &bot, chat, message].map(|it| format!("{}:{it}", it.len()));
+        let said = Digest::of(parts.concat().as_bytes()).hex();
+        format!("chat:{said}")
+    }
+
     /// Calls `name` as whoever is spoken to there.
     async fn calls(
         &self,
@@ -314,9 +326,15 @@ impl Bot {
             let stop = Stop {
                 thread: told.thread,
             };
-            self.calls(&caller, "thread.stop", None, &stop).await
+            let idem = Some(self.once(&chat, message));
+            let stopped = self.calls(&caller, "thread.stop", idem, &stop).await;
+            if stopped.as_ref().is_ok_and(|it| it.is_repeat) {
+                // It was answered as it came first, and stops nothing that began since.
+                return Ok(());
+            }
+            stopped
         } else {
-            let idem = Some(once(channel, message));
+            let idem = Some(self.once(&chat, message));
             self.calls(&caller, "message.send", idem, &Send { body })
                 .await
         };
@@ -383,7 +401,7 @@ impl Bot {
             revision,
             verdict: verdict.word(),
         };
-        let idem = Some(once(channel, message));
+        let idem = Some(self.once(&chat, message));
         match self.calls(&caller, "system.settle", idem, &settle).await {
             Ok(_) => {
                 voice.replies(chat, card::done(verdict));
@@ -392,15 +410,6 @@ impl Bot {
             Err(why) => not_done(&voice, chat, why),
         }
     }
-}
-
-/// The key of what `message` asks of `channel`'s person, made of the
-/// platform's own id of it: delivered twice, it is done once. An id is as
-/// long as its platform likes and of any characters, and a key is not: it
-/// has the hash of it.
-fn once(channel: StandingId, message: &str) -> String {
-    let message = Digest::of(message.as_bytes()).hex();
-    format!("chat:{channel}:{message}")
 }
 
 /// What becomes of a message whose call was refused.

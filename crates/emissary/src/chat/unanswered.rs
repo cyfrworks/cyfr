@@ -181,11 +181,21 @@ mod tests {
             .filter_map(|line| line.trim().strip_prefix("- "))
             .collect();
         assert!(reasons.len() > 15, "{reasons:?}");
-        // No turn ends by either of these: the home says why something waits, and a
-        // chat is told that as it stands.
+        // No turn ends by either of these: the home says why something waits, a
+        // chat is told that as it stands, and a screen says the same.
         let waits = ["nobody", "not_begun"];
         assert_eq!(reasons[..2], waits);
         assert_eq!(waits.map(says), [None, None]);
+        let home = include_str!("../../../aqua/src/turns.rs");
+        for (why, named) in waits.iter().zip(["NOBODY_YET", "NOT_BEGUN"]) {
+            let begins = format!("const {named}: &str = \"");
+            let says = home.split_once(&begins).unwrap().1;
+            let lines = says.split_once("\";").unwrap().0.split("\\\n");
+            let says: String = lines.map(str::trim_start).collect();
+            let says = says.replace('\'', "’");
+            let entry = format!("  {why}: {{ says: () => \"{says}\"");
+            assert!(prism.contains(&entry), "{entry}");
+        }
         let mut own = Vec::new();
         for why in reasons.into_iter().skip(waits.len()) {
             let says = says(why).unwrap_or_else(|| panic!("{why} is said nowhere"));

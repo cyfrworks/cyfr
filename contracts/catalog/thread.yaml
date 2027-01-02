@@ -108,7 +108,7 @@ operations:
     caller: any
     scope: athanor
     kernel_only: false
-    replay: safe
+    replay: keyed
     reduces_authority: true
     recorded: true
     resource: { arg: thread, kind: thread }

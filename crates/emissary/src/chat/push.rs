@@ -33,6 +33,10 @@ const LATER: Refusal = surface(
     "This couldn't be accepted right now.",
 );
 
+/// For how long a platform sends again what was not taken: Meta for seven days,
+/// and no other posts. It is well within what the key of a message is kept for.
+const REPEATS_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+
 /// The most a challenge spans.
 const MAX_CHALLENGE_BYTES: usize = 128;
 
@@ -178,11 +182,13 @@ impl Gateway {
         let bot = bot.ok_or(LATER)?;
         // What this bridge does not know is none the better for coming again.
         let pushed = bridge.parse_push(&RawPush { body }).unwrap_or_default();
-        let channels = sanctum.channels();
+        let (channels, now) = (sanctum.channels(), sanctum.store().now().0);
         let mut losses = Vec::new();
         for each in pushed {
             let (message, word) = match each {
-                Pushed::Said(message) => {
+                // It is none that its platform sends again by itself.
+                Pushed::Said(_, at) if now > at.saturating_add(REPEATS_FOR_MS) => continue,
+                Pushed::Said(message, _) => {
                     let taken = bot.takes(message, Some(&posted)).await;
                     taken.map_err(|_| LATER)?;
                     continue;

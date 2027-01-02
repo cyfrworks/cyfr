@@ -290,7 +290,7 @@ pub mod thread {
             kernel_only: false,
             door: ::prima::op::Door::Sync,
             fresh: None,
-            replay: ::prima::op::Replay::Safe,
+            replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
             resource: Some(::prima::op::Resource {
@@ -321,6 +321,7 @@ pub mod thread {
             Some(::prima::ThreadRef::Own(args.thread))
         }
     }
+    impl ::prima::op::Keyed for ThreadStop {}
     /// Which of your threads have something you haven't seen.
     pub struct ThreadUnread;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -1046,6 +1047,11 @@ pub mod thread {
         fn stop(
             &self,
             call: ::sanctum::Admitted<ThreadStop>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ThreadStopAnswer, ::prima::Refusal>>;
+        /// What `stop` answered the same call before, from the caller's own rows.
+        fn stop_repeat(
+            &self,
+            call: ::sanctum::Repeat<ThreadStop>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadStopAnswer, ::prima::Refusal>>;
         /// Which of your threads have something you haven't seen.
         fn unread(

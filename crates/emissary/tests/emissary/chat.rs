@@ -135,7 +135,12 @@ impl ChatBridge for Platforms {
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError> {
         let text = std::str::from_utf8(&raw.body).map_err(|_| BridgeError::Malformed)?;
         let read = |line: &str| match line.splitn(3, ' ').collect::<Vec<_>>()[..] {
-            [chat, message, body] => Pushed::Said(wrote(chat, message, body)),
+            // Written long ago.
+            ["old", chat, said] => {
+                let (message, body) = said.split_once(' ').unwrap();
+                Pushed::Said(wrote(chat, message, body), 0)
+            }
+            [chat, message, body] => Pushed::Said(wrote(chat, message, body), u64::MAX),
             ["there", message] => Pushed::Arrived(message.to_owned()),
             ["lost", message] => Pushed::Refused(message.to_owned()),
             _ => Pushed::Undelivered(line.to_owned()),
@@ -731,6 +736,12 @@ async fn a_stop_is_a_stop_and_no_message() {
     assert_eq!(chats.writes("77", "/stop").await, Ok(()));
     assert_eq!(chats.hears().await.1, "Stopped.");
     assert_eq!(chats.sent(), ["Hi"]);
+    // It comes again once something else goes on: that is none it was for.
+    let stop = chats.place;
+    chats.house.thread.turn("working");
+    assert_eq!(chats.delivered("77", stop, "/stop").await, Ok(()));
+    chats.hears_nothing().await;
+    assert_eq!(chats.house.thread.stopped.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
