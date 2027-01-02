@@ -493,7 +493,7 @@ $code = Run $Installer "/S"
 if ($code) { throw "the installer ended with $code" }
 $before = Join-Path $env:TEMP "CYFR-0.0.1-updater-of-before"
 New-Item -ItemType Directory $before | Out-Null
-Set-Content (Join-Path $before "CYFR-0.0.1-installer.exe") "of an update before"
+Set-Content (Join-Path $before "installer.exe") "of an update before"
 Opens $app | Out-Null
 if (Test-Path -LiteralPath $before) { throw "the installer of an update before stays" }
 Set-Content $written "by this one"
