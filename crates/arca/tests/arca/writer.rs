@@ -48,35 +48,39 @@ async fn a_transaction_stays_whole_or_not_at_all() {
     assert_eq!(seen(&store).await, Ok(vec![3]));
 }
 
-/// The one test that waits: a transaction has a quarter of a second, for
-/// all it does, unless it says it needs longer.
+enum Endless {}
+impl Domain for Endless {
+    const PREFIX: &'static str = "endless_";
+    const AFTER: &'static [&'static str] = &[];
+    const MIGRATIONS: &'static [Migration] = &[Migration {
+        name: "0001_rows",
+        sql: "CREATE TABLE endless_rows (n INTEGER NOT NULL PRIMARY KEY) STRICT",
+    }];
+    const TABLES: &'static [Table] = &[Table {
+        name: "endless_rows",
+        scope: TableScope::Home,
+    }];
+    const SEARCH: &'static [arca::SearchIndex] = &[];
+}
+arca::statements! { Endless;
+    ALL = query "WITH RECURSIVE e (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM e)
+        SELECT count(*) AS n FROM e";
+    GROW = insert endless_rows (n);
+    SPIN = update endless_rows
+        set "n = (WITH RECURSIVE e (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM e) SELECT max(i) FROM e)"
+        where "n = :n";
+    ROWS = query "SELECT count(*) AS n FROM endless_rows";
+    COUNTS = query "WITH RECURSIVE e (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM e WHERE i < 5000)
+        SELECT count(*) AS n FROM e";
+}
+const ENDLESS: &[DomainSpec] = &[DomainSpec::of::<Endless>()];
+
+/// The one test that waits. A transaction has a quarter of a second: a
+/// statement of it that still runs then is stopped, unless it says that its
+/// statements need longer. One that comes to its end later than that is
+/// written all the same, and none that takes longer than two seconds is.
 #[tokio::test]
 async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
-    enum Endless {}
-    impl Domain for Endless {
-        const PREFIX: &'static str = "endless_";
-        const AFTER: &'static [&'static str] = &[];
-        const MIGRATIONS: &'static [Migration] = &[Migration {
-            name: "0001_rows",
-            sql: "CREATE TABLE endless_rows (n INTEGER NOT NULL PRIMARY KEY) STRICT",
-        }];
-        const TABLES: &'static [Table] = &[Table {
-            name: "endless_rows",
-            scope: TableScope::Home,
-        }];
-        const SEARCH: &'static [arca::SearchIndex] = &[];
-    }
-    arca::statements! { Endless;
-        ALL = query "WITH RECURSIVE e (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM e)
-            SELECT count(*) AS n FROM e";
-        GROW = insert endless_rows (n);
-        SPIN = update endless_rows
-            set "n = (WITH RECURSIVE e (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM e) SELECT max(i) FROM e)"
-            where "n = :n";
-        ROWS = query "SELECT count(*) AS n FROM endless_rows";
-    }
-    const ENDLESS: &[DomainSpec] = &[DomainSpec::of::<Endless>()];
-
     let folder = Folder::new();
     let opening = Store::open(&folder, prima::HomeId::mint([1; 10]), None, ENDLESS, None)
         .await
@@ -98,7 +102,8 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
     let read = store.read(|tx| tx.home::<Endless>().one::<Num>(ALL, ()));
     assert_eq!(read.await, Err(StoreError::Timeout));
     assert!(began.elapsed() < Duration::from_secs(10));
-    // Nor does one that asks for a little at a time, over and over.
+    // Nor does one that asks for a little at a time, over and over: it has
+    // until the two seconds, and begins no statement after them.
     let many = store.write(Lane::Normal, |tx| {
         let rows = tx.home::<Endless>();
         for n in 1.. {
@@ -107,52 +112,317 @@ async fn a_transaction_that_runs_too_long_is_stopped_and_undone() {
         Ok::<_, StoreError>(())
     });
     assert_eq!(soon(many).await, Err(StoreError::Timeout));
-    // One that says it needs longer has it, and no longer than two seconds.
-    let slow = |budget| {
-        let waits = move |tx: &WriteTx<'_>| {
-            std::thread::sleep(Duration::from_millis(300));
-            tx.home::<Endless>().one::<Num>(ROWS, ())
-        };
-        store.write_within(Lane::Normal, Duration::from_millis(budget), waits)
+    // One whose statement needs longer says so and has it, and none has
+    // longer than two seconds.
+    let spins = |budget| {
+        let began = Instant::now();
+        let all = |tx: &WriteTx<'_>| tx.home::<Endless>().one::<Num>(ALL, ());
+        let stopped = store.write_within(Lane::Normal, budget, all);
+        async move { (soon(stopped).await, began.elapsed()) }
     };
-    assert_eq!(slow(250).await, Err(StoreError::Timeout));
-    assert_eq!(slow(1_900).await, Ok(Some(Num(0))));
-    let began = Instant::now();
-    let spins = store.write_within(Lane::Normal, Duration::from_secs(3_600), |tx| {
-        tx.home::<Endless>().one::<Num>(ALL, ())
-    });
-    assert_eq!(soon(spins).await, Err(StoreError::Timeout));
-    assert!(began.elapsed() >= Duration::from_secs(2));
-    // SQLite sees nothing of this one's time, whatever it says of itself.
+    let (stopped, took) = spins(Duration::from_secs(1)).await;
+    assert_eq!(stopped, Err(StoreError::Timeout));
+    assert!(took >= Duration::from_secs(1), "{took:?}");
+    let (stopped, took) = spins(Duration::from_secs(3_600)).await;
+    assert_eq!(stopped, Err(StoreError::Timeout));
+    assert!(took >= Duration::from_secs(2), "{took:?}");
+    // SQLite sees nothing of the time between two statements. One that is
+    // at its end by the two seconds is what it says, in time or late:
+    // nothing is gained by undoing what is done.
     const GREW: Head = Head::new("endless.grew");
     let heard = store.signal(GREW);
     let told = Arc::new(Mutex::new(0));
-    let slow = |waits: Duration, says: Result<(), StoreError>| {
+    let slow = |n: i64, waits: Duration, says: Result<(), StoreError>| {
         let tells = told.clone();
         store.write(Lane::Normal, move |tx| {
             let rows = tx.home::<Endless>();
-            rows.run(GROW, one)?;
+            rows.run(GROW, grow(n))?;
             rows.signal(GREW);
             tx.after_commit(move || *tells.lock().unwrap() += 1);
             std::thread::sleep(waits);
             says
         })
     };
-    let failed = Err(StoreError::Unavailable);
-    for says in [Ok(()), failed.clone()] {
-        let late = slow(Duration::from_millis(260), says).await;
-        assert_eq!(late, Err(StoreError::Timeout));
-    }
-    assert_eq!((*heard.borrow(), *told.lock().unwrap()), (0, 0));
     let left = || store.read(|tx| tx.home::<Endless>().one(ROWS, ()));
-    assert_eq!(left().await, Ok(Some(Num(0))));
-    // The control: the same in time.
-    assert_eq!(slow(Duration::ZERO, failed.clone()).await, failed);
+    let (late, failed) = (Duration::from_millis(260), Err(StoreError::Unavailable));
+    assert_eq!(slow(1, late, failed.clone()).await, failed);
     assert_eq!((*heard.borrow(), *told.lock().unwrap()), (0, 0));
-    assert_eq!(slow(Duration::ZERO, Ok(())).await, Ok(()));
+    assert_eq!(slow(1, late, Ok(())).await, Ok(()));
     assert_eq!((left().await, *heard.borrow()), (Ok(Some(Num(1))), 1));
     assert_eq!(*told.lock().unwrap(), 1);
+    // The control: the same in time.
+    assert_eq!(slow(2, Duration::ZERO, failed.clone()).await, failed);
+    assert_eq!(slow(2, Duration::ZERO, Ok(())).await, Ok(()));
+    assert_eq!((left().await, *heard.borrow()), (Ok(Some(Num(2))), 2));
+    assert_eq!(*told.lock().unwrap(), 2);
+    // One that is not at its end by then is undone, whatever it says, and
+    // begins no statement after it.
+    let over = Duration::from_millis(2_050);
+    assert_eq!(slow(3, over, Ok(())).await, Err(StoreError::Timeout));
+    let goes_on = store.write(Lane::Normal, move |tx| {
+        let rows = tx.home::<Endless>();
+        rows.run(GROW, grow(3))?;
+        std::thread::sleep(over);
+        assert_eq!(rows.run(GROW, grow(4)), Err(StoreError::Timeout));
+        Ok::<_, StoreError>(())
+    });
+    assert_eq!(goes_on.await, Err(StoreError::Timeout));
+    assert_eq!((left().await, *heard.borrow()), (Ok(Some(Num(2))), 2));
+    assert_eq!(*told.lock().unwrap(), 2);
     opening.lease.release().await.unwrap();
+}
+
+/// A statement has its time from when it begins itself. SQLite looks at the
+/// clock in one of many steps: late in a transaction that one is not stopped
+/// for the time that passed before it. One that does not end is stopped a
+/// quarter second after it began, and none goes on past the two seconds the
+/// transaction has.
+#[tokio::test]
+async fn a_statement_has_its_own_time_within_the_transactions() {
+    let store = timed();
+    // Many steps, later than the transaction's quarter second, and later
+    // than the second another asked for.
+    let counted = Ok(Some(Num(5_000)));
+    assert_eq!(asks_after(&store, (1, 300), COUNTS, None).await.0, counted);
+    let late = asks_after(&store, (2, 1_100), COUNTS, Some(1_000)).await;
+    assert_eq!(late.0, counted);
+    let rows = store.read(|tx| tx.home::<Endless>().one(ROWS, ()));
+    assert_eq!(rows.await, Ok(Some(Num(2))));
+    // One that does not end is stopped a quarter second after it began.
+    let (stopped, took) = asks_after(&store, (3, 300), ALL, None).await;
+    assert_eq!(stopped, Err(StoreError::Timeout));
+    assert!(took >= Duration::from_millis(550), "{took:?}");
+    // It has no more than the transaction has left: two seconds of its own
+    // would end it a second later than this.
+    let (stopped, took) = asks_after(&store, (3, 1_000), ALL, Some(2_000)).await;
+    assert_eq!(stopped, Err(StoreError::Timeout));
+    let (least, most) = (Duration::from_secs(2), Duration::from_millis(2_900));
+    assert!(least <= took && took < most, "{took:?}");
+}
+
+/// Adds the row `n`, waits, and asks `statement`, in one transaction whose
+/// statements have `has`, or a quarter second. It says what that came to,
+/// and how long it took.
+async fn asks_after(
+    store: &Store,
+    (n, waits): (i64, u64),
+    statement: &'static arca::Query<Endless>,
+    has: Option<u64>,
+) -> (Result<Option<Num>, StoreError>, Duration) {
+    let began = Instant::now();
+    let work = move |tx: &WriteTx<'_>| {
+        let rows = tx.home::<Endless>();
+        rows.run(GROW, [("n", Value::Integer(n))])?;
+        std::thread::sleep(Duration::from_millis(waits));
+        rows.one::<Num>(statement, ())
+    };
+    let asked = match has.map(Duration::from_millis) {
+        Some(has) => soon(store.write_within(Lane::Normal, has, work)).await,
+        None => soon(store.write(Lane::Normal, work)).await,
+    };
+    (asked, began.elapsed())
+}
+
+/// What a transaction saw is still so as it is written, late or not. One
+/// that came to its end late is written while the home is its opening's: that
+/// is the control. It is not once the time came to take the home for lost
+/// while it was at work.
+#[tokio::test]
+async fn a_late_transaction_is_not_written_once_its_lease_ran_out_meanwhile() {
+    let clock = testkit::clock();
+    let mut opening = home(&clock).await;
+    let store = opening.store.clone();
+    testkit::keeps_time(&store);
+    let heard = Heard::default();
+    testkit::says_to(&store, heard.clone());
+    let told = Arc::new(Mutex::new(0));
+    let late = |n: i64, passes: u64| {
+        let (clock, tells) = (clock.clone(), told.clone());
+        store.write(Lane::Normal, move |tx| {
+            add(&tx.athanor(&testkit::athanor(tx, ids().0)), n, "a")?;
+            tx.after_commit(move || *tells.lock().unwrap() += 1);
+            std::thread::sleep(Duration::from_millis(260));
+            clock.pass_ms(passes);
+            Ok::<_, StoreError>(())
+        })
+    };
+    assert_eq!(late(1, 0).await, Ok(()));
+    assert_eq!(
+        (seen(&store).await, *told.lock().unwrap()),
+        (Ok(vec![1]), 1)
+    );
+    // Its lease is not renewed while it is at work, and is taken for lost
+    // a second before it ends. Nothing of it is committed, and the opening
+    // holds the home for nobody after that.
+    assert_eq!(late(2, 14_500).await, Err(StoreError::NotOwner));
+    assert_eq!(*told.lock().unwrap(), 1);
+    let renewed = opening.lease.renew().await;
+    assert!(
+        matches!(renewed, Err(arca::LeaseLost::StoodStill { .. })),
+        "{renewed:?}"
+    );
+    assert_eq!(seen(&store).await, Err(StoreError::NotOwner));
+    // The log says of each what came of it.
+    let said = [
+        "arca: a write (Write, Normal) took N ms of 250 ms, at note_ADD: written",
+        "arca: a write (Write, Normal) took N ms of 250 ms, at note_ADD: undone, this opening \
+         does not hold the home",
+    ];
+    assert_eq!(heard.lines(2).await, said);
+}
+
+/// What a test hears of the home's log.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Heard {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Heard {
+    /// Its first lines, once there are so many, each without how long its
+    /// transaction took. A thread of the log's own writes them, a while
+    /// after they were said.
+    async fn lines(&self, many: usize) -> Vec<String> {
+        let whole = soon(async {
+            loop {
+                let so_far = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+                if so_far.matches('\n').count() >= many {
+                    return so_far;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let timeless = |line: &str| {
+            let (what, rest) = line.split_once(" took ").unwrap();
+            let (_, rest) = rest.split_once(" ms of ").unwrap();
+            format!("{what} took N ms of {rest}")
+        };
+        whole.await.lines().map(timeless).collect()
+    }
+}
+
+/// A log that nobody can write: one whose writing never returns while the
+/// test goes on, and one that fails.
+enum Unwritten {
+    Hangs(mpsc::Receiver<()>),
+    Fails,
+}
+
+impl std::io::Write for Unwritten {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Hangs(until) => drop(until.recv()),
+            Self::Fails => return Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A home whose transactions keep their times, and that has rows to grow.
+fn timed() -> Store {
+    let store = testkit::opening_with_domains(&testkit::clock(), ENDLESS).store;
+    testkit::keeps_time(&store);
+    store
+}
+
+/// Adds the row `n`, and is at its end later than a transaction has.
+fn grows_late(
+    store: &Store,
+    n: i64,
+    says: Result<(), StoreError>,
+) -> impl Future<Output = Result<(), StoreError>> {
+    store.write(Lane::Normal, move |tx| {
+        tx.home::<Endless>().run(GROW, [("n", Value::Integer(n))])?;
+        std::thread::sleep(Duration::from_millis(260));
+        says
+    })
+}
+
+/// The home's log says of each transaction that took longer than it had what
+/// it was, the last statement of its own that it began, and what came of it,
+/// once that is so. It says nothing of one that was in time.
+#[tokio::test]
+async fn the_log_says_what_came_of_a_transaction_that_took_longer() {
+    let store = timed();
+    let heard = Heard::default();
+    testkit::says_to(&store, heard.clone());
+    let one = [("n", Value::Integer(1))];
+    let in_time = store.write(Lane::Normal, move |tx| tx.home::<Endless>().run(GROW, one));
+    assert_eq!(in_time.await.map(drop), Ok(()));
+    assert_eq!(grows_late(&store, 2, Ok(())).await, Ok(()));
+    let refused = Err(StoreError::Unavailable);
+    assert_eq!(grows_late(&store, 3, refused.clone()).await, refused);
+    // The statement that was stopped is the last it began: none is after it.
+    let spun = store.write(Lane::Normal, move |tx| {
+        let rows = tx.home::<Endless>();
+        assert_eq!(rows.run(SPIN, one), Err(StoreError::Timeout));
+        assert_eq!(rows.run(GROW, one), Err(StoreError::Timeout));
+        Ok::<_, StoreError>(())
+    });
+    assert_eq!(spun.await, Err(StoreError::Timeout));
+    let read = store.read(|tx| tx.home::<Endless>().one::<Num>(ALL, ()));
+    assert_eq!(read.await, Err(StoreError::Timeout));
+    let panicked = store.write(Lane::Normal, move |tx| -> Result<(), StoreError> {
+        tx.home::<Endless>().run(GROW, [("n", Value::Integer(4))])?;
+        std::thread::sleep(Duration::from_millis(260));
+        panic!("half way");
+    });
+    assert_eq!(panicked.await, Err(StoreError::Internal));
+    let said = [
+        "arca: a write (Write, Normal) took N ms of 250 ms, at endless_GROW: written",
+        "arca: a write (Write, Normal) took N ms of 250 ms, at endless_GROW: undone, as it \
+         answered",
+        "arca: a write (Write, Normal) took N ms of 250 ms, at endless_SPIN: undone, the \
+         transaction ran past its time",
+        "arca: a read took N ms of 250 ms, at endless_ALL: not answered, the transaction ran \
+         past its time",
+        "arca: a write (Write, Normal) took N ms of 250 ms, at endless_GROW: undone, the \
+         transaction failed",
+    ];
+    assert_eq!(heard.lines(5).await, said);
+}
+
+/// Nothing that becomes of the log changes an answer or keeps a write
+/// waiting: with a log whose writing never returns, and with one that fails,
+/// each late transaction is written and answered as it is with one that
+/// works.
+#[tokio::test]
+async fn a_log_that_nobody_can_write_changes_no_answer_and_holds_up_no_write() {
+    let (_until, over) = mpsc::channel();
+    for log in [Unwritten::Hangs(over), Unwritten::Fails] {
+        let store = timed();
+        testkit::says_to(&store, log);
+        for n in 1..=3 {
+            assert_eq!(soon(grows_late(&store, n, Ok(()))).await, Ok(()), "{n}");
+        }
+        let rows = store.read(|tx| tx.home::<Endless>().one(ROWS, ()));
+        assert_eq!(soon(rows).await, Ok(Some(Num(3))));
+    }
+}
+
+/// A home of the kit lets a transaction take as long as it takes, until a
+/// test has it keep the time a home that is served has.
+#[tokio::test]
+async fn a_home_of_the_kit_keeps_time_once_a_test_asks_it_to() {
+    let store = timed();
+    let began = Instant::now();
+    let spins = store.write(Lane::Normal, |tx| tx.home::<Endless>().one::<Num>(ALL, ()));
+    assert_eq!(soon(spins).await, Err(StoreError::Timeout));
+    assert!(began.elapsed() < Duration::from_secs(2), "{began:?}");
+    let in_time = store.write(Lane::Normal, |tx| tx.home::<Endless>().one(ROWS, ()));
+    assert_eq!(in_time.await, Ok(Some(Num(0))));
 }
 
 #[tokio::test]
@@ -545,20 +815,24 @@ async fn an_opening_that_panics_again_ends_for_its_readers_too() {
     assert_eq!(opening.lease.renew().await, Err(arca::LeaseLost::GaveUp));
 }
 
-/// A test's home stops nobody by itself, and one that says how long it has
-/// is held to that there as anywhere.
+/// A test's home stops nobody by itself, and one that says how long its
+/// statements have is held to that there as anywhere.
 #[tokio::test]
 async fn a_budget_that_is_given_holds_in_a_tests_home_too() {
-    let store = home(&testkit::clock()).await.store;
-    let slow = |mine: &WriteTx<'_>| {
-        std::thread::sleep(Duration::from_millis(20));
-        add(&mine.athanor(&testkit::athanor(mine, ids().0)), 1, "a")
-    };
+    let store = testkit::opening_with_domains(&testkit::clock(), ENDLESS).store;
     let short = Duration::from_millis(10);
+    let spins = |tx: &WriteTx<'_>| tx.home::<Endless>().one::<Num>(ALL, ());
+    let stopped = store.write_within(Lane::Normal, short, spins).await;
+    assert_eq!(stopped, Err(StoreError::Timeout));
+    // What only comes to its end later than that is written.
+    let slow = |tx: &WriteTx<'_>| {
+        std::thread::sleep(Duration::from_millis(20));
+        tx.home::<Endless>().run(GROW, [("n", Value::Integer(1))])
+    };
     let late = store.write_within(Lane::Normal, short, slow).await;
-    assert_eq!(late, Err(StoreError::Timeout));
-    assert_eq!(seen(&store).await, Ok(vec![]));
-    assert_eq!(store.write(Lane::Normal, slow).await, Ok(()));
+    assert_eq!(late.map(drop), Ok(()));
+    let rows = store.read(|tx| tx.home::<Endless>().one(ROWS, ()));
+    assert_eq!(rows.await, Ok(Some(Num(1))));
 }
 
 /// Openings that never learn that they lost the home but by its row: each

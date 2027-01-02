@@ -111,6 +111,26 @@ pub trait ExecutionFences: Send + Sync {
     ) -> Result<Option<BegunBy>, Refusal> {
         Ok(None)
     }
+
+    /// Who of its person's crew makes `execution`, a step of a turn, while `rows`
+    /// hold it open as `holds` says. None for one they do not, for an attempt of a
+    /// run, and where its owner does not say: it is their Aqua's then.
+    fn of_the_crew(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _execution: Execution,
+    ) -> Result<Option<OfTheCrew>, Refusal> {
+        Ok(None)
+    }
+}
+
+/// One of a person's crew who answers a turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfTheCrew {
+    /// What its person called it as the turn began, in their own words.
+    pub called: String,
+    /// Whether it answers as their Aqua, and not as itself.
+    pub as_aqua: bool,
 }
 
 /// What an attempt of a run or a turn was begun by, and with it whatever that

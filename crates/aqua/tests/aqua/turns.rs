@@ -444,6 +444,7 @@ pub(crate) fn home_with(runs: Scripted, parts: Parts, lines: Option<Vec<LineAnsw
         ..AllowGate::default()
     };
     let home = home_of(runs, parts, |parts| gate.sanctum(parts));
+    has_first(&home);
     Home {
         rights,
         decisions,
@@ -502,11 +503,30 @@ pub(crate) fn home_with_programs(at: String) -> Home {
     };
     let open = |parts| AllowGate::default().sanctum(parts);
     let home = home_built(Scripted::default(), parts, open, None, opus);
+    has_first(&home);
     // What a program's service starts beside the turn goes on by itself.
     home.tasks.1.store(true, Ordering::Relaxed);
     let speaks = opus::testkit::speaks(&home.opus);
     home.tasks.run("opus.programs", speaks);
     home
+}
+
+/// Each of a test's people has one in their crew, who is their Aqua, as most of
+/// whoever talks to theirs do. It is there before the home is.
+pub(super) fn has_first(home: &Home) {
+    let store = home.sanctum.store().clone();
+    let written = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let written = store.write(Lane::Normal, |tx| {
+            for person in people().seated {
+                let grant = arca::testkit::athanor(tx, athanor_of(person));
+                aqua::testkit::has_first(&tx.athanor(&grant))?;
+            }
+            Ok::<_, Refusal>(())
+        });
+        runtime.unwrap().block_on(written)
+    });
+    written.join().unwrap().unwrap();
 }
 
 fn home_built(
@@ -1712,6 +1732,7 @@ async fn answered_on_a_full_disk(clock: &arca::testkit::Clock) -> (Home, ThreadI
     };
     let runs = Scripted::default().then(Ok(RunState::Running));
     let home = home_of(runs, parts, |parts| AllowGate::default().sanctum(parts));
+    has_first(&home);
     let thread = home.say("k1", "Hi").await;
     let work = home.begun().unwrap();
     let mut carried = work(Token::default());

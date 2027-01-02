@@ -5,8 +5,8 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el, floating, focused, focuses, onceScrolled, sayings } from "./dom.ts";
-import { face } from "./faces.ts";
+import { aquaMark, button, el, floating, focused, focuses, onceScrolled, sayings } from "./dom.ts";
+import { calledAs, crewSays, face, isTheAqua } from "./faces.ts";
 import type { Thread, Unread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
@@ -131,7 +131,7 @@ export async function ownChoices({ kernel }: Ground, stood?: string): Promise<Ch
     const { threads: page } = await kernel.call("thread.list", before ? { before } : {});
     for (const { id, kind, title, member, day } of page.threads) {
       const called = kind === "daily" ? dateOf(day ?? 0) : (titled(title) ?? "No title");
-      if (kind !== "daily" || id === stood) found.push({ thread: id, words: member ? `${called}, with ${member}` : called });
+      if (kind !== "daily" || id === stood) found.push({ thread: id, words: member ? `${called}, with ${calledAs(member)}` : called });
     }
     before = page.next;
   }
@@ -139,12 +139,12 @@ export async function ownChoices({ kernel }: Ground, stood?: string): Promise<Ch
   return [[TODAY, "Today, whichever day that is"], ...found.map(({ thread, words }): Choice => [thread, words])];
 }
 
-/** Those of a person's crew to choose among. Aqua itself answers in every other thread, and whoever is retired in none. */
+/** Those of a person's crew to begin a thread with, each by what they are called. Whoever is retired answers in none. */
 async function crewChoices({ kernel }: Ground): Promise<Choice[]> {
   const found: Choice[] = [];
   for (let after: string | undefined, more = true; more; more = after !== undefined) {
     const { crew } = await kernel.call("crew.list", after ? { after } : {});
-    found.push(...crew.members.filter(({ name, retired }) => name !== SOUL && !retired).map(({ name }): Choice => [name, name]));
+    found.push(...crew.members.filter(({ retired }) => !retired).map(({ name, title }): Choice => [name, title]));
     after = crew.next;
   }
   return found;
@@ -248,6 +248,7 @@ export class Threads {
       this.#edges.above.way, this.#groups, this.#edges.below.way, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put, this.#unseen.element,
     );
     ground.people.says(this.element, () => this.#draw());
+    crewSays(this.element, () => this.#draw());
     this.#groups.append(this.#edges.above.element, this.#rows, this.#edges.below.element);
     this.#groups.addEventListener("scroll", onceScrolled(() => this.#looks()));
     new ResizeObserver(() => this.#looks()).observe(this.#groups);
@@ -740,7 +741,7 @@ export class Threads {
     const called = (id: string) => this.#said.get(id)?.title ?? "No title";
     const groups = [
       group("Your threads", mine(of("workspace"), ({ id }) => called(id))),
-      group("With your crew", mine(of("crew"), ({ id, member }) => (member ? `${called(id)} (${member})` : called(id)))),
+      group("With your crew", mine(of("crew"), ({ id, member }) => (member ? `${called(id)} (${calledAs(member)})` : called(id)))),
       group("Shared threads", shared(sits)),
       group("Other days", of("daily").map((thread) => open(dateOf(thread.day ?? 0), { page: "thread", thread: thread.id }, "today"))),
     ];
@@ -784,8 +785,10 @@ export class Threads {
     const faces = () => {
       const chosen = crew.read();
       facing.hidden = chosen === undefined;
-      facing.replaceChildren(...(chosen === undefined ? [] : [face(chosen)]));
+      // Whoever of them is the Aqua has the drop beside their face: a system's own list takes no drawing.
+      facing.replaceChildren(...(chosen === undefined ? [] : [face(chosen), ...(isTheAqua(chosen) ? [aquaMark()] : [])]));
     };
+    crewSays(facing, faces);
     // While the list is read anew nobody counts as chosen, and whoever was does once it is whole.
     members.watch(faces);
     const others = new Choices("Nobody else is on this CYFR yet.", { ofPeople: true });

@@ -107,7 +107,7 @@ async fn each_hears_of_a_change_in_their_own_lists_and_of_no_other() {
     assert_eq!(told().await, [false, false]);
 
     // What is somebody's own is told to them alone.
-    let ada = json!({ "name": "ada", "seen": 0, "text": "You count." });
+    let ada = json!({ "name": "ada", "title": "Ada", "seen": 0, "text": "You count.", "brain": { "model": { "reagent": "r:local.openrouter", "model": "m-1" } } });
     done!(home.aqua, &bob, CrewHandlers::set, CrewSet, ada);
     let _ = told().await;
     let with = json!({ "title": "Sums", "member": "ada" });
@@ -120,7 +120,7 @@ async fn each_hears_of_a_change_in_their_own_lists_and_of_no_other() {
         done!(home.aqua, &bob, ThreadHandlers::update, ThreadUpdate, args);
         assert_eq!(told().await, [false, true]);
     }
-    let retired = json!({ "name": "ada", "seen": 1, "text": "You count.", "retired": true });
+    let retired = json!({ "name": "ada", "title": "Ada", "seen": 1, "retired": true, "brain": { "model": { "reagent": "r:local.openrouter", "model": "m-1" } } });
     done!(home.aqua, &bob, CrewHandlers::set, CrewSet, retired);
     assert_eq!(told().await, [false, true]);
     // The first words of a day make its thread, and the next ones none.

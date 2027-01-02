@@ -940,7 +940,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 
 | Step | Budget |
 |---|---|
-| The transaction of a full batch on a full canvas | under 100 ms, inside Arca's 250 ms deadline |
+| The transaction of a full batch on a full canvas | under 100 ms, of the 2 s Arca gives a transaction, each of whose statements has 250 ms ([arca.md](arca.md) §4.2) |
 | One page of `canvas.read`; one asset piece | under 20 ms; under 5 ms |
 | Inspecting a 20 MB asset, off the writer thread | under 300 ms |
 | From commit to another reader's change item, on one machine | under 50 ms |
