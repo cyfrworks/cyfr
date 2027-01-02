@@ -167,7 +167,11 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             // What it lays down and updates, and what packs it.
             ".env.example",
             "docker-compose.yml",
+            "scripts/release/publish.py",
             "scripts/release/scaffold.sh",
+            // What a release is rehearsed by.
+            "tests/ci-release-rehearsal.sh",
+            "tests/lib/release_standin.py",
             // The site it writes for a person's own proxy.
             "README.md",
             // The document it finds a home's account service in.
@@ -407,7 +411,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         &[
             "apps/prism/host/",
             "apps/prism/package/linux/",
-            "apps/prism/platform/proof/linux/",
+            "apps/prism/platform/",
             "apps/prism/shell/",
             "tests/prism-app-proof/",
             "tests/slice-proof/stack.mjs",
@@ -587,6 +591,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "contracts/vectors/worker_auth.json",
             "tests/imagesuite.py",
             "tests/imagesuite_test.py",
+            "tests/lib/redaction.json",
             "tests/locus-runtime-image/",
         ],
     ),
@@ -611,6 +616,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "tests/fixtures/residue-canary.go",
             "tests/imagesuite.py",
             "tests/imagesuite_test.py",
+            "tests/lib/redaction.json",
         ],
     ),
     (
@@ -624,6 +630,11 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "apps/codex/internal/apparmor/",
             "apps/locus/",
             "crates/cyfrd/",
+            // What a home asks of these backends, and the programs they run: one
+            // job of the suite has a home beside them.
+            "crates/opus/src/locus.rs",
+            "crates/opus/src/locus/",
+            "crates/opus/src/programs/",
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "contracts/vectors/brain_wire.json",
@@ -654,6 +665,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/retry.sh",
             "tests/browser/device.mjs",
+            "tests/browser/lib.mjs",
+            "tests/browser/redact.mjs",
             "contracts/vectors/link.json",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
@@ -684,6 +697,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "scripts/ci/retry.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/",
+            "tests/browser/lib.mjs",
+            "tests/browser/redact.mjs",
             "tests/compose-proof/",
             "contracts/vectors/access.json",
             "contracts/vectors/locus_roles.json",
@@ -976,7 +991,17 @@ mod tests {
             ),
             ("tests/chat-proof/bridges.mjs", "card chat"),
             ("tests/browser/account.mjs", "card consent harness homes"),
-            ("tests/browser/lib.mjs", "card consent harness homes"),
+            (
+                "tests/browser/lib.mjs",
+                "card compose consent harness homes link",
+            ),
+            ("crates/opus/src/locus/backends/mod.rs", "backends"),
+            ("crates/opus/src/programs/server.rs", "backends"),
+            ("crates/opus/src/rows.rs", ""),
+            (
+                "apps/prism/platform/src/linux/keyring.rs",
+                "desktop prism-native",
+            ),
             (
                 "tests/browser/launch.mjs",
                 "card consent harness homes prism-rings stack",
@@ -1535,6 +1560,34 @@ mod tests {
 
     fn is_one(suite: &str) -> String {
         format!("contains(format(' {{0}} ', steps.change.outputs.suites), ' {suite} ')")
+    }
+
+    /// Two suites are workflows of their own, which main starts by paths that
+    /// they name themselves: each of those starts the suite on a pull request.
+    #[test]
+    fn what_starts_a_workflow_on_main_starts_its_suite_before() {
+        for (suite, workflow) in [
+            (
+                "codex",
+                include_str!("../../../.github/workflows/codex-ci.yml"),
+            ),
+            (
+                "keeper",
+                include_str!("../../../.github/workflows/keeper-ci.yml"),
+            ),
+        ] {
+            let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(workflow).unwrap();
+            let paths = workflow["on"]["push"]["paths"].as_sequence().unwrap();
+            assert!(!paths.is_empty());
+            for path in paths {
+                let path = path.as_str().unwrap().replace("/**", "/any");
+                let suites = &with(&[&path], path.starts_with("contracts/"))[2];
+                assert!(
+                    suites.split(' ').any(|it| it == suite),
+                    "{path} starts {suite} on main, and before a merge: {suites}"
+                );
+            }
+        }
     }
 
     /// The account pages have a job of the fast lane, and each suite that is

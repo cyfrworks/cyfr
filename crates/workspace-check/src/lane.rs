@@ -214,14 +214,15 @@ impl Tree {
     }
 }
 
-/// A document at the root, or a crate's or a part's own README.
+/// A document at the root or of the architecture, or a crate's or a part's own
+/// README.
 fn is_prose(path: &str) -> bool {
     match path.split('/').collect::<Vec<_>>()[..] {
         [file] => file.ends_with(".md"),
         ["crates", _, "README.md"]
         | ["crates", "bridges", _, "README.md"]
         | ["web", "prism", _, "README.md"] => true,
-        ["docs", ..] => true,
+        ["architecture", .., file] => file.ends_with(".md"),
         _ => false,
     }
 }
@@ -560,7 +561,10 @@ mod tests {
             ("seed/aqua/aqua.md", Lane::Fast),
             ("README.md", Lane::Fast),
             ("crates/sanctum/README.md", Lane::Fast),
-            ("docs/plan.md", Lane::Fast),
+            ("architecture/SECURITY.md", Lane::Fast),
+            ("architecture/modules/prism.md", Lane::Fast),
+            ("architecture/drawing.json", Lane::Fortress),
+            ("docs/plan.md", Lane::Fortress),
             ("crates/aquarium/src/lib.rs", Lane::Fortress),
             ("crates/sanctum/src/gate.rs", Lane::Fortress),
             ("crates/sanctum/src/words.md", Lane::Fortress),

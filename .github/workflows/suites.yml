@@ -266,8 +266,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The native client's own workspace, both crates of it: a command that names
-  # none is of the host alone (apps/prism/Cargo.toml). The shell is compiled
+  # The native client's own workspace, each crate of it: a command that names
+  # none leaves out the shell (apps/prism/Cargo.toml). That is compiled
   # nowhere else, since scripts/stages.tsv runs where no WebView library is
   # installed.
   prism-native:

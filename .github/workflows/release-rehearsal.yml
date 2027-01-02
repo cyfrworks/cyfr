@@ -50,6 +50,8 @@ on:
       - 'crates/teller/src/floor.rs'
       - 'crates/teller/src/keyring.rs'
       - 'contracts/vectors/host_control.json'
+      - 'tests/ci-release-rehearsal.sh'
+      - 'tests/lib/release_standin.py'
   pull_request:
     paths: *paths
   workflow_dispatch:
