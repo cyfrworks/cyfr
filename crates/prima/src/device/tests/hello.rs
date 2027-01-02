@@ -6,7 +6,7 @@
 
 use std::num::NonZeroU16;
 
-use super::{Curve, Json, bytes, key, value};
+use super::{Curves, Json, bytes, key, value};
 use crate::device::Id;
 use crate::device::came::{Came, READS};
 use crate::device::hello::{self, PROTOCOL};
@@ -65,7 +65,7 @@ fn a_hello_is_signed_with_how_the_device_came() {
         let seen = came_to(&asked.audience, case);
         let now = integer(&case["now_ms"]);
         let said = public(text(&case["key"]));
-        let came = hello::verify(&given, (&asked, &seen), &said, now, &Curve);
+        let came = hello::verify(&given, (&asked, &seen), &said, now, &Curves);
         let expected = match case.get("error") {
             Some(error) => Err(text(error)),
             None => Ok(()),
@@ -133,7 +133,7 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
     let stated = Statement::make(named, now + 1, &lasting);
     let shown = asked.answer(stated, READS, &stolen);
     let known = HomeKey::of(lasting.verifying_key().to_bytes());
-    assert_eq!(shown.is_of(&known, &asked, now, &Curve), Ok(()));
+    assert_eq!(shown.is_of(&known, &asked, now, &Curves), Ok(()));
 
     // So the device says hello, and signs in where it was asked to.
     let sign_in = vectors("sign_in");
@@ -146,7 +146,7 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
     let seen = |peer| Came::to(&it.its, Some(peer), READS).unwrap();
     let lets_in = |by| {
         let now = minted.expires_at - 1;
-        hello::verify(&signed, (&minted, &seen(by)), &public, now, &Curve)
+        hello::verify(&signed, (&minted, &seen(by)), &public, now, &Curves)
     };
     assert_eq!(lets_in(it.thief), Err(Unanswered::BadSignature));
     assert_eq!(lets_in(it.alice), Ok(()));
@@ -171,7 +171,7 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
         let forged = asks(it.alice);
         assert!(forged.is_for(asked.home(), asked.came()));
         let proof = forged.prove(&device);
-        let why = proof.verify(Some(&held), now, &Curve).unwrap_err();
+        let why = proof.verify(Some(&held), now, &Curves).unwrap_err();
         assert_eq!(why, Unproven::ChallengeMismatch("peer"));
         // And writes their own key into what it signed.
         let mut passed = proof.to_json();
@@ -179,7 +179,7 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
             members.insert("peer".to_owned(), it.thief.hex().as_str().into());
         }
         let passed = crate::device::proof::Proof::read(&passed).unwrap();
-        let why = passed.verify(Some(&held), now, &Curve).unwrap_err();
+        let why = passed.verify(Some(&held), now, &Curves).unwrap_err();
         assert_eq!(why, Unproven::BadSignature);
     }
 }
@@ -209,7 +209,7 @@ fn a_sign_in_at_one_home_is_good_at_no_other() {
         let signed = greets(&device, kid, (&changed, &by));
         let seen = Came::to(&home, peer, READS).unwrap();
         let now = minted.expires_at - 1;
-        let came = hello::verify(&signed, (&minted, &seen), &public, now, &Curve);
+        let came = hello::verify(&signed, (&minted, &seen), &public, now, &Curves);
         assert_eq!(came, Err(Unanswered::BadSignature), "{home:?}");
     }
 }

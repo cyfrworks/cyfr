@@ -3374,10 +3374,14 @@
         "operation": "handle.claim",
         "protocol": "cyfr-registry-request/v2",
         "registry": "cyfr.run",
-        "sig": "qhJo1v_J73xIpZyAUMbLgObbjv-dq0WrrP-d2Q0brks8VAsfRyfhBUfWCWYUuA6lbamkv0oK9Vt6Sgt9TTzQAA",
-        "signer": "sha256:9ccad8d25bc1b69466afb930b3068407fb27e723cf468aeeec074103f2dea444"
+        "sig": {
+          "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSTlXX3ZpUjdwbndSY05ERG1lVGxSTnlXRXV5MkRnWkUwSHpyTUg5ZC1RQSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCoeLKpXAxKtsLcLioLGthK8JrvqIxkg0sAxLGAzzgMVgIgcc14gu-MTgmAhqubfTHu34HI-hSumYs8yIwhvUJuOi8"
+        },
+        "signer": "sha256:01e83c4c049f4efd5f461479b8b7d45ced35434579db9f537be33cd466836eac"
       },
-      "signer": "bob_device"
+      "signer": "bob_passkey"
     },
     {
       "error": "bad_signature",
