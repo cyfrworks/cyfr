@@ -900,6 +900,11 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     assert.equal(form().querySelectorAll("input")[0]?.getAttribute("aria-invalid"), "true");
     assert.deepEqual(labels(), ["Close", "Add", "Set up your own"]);
   }
+  // By a link that nobody answers any more: where the next one comes from is in sight, and who gives it under Details.
+  shows({ t: "page", page: { page: "homes", homes: [], adding: { home: `http://h-${"a".repeat(26)}.localhost:4000`, name: "CYFR", by_link: true, note: { unreached: {} } } } }, null);
+  const [told] = form().all.filter((made) => made.getAttribute("class") === "trouble") as [FakeElement];
+  assert.equal(told.all.find((made) => made.getAttribute("class") === "msg")?.textContent, "Couldn’t connect. Check the link, or copy it again, whole.");
+  assert.match(told.textContent, /If the link is right, that CYFR may not be running, or its link may not be taking new computers right now\.$/);
 });
 
 test("a CYFR that is gone to has the page to itself: only letting go of it is pressed while nothing is known, and one that has this computer wait is waited for", async () => {
@@ -1242,9 +1247,9 @@ test("the list of homes opens one, adds one, and says what became of it without 
   const { shows, says, button, form, answered, wait, document } = surfaced();
   const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: HostPage };
   const taken = takes((page) => page.page === "homes");
-  const first = shows({ t: "page", page }, null);
+  shows({ t: "page", page }, null);
   // Each CYFR stands by its letters, its name and where it is, with how it stands under them. The one that is open has no key that opens it.
-  assert.match(form().textContent, /^Your CYFRsAAlicealice\.exampleOpen nowConnected2 cards waitingRenameRemoveBBobbob\.exampleOpenSigned outRenameRemoveCloseAddSigned in as @alice \(…593fabb5\)Sign out$/);
+  assert.match(form().textContent, /^Your CYFRsAAlicealice\.exampleOpen nowConnected2 cards waitingRenameRemoveBBobbob\.exampleSigned out\.Trying again…RenameRemoveCloseAddSigned in as @alice \(…593fabb5\)Sign out$/);
   assert.equal(form().getAttribute("data-face"), "list");
   // Whoever opens the list to go to another CYFR types nothing: the dialog has the focus, and no field.
   assert.equal(document.activeElement, form());
@@ -1253,7 +1258,10 @@ test("the list of homes opens one, adds one, and says what became of it without 
   assert.deepEqual(form().querySelectorAll("input").map((made) => [made.getAttribute("aria-label"), made.getAttribute("placeholder")]), [["Add a CYFR", "Paste a link to add a CYFR"]]);
   // The whole row is the key that opens its CYFR.
   const rows = () => form().querySelectorAll("button").filter((made) => made.getAttribute("class") === "opens");
-  assert.deepEqual(rows().map((made) => made.textContent), ["AAlicealice.exampleOpen nowConnected2 cards waiting", "BBobbob.exampleOpenSigned out"]);
+  // One that is signed out has none: nothing of it is there to be opened.
+  assert.deepEqual(rows().map((made) => made.textContent), ["AAlicealice.exampleOpen nowConnected2 cards waiting"]);
+  const first = shows({ t: "page", page: { ...page, homes: (page as Json).homes.map((home: Json) => ({ ...home, state: "live" })) } }, null);
+  assert.deepEqual(rows().map((made) => made.textContent), ["AAlicealice.exampleOpen nowConnected2 cards waiting", "BBobbob.exampleOpenConnected"]);
   (rows()[1] as FakeElement).click();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: taken.get("show"), token: first });
   // One is opened at a time.

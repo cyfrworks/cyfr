@@ -360,7 +360,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   }
 
   const row = ({ home, name, origin, by_link: byLink, state, note, waiting, new: isNew, shown }: HomeRow) => {
-    const said = note && ofRow(note, byLink);
+    // One that let this computer in no more and has not said why yet is asked again: it is opened by no press, since nothing is there.
+    const said = note ? ofRow(note, byLink) : state === "signed_out" ? { says: "Signed out.", tries: true as const } : undefined;
     const acts: Record<"again" | "browser" | "confirm" | "open" | "stop", [label: string, act: Act]> = { stop: ["Cancel", { stop: {} }], again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], confirm: ["Confirm", { confirm: { home } }], open: ["Open again", { show: { home } }] };
     const open: [label: string, act: Act] = [shown ? "Open now" : "Open", { show: { home } }];
     const opens = said?.does ? said.does.map((it) => acts[it]) : !said || (said.away && state === "lost") ? [open] : [];

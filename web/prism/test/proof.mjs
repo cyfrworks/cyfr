@@ -570,8 +570,8 @@ async function slice() {
   assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open this CYFR."]);
   await sleep(600);
   assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open this CYFR."]);
-  // The page says in its middle who this CYFR opens for, and what somebody does who has no place in it.
-  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("main .outside > :is(h2, p)")].map((made) => made.textContent).slice(0, 3)), ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you.", "Just installed it? Open the setup link that cyfr up printed, or make a new one with cyfr setup-link."]);
+  // The page says in its middle what became of it, and not what somebody does who has no place here.
+  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("main .outside > :is(h2, p)")].map((made) => made.textContent).slice(0, 2)), ["You were signed out", "Sign in again to continue. This happens after 14 days, when the passkey is removed from your account, or when you sign this browser out on another device."]);
   step("a revoke ends the session at once: no frame, no card, no form nor what was typed in it, and nothing is opened again");
 
   await page.call(KERNEL, click, "button", "Sign in");

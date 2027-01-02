@@ -79,14 +79,14 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
 /** Which ways lead to a CYFR, as its home tells whoever administers it. They are read here, and changed on the server alone: whoever got hold of an administrator's session could otherwise open the CYFR to the world. */
 function reached({ kernel }: Ground, page: Page): HTMLElement {
   const ways = el("div", {}, el("p", { class: "loading", role: "status" }, "Loading…"));
-  const way = (label: string, on: boolean, says: string) => row(label, el("div", { class: "setting-meta" }, pill(on ? "On" : "Off", on ? "good" : undefined), on && says));
+  const way = (label: string, on: boolean, says: string) => row(label, el("div", { class: "setting-meta" }, pill(on ? "Turned on" : "Turned off"), on && says));
   void page.does(() => kernel.call("settings.ways", {}), "How this CYFR is reached couldn’t be read.", (sentence) => sentence !== "" && ways.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence))).then((answer) => {
     if (!answer) return;
     const { app, browser, network } = answer.ways;
     const at = browser ?? network;
     ways.replaceChildren(el("div", { class: "rows" },
-      way("The CYFR app, by a private link", app, "Only members and people who were invited get through."),
-      way(at === undefined ? "A browser on another device" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Anyone can open the page. Only members can sign in." : "Only people in this CYFR’s Tailscale network can open the page."),
+      way("The CYFR app, by a private link", app, "Open to members and people who were invited."),
+      way(at === undefined ? "A browser on another device" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Open to anyone. Only members can sign in." : "Open to people in this CYFR’s Tailscale network."),
     ));
   });
   return part("How this CYFR is reached", ways, el("p", { class: "quiet" }, "To change this, run ", el("code", {}, "cyfr access"), " on the computer CYFR runs on."));
