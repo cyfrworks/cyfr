@@ -18,35 +18,28 @@
 //   follow    has the device say hello and stay, until the home tells it of
 //             another link, which is said last.
 //   remove    has `who` remove their device (pairing.remove).
-//   told      has the device say hello, which is told that it was removed,
-//             where, and how it comes back, and waits.
-//   back      has the device say hello and `who` let it back in there.
+//   told      has the device say hello, which is told that it is no longer let
+//             in and how it comes back, and waits.
+//   back      has the device say hello and `who` let it back in there, by the
+//             passkey that they have by then.
 //   replace   has `who` replace everything of their account, whatever they have
-//             open at the home, and the device say hello by the key it had.
-//   anew      has the device say hello by the key it has since, and `who` let it
-//             in there, by the passkey they have since.
+//             open at the home, and the device say hello, which is told the same.
 //
 // Before a device says anything on its computer's way to the home, it has the
 // home show which one it is.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 
-import { asksWhose, greetDevice, letsIn } from "../browser/device.mjs";
+import { asksWhose, deviceOf, greetDevice, letsIn } from "../browser/device.mjs";
 import { accountsIn, accountsOf, published, replaced } from "../lib/accounts.mjs";
 import { Home, passkeyAnswers } from "../lib/home.mjs";
 
 const WITHIN_MS = 30_000;
 const cfg = JSON.parse(readFileSync(0, "utf8"));
 const home = new Home({ origin: cfg.origin, at: cfg.at });
-
-function deviceOf({ device: { kid, seed, public: pub } }) {
-  const privateKey = createPrivateKey({ key: { kty: "OKP", crv: "Ed25519", d: seed, x: pub }, format: "jwk" });
-  return { name: "link-proof device", privateKey, pub, kid, clientId: null, certificate: null };
-}
 
 /** How a device of this process is on `computer`: each connection of its is one of the computer's installation to the home. */
 async function on({ container, installation, origin, key, home_key }) {
@@ -93,13 +86,13 @@ async function asks(what, channel) {
   assert.ok(said.ok, `${what}: the home does not answer it: ${JSON.stringify(said.error)}`);
 }
 
-/** Has the device, which was removed, say hello from its computer, and hear so. */
+/** Has the device, which is out, say hello from its computer, and hear so. */
 async function isTold(one) {
   const computer = await on(cfg.computer);
   try {
-    const { channel, outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
-    const told = await inTime("the removed device", Promise.race([channel.waits, outcome.then((it) => `it does not wait: ${JSON.stringify(it.refused ?? it.code)}`)]));
-    assert.match(told, /^This device was removed here, .* Confirm with your passkey, on this device, to let it back in\.$/);
+    const { channel, outcome } = greetDevice(one.device, computer.options);
+    const told = await inTime("the device that is out", Promise.race([channel.waits, outcome.then((it) => `it does not wait: ${JSON.stringify(it.refused ?? it.code)}`)]));
+    assert.equal(told, "This device is no longer let in here. Confirm with your passkey, on this device, to let it back in.");
     channel.close();
   } finally {
     computer.leaves();
@@ -111,7 +104,7 @@ async function isTold(one) {
 async function saysHello(one, { meanwhile = async () => {}, then = (channel) => asks("the device", channel) } = {}) {
   const computer = await on(cfg.computer);
   try {
-    const { channel, outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
+    const { channel, outcome } = greetDevice(one.device, computer.options);
     await meanwhile(channel);
     return { device: one.device.kid, ...(await then(await stands("the device", outcome))) };
   } finally {
@@ -119,23 +112,9 @@ async function saysHello(one, { meanwhile = async () => {}, then = (channel) => 
   }
 }
 
-/** Has the device say hello by a key that its account lists no more, which is told nothing and waits for nobody. */
-async function isNobodys(one) {
-  const computer = await on(cfg.computer);
-  try {
-    const { channel, outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
-    const { code, refused } = await inTime("the device by its old key", outcome);
-    assert.equal(refused?.class, "unauthenticated", `the home does not refuse the old key: ${code}`);
-    assert.deepEqual(channel.told, [], "the old key waits");
-  } finally {
-    computer.leaves();
-  }
-}
-
-/** Has the device say hello and its person let it in there, where what they sign says whether they had `removed` it, and `says` is how what it shows them begins. */
-const comesIn = (one, removed, says = "") => saysHello(one, {
+/** Has the device say hello and its person let it in there, where what they sign says whether it was `removed`. */
+const comesIn = (one, removed) => saysHello(one, {
   async meanwhile(channel) {
-    assert.ok((await inTime("the device", channel.waits)).startsWith(says), channel.told[0]);
     const { request } = await letsIn(channel, (request) => passkeyAnswers(one.account, request), { timeoutMs: WITHIN_MS });
     assert.equal(request.removed ?? false, removed);
   },
@@ -189,10 +168,8 @@ const acts = {
   back: (one) => comesIn(one, true),
   async replace(one) {
     await published(cfg.stand_in, replaced(cfg.accounts_file, cfg.who));
-    await isNobodys(one);
-    return { device: one.device.kid };
+    return isTold(one);
   },
-  anew: (one) => comesIn(one, false, "This computer has a new key."),
 };
 
 if (!Object.hasOwn(acts, cfg.action)) {
@@ -205,5 +182,5 @@ console.log(JSON.stringify(await acts[cfg.action]({
   account,
   owner: cfg.owner_cookie && home.session(cfg.owner_cookie, people.alice),
   session: cfg.cookie && home.session(cfg.cookie, account),
-  device: account && deviceOf(account),
+  device: account && deviceOf(account, { name: "link-proof device" }),
 })));
