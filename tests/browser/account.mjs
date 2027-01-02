@@ -5,9 +5,9 @@
 // web/account/src), driven as a person drives them, and a CYFR's
 // pages that send the browser there and take it back: an account made at
 // `/account/new`, a request signed at `/account/sign` (a sign-in, a
-// change confirmed in the tab that asked for it, a device let in), an app signed in at
-// `/account/device`, the recovery code's page `/account/recover` and the
-// devices page `/account/devices`. Every passkey is made and used by
+// change confirmed in the tab that asked for it, a device let in), the app told who
+// somebody is at `/account/app`, the recovery code's page `/account/recover` and the
+// passkeys page `/account/passkeys`. Every passkey is made and used by
 // Chromium's virtual WebAuthn authenticator (lib.mjs `virtualAuthenticator`),
 // so these are Chromium's alone.
 //
@@ -238,36 +238,28 @@ export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } =
   return { error: said.error, atOnce, stays, carries: carries && new URL(page.url()).hash === `#request=${request}`, recover: opened.section };
 }
 
-// The CYFR app on `device` signed in to the account of the passkey the person
-// uses, at `directory`'s `/account/device`, opened as the app opens it
-// (`cyfr-native-sign-in/v2`): the section it ends on (`signed`) or the error it
-// says, what the passkey signed, as the link back to the app brings it, and,
-// where that is an entry, the status that the directory answered it with, sent
-// as the app sends it. `account` and `known` are the account of an app that has
-// one, and the kid of the key it already holds.
-export async function addDevice(page, keys, { directory, device, account, known, attempt = randomBytes(32).toString("base64url"), timeoutMs = STEP_MS }) {
+// The app's person says who they are with their passkey, at `directory`'s
+// `/account/app`, opened as the app opens it (`cyfr-native-sign-in/v3`): the
+// section it ends on (`signed`) or the error it says, and the passkey's `answer`
+// over the app's `attempt`, as the link back to the app brings it.
+export async function saysWho(page, keys, { directory, attempt = randomBytes(32).toString("base64url"), timeoutMs = STEP_MS }) {
   const { fragment } = await import("../../web/account/src/sign_in.js");
-  const request = { v: 2, attempt, key: device.pub, expires_at: Date.now() + 600_000, ...(account && { account }), ...(known && { known }) };
   await keys.attach(page);
-  await openAfresh(page, `${directory.origin}/account/device#${fragment(request)}`);
+  await openAfresh(page, `${directory.origin}/account/app#${fragment({ v: 3, attempt, expires_at: Date.now() + 600_000 })}`);
   const asked = await settle(page, ["ask"], { timeoutMs });
-  if (asked.section !== "ask") return { ...asked, signed: null, written: null };
-  // A directory takes an entry from whoever brings it: here from its own page, in the app's place.
-  let written = null;
-  const ended = await signsForTheApp(page, keys, `done?attempt=${attempt}&signed=`, { timeoutMs }, async (signed) => {
-    if (signed?.entry) written = (await posts(page, `/directory/v1/${signed.account}/append`, signed.entry)).status;
-  });
-  return { ...ended, written };
+  if (asked.section !== "ask") return { ...asked, attempt, answer: null };
+  const { signed, ...ended } = await signsForTheApp(page, keys, "done", { timeoutMs });
+  return { ...ended, attempt, answer: signed };
 }
 
 // The page that the app opened, signed with the passkey: the section it ends on
-// or the error it says, and what it `signed`, which the link back to the app says
-// after `way`, and `meanwhile` is given while the page stands.
-async function signsForTheApp(page, keys, way, { timeoutMs }, meanwhile = async () => {}) {
+// or the error it says, and the answer it `signed`, which the link back to the
+// app's place `way` has.
+async function signsForTheApp(page, keys, way, { timeoutMs }) {
   const { parseFragment } = await import("../../web/account/src/sign_in.js");
-  const { back: leads } = await import("../../web/account/src/native_sign_in.js");
+  const { noneLink } = await import("../../web/account/src/native_sign_in.js");
   // The page shows the link nowhere: it is seen as the browser goes to it.
-  const back = leads(way);
+  const back = noneLink({ attempt: "" }).replace("none?attempt=", `${way}?answer=`);
   let link = null;
   const goes = (request) => { if (request.url().startsWith(back)) link = request.url(); };
   page.on("request", goes);
@@ -277,7 +269,6 @@ async function signsForTheApp(page, keys, way, { timeoutMs }, meanwhile = async 
   if (ended.section === "signed") await waitFor(async () => link, { timeoutMs, stepMs: 100, what: "the page to lead back to the app" });
   page.off("request", goes);
   const signed = link && parseFragment(link.slice(back.length));
-  await meanwhile(signed);
   // Chromium asks its person whether to open the app, and until they answer or
   // the tab goes elsewhere it asks for no passkey there.
   await page.goto("about:blank");
@@ -295,7 +286,7 @@ export async function letsInHere(page, keys, { directory, request, timeoutMs = S
   const asked = await settle(page, ["ask"], { timeoutMs });
   if (asked.section !== "ask") return { what: null, facts: [], answer: null, error: asked.error };
   const said = await asksOf(page);
-  const { signed, error } = await signsForTheApp(page, keys, "let-in?answer=", { timeoutMs });
+  const { signed, error } = await signsForTheApp(page, keys, "let-in", { timeoutMs });
   return { ...said, answer: signed, error };
 }
 
@@ -357,12 +348,12 @@ export async function recoveryPage(page, keys, { directory, code, identifier, ti
   };
 }
 
-// The devices page at `directory`, opened with the passkey: `opened` and
-// `keys()` as `recoveryPage` has them, and `removeKey(kid)`, a key removed
+// The passkeys page at `directory`, opened with the passkey: `opened` and
+// `keys()` as `recoveryPage` has them, and `removeKey(kid)`, a passkey removed
 // with the passkey in use, settling once the log changed.
-export async function devicesPage(page, keys, { directory, identifier, timeoutMs = STEP_MS }) {
+export async function passkeysPage(page, keys, { directory, identifier, timeoutMs = STEP_MS }) {
   await keys.attach(page);
-  await openAfresh(page, `${directory.origin}/account/devices#`);
+  await openAfresh(page, `${directory.origin}/account/passkeys#`);
   await settle(page, ["ask"], { timeoutMs });
   await page.locator("#open").click();
   const opened = await settle(page, ["list"], { timeoutMs });

@@ -57,7 +57,8 @@ test("its directory holds its log, entry by entry, and nowhere but on this machi
   const [alice] = accountsOf(join(folder, "accounts.json"), DIRECTORY, ["alice"]);
   // Twice: one that is there already is answered as it was.
   for (let time = 0; time < 2; time++) await published(url, alice);
-  assert.equal(alice.log.length, 3);
+  assert.deepEqual(alice.log.map((entry) => JSON.parse(entry).kind), ["genesis", "add_key"]);
+  assert.match(alice.device.kid, /^sha256:[0-9a-f]{64}$/, "their computer is beside the account, and not on it");
   assert.deepEqual(JSON.parse(readFileSync(state, "utf8")).logs[alice.identifier].entries, alice.log);
   for (const elsewhere of ["https://cyfr.run", "http://192.0.2.1:80", "http://localhost:1"]) {
     await assert.rejects(published(elsewhere, alice), /not on this machine/);
