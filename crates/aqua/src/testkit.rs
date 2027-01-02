@@ -797,7 +797,7 @@ impl ThreadHandlers for ScriptedThreads {
         call: Repeat<ThreadStop>,
     ) -> BoxFuture<'_, Result<ThreadStopAnswer, Refusal>> {
         Box::pin(self.store.read(move |tx| {
-            drop(call.read(tx)?);
+            call.read(tx)?;
             Ok(ThreadStopAnswer::Idle {})
         }))
     }

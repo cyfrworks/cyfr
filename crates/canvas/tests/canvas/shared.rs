@@ -669,7 +669,7 @@ async fn a_refusal_for_a_file_or_an_asset_is_told_with_what_that_was_made_from()
 async fn a_refusal_for_what_is_on_the_canvas_is_told_with_what_that_was_written_from() {
     let home = Home::new().await;
     let table = json!([{ "add": { "node": "t", "is": { "table": {
-        "columns": [{ "key": "a", "title": "A" }], "rows": [{ "key": "one", "cells": ["1"] }] } } } },
+        "columns": [{ "key": "a" }], "rows": [{ "key": "one", "cells": ["1"] }] } } } },
         note("n", "Beside it")]);
     let writer = home.turn(&home.alice, 1, home.own, None);
     home.drew_on(&writer, &[ScopeId::Shared(shared_id(home.pair))]);
@@ -677,17 +677,17 @@ async fn a_refusal_for_what_is_on_the_canvas_is_told_with_what_that_was_written_
         .await
         .is("applied");
 
-    let from = |threads: &[ThreadRef]| scopes(&home, threads, true);
+    let from = |threads: &[ThreadRef]| scopes(&home, threads, false);
     for (nth, set, why, read) in [
         (
             2,
-            json!({ "rows": [{ "key": "one" }] }),
+            json!({ "columns": [{ "key": "a" }] }),
             "set_changes_nothing",
             from(&[home.pair]),
         ),
         (
             3,
-            json!({ "rows": [{ "key": "two", "height": 3 }] }),
+            json!({ "rows": [{ "key": "two", "about": { "node": "n" } }] }),
             "row_without_cells",
             from(&[home.pair]),
         ),

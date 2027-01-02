@@ -38,6 +38,7 @@ fn press(verdict: ChatVerdict) -> Press {
 /// When each message of the transcripts was written, in seconds.
 const TIMES: [(u32, u64); 9] = [
     (1, 1_798_365_600),
+    (2, 1_798_365_610),
     (3, 1_798_365_700),
     (5, 1_798_365_710),
     (8, 1_798_365_760),
@@ -45,7 +46,6 @@ const TIMES: [(u32, u64); 9] = [
     (10, 1_798_365_771),
     (12, 1_798_365_772),
     (14, 1_798_365_780),
-    (0, 0),
 ];
 
 fn said(whom: &str, message: u32, said: Said) -> Pushed {

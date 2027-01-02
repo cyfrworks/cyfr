@@ -358,7 +358,7 @@ async fn whoever_the_home_does_not_follow_is_not_told_to_the_registry_and_keeps_
 /// Each of what the home follows an account for has it read, and its name with it,
 /// and nothing else has either.
 #[tokio::test(start_paused = true)]
-async fn whoever_is_followed_for_any_reason_is_asked_of_by_name_and_by_log() {
+async fn whoever_is_followed_for_any_reason_is_asked_of_by_name() {
     let home = home_in_a_file();
     let (folder, _) = home.file.as_ref().unwrap();
     let late = i64::MAX;
@@ -382,20 +382,14 @@ async fn whoever_is_followed_for_any_reason_is_asked_of_by_name_and_by_log() {
             .replace(":a", &format!("'{athanor}'"));
         arca::testkit::by_hand(&folder.0, &sql);
         let account = format!("neighbour-{number}.dir.test");
-        home.directory.serve(&account, alice().log.clone());
         followed.push(account);
     }
     followed.pop();
     reads_names(&home.sanctum).await;
-    let sorted = |mut all: Vec<String>| {
-        all.sort();
-        all.dedup();
-        all
-    };
-    assert_eq!(sorted(home.directory.named()), followed);
-    home.directory.asked();
-    testing::follow_all(&home.sanctum).await;
-    assert_eq!(sorted(home.directory.asked()), followed);
+    let mut asked = home.directory.named();
+    asked.sort();
+    assert_eq!(asked, followed);
+    assert_eq!(testing::followed(&home.sanctum).await, followed);
 }
 
 #[tokio::test(start_paused = true)]

@@ -205,7 +205,7 @@ impl Operation for Send {
 impl Operation for Stop {
     const NAME: OpName = OpName::declared("thread.stop");
     const DECL: &'static OpDecl = &{
-        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Keyed);
         decl.reduces_authority = Reduces::Yes;
         decl
     };
@@ -544,7 +544,10 @@ impl Handlers for Roster {
                             })
                         })
                     };
-                    gate.answer::<Stop>(&caller, raw, first, unrepeatable).await
+                    let again = |_: Repeat<Stop>| -> Answered<Value> {
+                        Box::pin(async { Ok(json!({ "idle": {} })) })
+                    };
+                    gate.answer::<Stop>(&caller, raw, first, again).await
                 }
                 "canvas.asset" => {
                     let first =

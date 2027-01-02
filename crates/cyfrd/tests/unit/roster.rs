@@ -80,15 +80,18 @@ fn home() -> (Arc<Sanctum>, prima::task::Canceller) {
     );
     // An operation that calls another by name before it answers.
     let gate = sanctum.gate().clone();
-    table.operation::<ThreadStop>(move |call| {
-        let (gate, me) = (gate.clone(), person(call.person()));
-        Box::pin(async move {
-            let body = RawCall::new(raw(json!({ "body": "Stop" })));
-            let sent = gate.dispatch(&me, named("message.send"), body).await;
-            sent.map_err(|why| why.refusal().clone())?;
-            Ok(ThreadStopAnswer::Idle {})
-        })
-    });
+    table.keyed::<ThreadStop>(
+        move |call| {
+            let (gate, me) = (gate.clone(), person(call.person()));
+            Box::pin(async move {
+                let body = RawCall::new(raw(json!({ "body": "Stop" })));
+                let sent = gate.dispatch(&me, named("message.send"), body).await;
+                sent.map_err(|why| why.refusal().clone())?;
+                Ok(ThreadStopAnswer::Idle {})
+            })
+        },
+        |_| Box::pin(async { Ok(ThreadStopAnswer::Idle {}) }),
+    );
     table.stream::<ThreadEvents>(move |grant, after| {
         let threads = threads.clone();
         Box::pin(async move { threads.events(grant, after).await })

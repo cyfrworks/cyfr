@@ -241,6 +241,18 @@ async fn a_delivery_nobody_signed_is_nobodys() {
     chats.hears_nothing().await;
 }
 
+/// What its person wrote longer ago than their platform sends anything again is
+/// taken by nobody, however well it is signed.
+#[tokio::test]
+async fn what_was_written_long_ago_is_taken_no_more() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired_by_post().await;
+    chats
+        .reports(channel, "old 77 21 Long ago\n77 22 Just now")
+        .await;
+    assert_eq!(chats.sent(), ["Just now"]);
+}
+
 /// What cannot be looked at now is to be posted again, and is then taken.
 #[tokio::test]
 async fn a_delivery_that_could_not_be_checked_comes_again() {
