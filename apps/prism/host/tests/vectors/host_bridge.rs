@@ -681,7 +681,9 @@ impl Host {
                 Act::DestroyMain { generation, .. } => self.homes.main_gone(generation, now),
                 Act::CreateSystem { instance } => {
                     self.instance = instance;
-                    self.homes.system_listen(instance, now)
+                    let mut acts = self.homes.is_come(true, now);
+                    acts.extend(self.homes.system_listen(instance, now));
+                    acts
                 }
                 Act::DestroySystem { instance } => self.homes.system_gone(instance, now),
                 other => panic!("{other:?}"),

@@ -486,6 +486,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
           comes({ refusal: armed ? refused("conflict", "not_taken", NOT_TAKEN) : AS_IT_WAS() });
           return refuses();
         }
+        case "hold":
+          guard.awaits(true);
+          return guard.arm();
         case "wait":
           guard.lends();
           moves(true);

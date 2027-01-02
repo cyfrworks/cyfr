@@ -20,7 +20,8 @@ sheet.replaceSync(face + tokens + style);
 document.adoptedStyleSheets = [sheet];
 
 const guard = new Guard(() => performance.now());
-guard.watch(window, () => !document.hasFocus());
+// Whether another window is in front is the host's to say.
+guard.watch(window);
 
 const host = native();
 if (host) {

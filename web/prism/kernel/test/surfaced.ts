@@ -27,7 +27,7 @@ export function surfaced(answers: (answer: Json) => void = () => {}) {
   const guard = new Guard(() => now);
   const page = document.createElement("window");
   const window = watchedBy(page);
-  guard.watch(window, () => window.away);
+  guard.watch(window);
   const answered: Json[] = [];
   const { tell, looks } = surface(guard, (token, answer) => void (answered.push({ ...answer, token }), answers({ ...answer, token })));
   const [card] = document.body.elements as [FakeElement];
@@ -39,7 +39,7 @@ export function surfaced(answers: (answer: Json) => void = () => {}) {
   const wait = (ms: number) => void (now += ms);
   const dialogs = () => [...new Set([card, form()])];
   return {
-    document, answered, form, card, guard, window, wait, looks,
+    document, answered, form, card, guard, page, window, wait, looks,
     says: (message: Json) => tell(message as ToSurface),
     /** Presents something, and has the host's guard and the page's own be over. */
     shows(message: Json, home: HomeFace | null = alice): string {

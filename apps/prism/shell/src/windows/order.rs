@@ -582,6 +582,7 @@ impl World {
                 }
                 self.keyboard = self.keyboard.told(label, has);
                 if !has {
+                    self.is_at_surface &= label != SYSTEM;
                     self.comes(Does::Decides);
                 }
                 // Whoever is at CYFR reads there how many wait.

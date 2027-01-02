@@ -171,14 +171,17 @@ export class Guard {
   /**
    * Hears of `page` what its person presses, and what changes beneath them:
    * its size, whether it is seen, and whether its window has the focus,
-   * which `away` says it has not. The page's own frame having the focus is
+   * which `away` says it has not. Where a host knows of the window, and says so
+   * (`awaits`), there is no `away`: a page may lose the focus to a part of its own
+   * window, as it does for a moment when a screen reader presses for its person.
+   * In a browser the page's own frame having the focus is
    * the window having it: a click back into the page comes from there. The
    * page looks as it loses the focus and as it gets it back, and again and
    * again besides, since a frame that has the focus hears alone of its going
    * to another window. All waits anew where the window was seen without the
    * focus, and nowhere else.
    */
-  watch(page: Watched, away: () => boolean): void {
+  watch(page: Watched, away?: () => boolean): void {
     /** What a key that went down on `target` presses: Enter a control or a form's field, Space a button. */
     const keyed = (key: string, target: EventTarget | null): Pressed | undefined => {
       const tag = (target as Element | null)?.tagName?.toLowerCase();
@@ -270,6 +273,12 @@ export class Guard {
     };
     for (const lifted of ["pointerup", "pointercancel"]) page.addEventListener(lifted, lifts, true);
     for (const moved of ["resize", "visibilitychange", "pageshow"]) page.addEventListener(moved, () => this.arm());
+    page.addEventListener("blur", () => {
+      // A key comes up where the focus went, so its press is over, and so is what is kept of Enter that took a word. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
+      if (this.#press?.button === undefined) this.#press = undefined;
+      this.#writing = undefined;
+    });
+    if (!away) return;
     /** Looks whether the window has the focus. */
     const look = () => {
       const was = this.#away;
@@ -277,9 +286,6 @@ export class Guard {
       if (was || this.#away) this.arm();
     };
     page.addEventListener("blur", () => {
-      // A key comes up where the focus went, so its press is over, and so is what is kept of Enter that took a word. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
-      if (this.#press?.button === undefined) this.#press = undefined;
-      this.#writing = undefined;
       look();
       // Where the focus went is known a moment later in every browser.
       page.setTimeout(look, 0);

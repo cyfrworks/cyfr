@@ -401,7 +401,7 @@ fn no_window_stays_once_they_have_read_that_it_goes_on() {
         assert_eq!(app.closes_it(Seen::Dock), Some(true));
     }] {
         let mut app = App::live();
-        app.homes.attended(true);
+        app.attended(true);
         app.closes_it(Seen::Dock);
         app.card("bob", &line(7));
         app.called.clear();

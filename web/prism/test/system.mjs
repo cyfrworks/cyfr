@@ -140,6 +140,26 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "aside", why: "answered" });
   step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
+  // Where a screen reader presses, the page is without the focus for a moment while its window has it. Who is in front is the host's word alone.
+  await says({ t: "card", showing: { token: "read", seq: 3, home: alice }, card });
+  await arms("read");
+  const had = (await asked()).length;
+  await says({ t: "hold", token: "read" });
+  await sleep(450);
+  await press("Allow once");
+  assert.equal((await asked()).length, had, "another window is in front");
+  await says({ t: "arm", token: "read" });
+  await call(() => {
+    document.hasFocus = () => false;
+    dispatchEvent(new Event("blur"));
+  });
+  await sleep(100);
+  await press("Allow once");
+  assert.deepEqual((await asked()).slice(had), [["system_verdict", { t: "verdict", verdict: "allow_once", token: "read" }]]);
+  await call(() => void delete document.hasFocus);
+  await says({ t: "close", token: "read", why: "answered" });
+  step("nothing is answered from when the host says that another window is in front until it says that this one is, and what the page thinks of its own focus is no word of that");
+
   /** What a page says of the passkey the system asks for stands above the system's window, in the strongest ink, and what can be pressed may lie under it. */
   const saidAbove = async (what) => {
     const measured = () => call(() => {

@@ -16,6 +16,8 @@
 //   ["unheld"]     of each page's process of the app's, what does not hold it
 //   ["before"]     whose window is in front, and whose lies where the mouse is,
 //                  each with what it is called
+//   ["focused"]    what the thing is called that has the keyboard
+//   ["is read"]    whether a screen reader says that it reads to them
 //
 // The lock's own desktop takes keys from the system alone. So the same program
 // is started once more by the system, and starts itself there:
@@ -166,7 +168,7 @@ static class Hand
         foreach (var name in names)
         {
             var parts = name.Split('+');
-            byte key = parts[^1] switch { "Return" => 0x0D, "Escape" => 0x1B, "F4" => 0x73, var one => (byte)VkKeyScanW(one[0]) };
+            byte key = parts[^1] switch { "Return" => 0x0D, "Escape" => 0x1B, "Tab" => 0x09, "F4" => 0x73, var one => (byte)VkKeyScanW(one[0]) };
             Key(key, parts.Contains("alt") ? [0x12] : []);
         }
     }
@@ -254,6 +256,14 @@ static class Hand
         }
         GetCursorPos(out var mouse);
         return new { front = Whose(GetForegroundWindow()), under = Whose(WindowFromPoint(mouse)) };
+    }
+
+    [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint what, uint with, out bool answer, uint how);
+
+    static string Focused()
+    {
+        try { return AutomationElement.FocusedElement?.Current.Name ?? ""; }
+        catch (Exception why) when (why is ElementNotAvailableException or COMException) { return ""; }
     }
 
     static readonly List<string> Came = [];
@@ -402,6 +412,8 @@ static class Hand
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "before": return Before();
+            case "focused": return Focused();
+            case "is read": return SystemParametersInfoW(0x46, 0, out var isRead, 0) && isRead;
             case "picture": Pictured(rest[0]); break;
             case "locked": return IsLocked();
             case "locks": if (!LockWorkStation()) throw new Win32Exception(); break;

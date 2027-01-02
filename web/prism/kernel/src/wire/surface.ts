@@ -95,8 +95,10 @@ export type ToSurface =
   | { t: "card"; showing: Showing; card: Card; own?: true; again?: true; filled?: true }
   | { t: "page"; showing: Showing; page: HostPage }
   | { t: "ask"; showing: Showing; ask: Question; facts: Fact[] }
-  /** Nothing changed for the guard's time: it is answered from now on. */
+  /** Nothing changed for the guard's time, and its window is in front: it is answered from now on. */
   | { t: "arm"; token: string }
+  /** The window moved, was sized or covered, or another is in front: nothing is answered until it is armed again. */
+  | { t: "hold"; token: string }
   /** A sign was taken, and the system asks whether its person is there. */
   | { t: "wait"; token: string }
   /** They were, and the card is signed: its home is told. */

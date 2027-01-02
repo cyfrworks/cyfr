@@ -117,8 +117,13 @@ pub enum ToSystem {
         ask: Asks,
         facts: Vec<Fact>,
     },
-    /// The guard elapsed with nothing changed.
+    /// The guard elapsed with nothing changed, and the window in front.
     Arm {
+        token: String,
+    },
+    /// Something changed since, or another window is in front: nothing counts
+    /// until it is armed again.
+    Hold {
         token: String,
     },
     /// A sign was taken, and presence is being asked.
@@ -167,6 +172,7 @@ impl fmt::Debug for ToSystem {
             Self::Page { showing, .. } => write!(f, "{showing:?} of a page"),
             Self::Ask { showing, ask, .. } => write!(f, "{showing:?} of {ask:?}"),
             Self::Arm { .. } => f.write_str("arm"),
+            Self::Hold { .. } => f.write_str("hold"),
             Self::Wait { .. } => f.write_str("wait"),
             Self::Signed { .. } => f.write_str("signed"),
             Self::Leaves { .. } => f.write_str("leaves"),

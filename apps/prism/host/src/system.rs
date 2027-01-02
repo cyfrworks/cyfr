@@ -20,6 +20,14 @@
 //! same token, to the form's own row (`form`), and to the guard where it
 //! changes something, and spends nothing.
 //!
+//! **The window is where the system says it is.** While another window is in
+//! front nothing counts, however long that is, and from when this one has the
+//! front again the guard starts over (`has_front`). What the document thinks of
+//! its own focus is no word of that: as a screen reader presses, a page may lose
+//! the keyboard to a part of its own window for a moment. So the document looks at
+//! nothing but what it is told: that it may be answered (`Arm`), and that it is
+//! held again (`Hold`).
+//!
 //! **One surface at a time.** One that is to go is there until the platform
 //! says that it is gone, and the next is asked for only then. One that cannot
 //! be made is tried again a few times, and then not until something changes.
@@ -596,6 +604,9 @@ enum Document {
 pub struct Surface {
     draw: Arc<dyn Draw>,
     document: Document,
+    /// Whether the window of the surface there is has the front, and with that the
+    /// keyboard. One that was made just now has not.
+    in_front: bool,
     /// Whether the surface there is was made before the window it is to be
     /// owned by. It goes as soon as what it presents can be shown anew.
     unowned: bool,
@@ -650,6 +661,7 @@ impl Surface {
         Self {
             draw,
             document: Document::None,
+            in_front: false,
             unowned: false,
             tries: Tries::default(),
             waiting: VecDeque::new(),
@@ -1338,9 +1350,11 @@ impl Surface {
         match self.document {
             Document::Going { number } if number == instance => {
                 self.document = Document::None;
+                self.in_front = false;
                 self.advance(now)
             }
             Document::Up { number, listens } if number == instance => {
+                self.in_front = false;
                 if !listens {
                     // It never came to be of use, as one that cannot be made.
                     return self.failed(instance, now);
@@ -1784,8 +1798,10 @@ impl Surface {
         let goes = is_left.then(|| self.types_until.unwrap_or_default());
         let stage = self.shown.as_ref().map(|it| &it.stage);
         let begins = match (&self.document, stage) {
-            (Document::Later { until }, _)
-            | (_, Some(Stage::Guarded { until } | Stage::Carried { until, .. })) => Some(*until),
+            (Document::Later { until }, _) | (_, Some(Stage::Carried { until, .. })) => {
+                Some(*until)
+            }
+            (_, Some(Stage::Guarded { until })) => self.in_front.then_some(*until),
             _ => None,
         };
         goes.into_iter().chain(begins).min()
@@ -1804,7 +1820,7 @@ impl Surface {
             return Vec::new();
         };
         match &shown.stage {
-            Stage::Guarded { until } if now >= *until => {
+            Stage::Guarded { until } if self.in_front && now >= *until => {
                 shown.stage = Stage::Armed;
                 let token = shown.token.clone();
                 vec![Act::Tell(ToSystem::Arm { token })]
@@ -1820,18 +1836,32 @@ impl Surface {
         }
     }
 
-    /// The window gained or lost the focus, moved, was sized, covered or
-    /// uncovered, or the app came back. A press that is under way counts for
-    /// nothing, and the guard starts over.
-    pub fn disturbed(&mut self, now: Steady) {
-        if let Some(shown) = self.shown.as_mut().filter(|shown| shown.is_live()) {
-            shown.stage = Stage::Guarded {
-                until: now + GUARD_MS,
-            };
-            if shown.press != Press::Unseen {
-                shown.press = Press::Spoiled;
-            }
+    /// The window moved, was sized, covered or uncovered, or the app came back. A
+    /// press that is under way counts for nothing, and the guard starts over, of
+    /// which the document is told where it was over.
+    pub fn disturbed(&mut self, now: Steady) -> Option<ToSystem> {
+        let shown = self.shown.as_mut().filter(|shown| shown.is_live())?;
+        let guarded = Stage::Guarded {
+            until: now + GUARD_MS,
+        };
+        let was = std::mem::replace(&mut shown.stage, guarded);
+        if shown.press != Press::Unseen {
+            shown.press = Press::Spoiled;
         }
+        let token = shown.token.clone();
+        matches!(was, Stage::Armed).then_some(ToSystem::Hold { token })
+    }
+
+    /// By the system's word the window has the front now, or another has it. What
+    /// lies within the window is the window. It is told each time that it comes
+    /// there, however short it was away.
+    pub fn has_front(&mut self, is: bool, now: Steady) -> Option<ToSystem> {
+        self.in_front = is;
+        self.disturbed(now)
+    }
+
+    pub(crate) fn is_in_front(&self) -> bool {
+        self.in_front
     }
 
     /// A press as a container that sees them reports it. From then on a

@@ -692,6 +692,7 @@ impl Desk {
             let acts = match window {
                 Act::Create(instance) => {
                     self.instance = instance;
+                    assert!(self.surface.has_front(true, now).is_none());
                     self.surface.listen(instance, now)
                 }
                 Act::Destroy(instance) => self.surface.gone(instance, now),
@@ -751,12 +752,13 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 18] = [
+        const HAPPENS: [&str; 19] = [
             "card",
             "page",
             "ask",
             "passes_ms",
             "disturbed",
+            "front",
             "says",
             "settled",
             "finished",
@@ -799,8 +801,12 @@ impl Desk {
                 self.surface.tick(self.now())
             }
             ("disturbed", _) => {
-                self.surface.disturbed(now);
-                Vec::new()
+                let told = self.surface.disturbed(now);
+                told.into_iter().map(Act::Tell).collect()
+            }
+            ("front", is) => {
+                let told = self.surface.has_front(is.as_bool().unwrap(), now);
+                told.into_iter().map(Act::Tell).collect()
             }
             ("says", _) => self.says(step),
             ("settled", with) => {

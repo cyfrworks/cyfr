@@ -168,6 +168,7 @@ impl Desk {
             panic!("{acts:?}");
         };
         desk.instance = instance;
+        desk.surface.has_front(true, now);
         let acts = desk.surface.listen(instance, now);
         assert_eq!(desk.hears(&acts), ["card"]);
         desk

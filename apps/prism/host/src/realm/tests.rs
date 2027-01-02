@@ -692,8 +692,29 @@ impl App {
         self.done(acts);
     }
 
-    fn responds(&mut self, command: Command, message: Json) {
+    /// Its person is here, or is so no more.
+    fn attended(&mut self, is: bool) {
+        let now = self.now();
+        let acts = self.homes.attended(is, now);
+        self.done(acts);
+    }
+
+    /// The window of the surface is in front, where there is one.
+    fn is_in_front(&mut self) {
+        if self.homes.surface.is_there() {
+            let now = self.now();
+            self.homes.surface.has_front(true, now.steady);
+        }
+    }
+
+    /// Its person is at that, and the guard passes.
+    fn arms(&mut self) {
+        self.is_in_front();
         self.pass(GUARD_MS);
+    }
+
+    fn responds(&mut self, command: Command, message: Json) {
+        self.arms();
         self.says_by(command, message);
     }
 
@@ -865,7 +886,7 @@ fn a_card_of_any_home_is_presented_under_its_own_line() {
 #[test]
 fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
     let mut app = App::live();
-    app.homes.attended(true);
+    app.attended(true);
     let called = |app: &mut App| std::mem::take(&mut app.called);
     let another = Some(Calls::Card);
     app.card("alice", &line(1));
@@ -905,7 +926,7 @@ fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
 #[test]
 fn a_person_is_called_for_a_page_that_comes_by_itself_while_no_card_asks() {
     let mut app = App::live();
-    app.homes.attended(true);
+    app.attended(true);
     let called = |app: &mut App| std::mem::take(&mut app.called);
     let word = Some(Calls::Word);
     // Their device was removed from the home, and the list says so.
@@ -3814,6 +3835,7 @@ fn the_date_arms_nothing_and_keeps_nothing_waiting() {
         app.done(acts);
         app.prompts.len()
     };
+    app.is_in_front();
     app.clock.set_wall(1_000_000_000);
     assert_eq!(verdict(&mut app), 0, "it is guarded still");
     app.clock.set_wall(0);
@@ -3925,7 +3947,9 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         assert!(app.did().is_empty(), "nothing is opened before they say so");
         // It is answered once the page is open, and not where nothing was.
         let visits = |id: u64| json!({"t": "visit", "id": id});
-        app.homes.system_disturbed(app.clock.now());
+        let now = app.now();
+        let acts = app.homes.system_disturbed(now);
+        app.done(acts);
         app.says_by(Command::SystemCall, visits(1));
         assert_eq!(app.heard.pop().unwrap()["refusal"]["reason"], "guarded");
         assert!(app.did().is_empty());
@@ -4552,7 +4576,7 @@ fn an_update_says_what_is_not_sent_before_it_goes() {
     let mut app = App::live();
     app.hears_of("2.2.0");
     assert_eq!(app.update()["unsent"], json!([]));
-    app.pass(GUARD_MS);
+    app.arms();
     writes(&mut app);
     app.says_by(
         Command::SystemSubmit,

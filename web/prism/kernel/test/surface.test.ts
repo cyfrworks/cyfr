@@ -94,6 +94,69 @@ test("an answer the host held back is given anew once it takes one again", () =>
   assert.deepEqual(answered.map(({ verdict }) => verdict), ["allow_once", "allow_once"]);
 });
 
+test("the host alone says that another window is in front: nothing counts from then on, however long, until it is over", () => {
+  const { shows, says, button, answered, wait, hand, document } = surfaced();
+  const token = shows({ t: "card", card: line });
+  // A press that is under way is over by it.
+  hand.down(button("Allow once"));
+  says({ t: "hold", token: "another's" });
+  says({ t: "hold", token });
+  hand.up(button("Allow once"));
+  wait(100 * GUARD_MS);
+  for (const label of ["Allow once", "Deny", "Later"]) button(label).click();
+  assert.deepEqual(answered, []);
+  assert.equal(document.body.getAttribute("data-held"), "guard all");
+  says({ t: "arm", token });
+  hand.up(button("Allow once"));
+  assert.deepEqual(answered, []);
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.deepEqual(answered, [{ t: "verdict", verdict: "allow_once", token }]);
+});
+
+test("a screen reader's press counts, for which the page is without the focus for a moment: its window has it all the while", () => {
+  const { shows, button, answered, wait, hand, window } = surfaced();
+  const token = shows({ t: "card", card: line });
+  // As Narrator presses: the page loses the focus twice within twenty milliseconds, and has the mouse's press right after that.
+  for (let nth = 0; nth < 2; nth++) {
+    window.away = true;
+    window.blur();
+    window.soon();
+    wait(8);
+    window.away = false;
+    window.focus();
+    window.look();
+    wait(1);
+  }
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.deepEqual(answered, [{ t: "verdict", verdict: "allow_once", token }]);
+  // A key that went down before is over all the same: it came up elsewhere.
+  const next = shows({ t: "card", card: line });
+  hand.enter(button("Allow once"));
+  window.blur();
+  window.focus();
+  hand.release(button("Allow once"), "Enter");
+  assert.equal(answered.length, 1);
+  hand.enter(button("Allow once"));
+  hand.release(button("Allow once"), "Enter");
+  assert.deepEqual(answered.at(-1), { t: "verdict", verdict: "allow_once", token: next });
+});
+
+test("what comes to lie over the window, or sizes it, has all wait anew by the page's own word too", () => {
+  for (const moved of ["visibilitychange", "resize", "pageshow"]) {
+    const { shows, button, answered, wait, page } = surfaced();
+    shows({ t: "card", card: line });
+    page.dispatch(moved);
+    wait(GUARD_MS - 1);
+    button("Allow once").click();
+    assert.deepEqual(answered, [], moved);
+    wait(1);
+    button("Allow once").click();
+    assert.equal(answered.length, 1, moved);
+  }
+});
+
 test("a sign says what it waits for and takes nothing else, and a refusal is said and the card answered again", () => {
   const { shows, says, wait, card, button, answered } = surfaced();
   const token = shows({ t: "card", card: fresh });

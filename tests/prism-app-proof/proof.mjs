@@ -25,12 +25,13 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { APP } from "./app.mjs";
 import { closed } from "./closed.mjs";
 import { lock } from "./lock.mjs";
-import { answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
+import { ASKING, answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { readsPicture, sendsPicture } from "./picture.mjs";
 import { stores } from "./stores.mjs";
@@ -51,6 +52,9 @@ const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 const [packaged, beside, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it) => resolve(it));
 const [taken, older] = ["taken", "older"].map((which) => join(beside, `${which}${extname(packaged)}`));
 await mkdir(pictures, { recursive: true });
+
+/** How long a card has stood there as they answer it, which is longer than it takes no press. */
+const STANDS_MS = 1_000;
 
 const began = performance.now();
 const said = (what) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
@@ -120,6 +124,20 @@ async function opensAgain(host) {
   await desk.closes();
   await desk.opens();
   await desk.sees(SAYS.live(host));
+}
+
+/** Allows the card that asks `what` as whoever has the screen read to them does, by no hand, and after they were at their browser. While they are there nothing comes of that. */
+async function allowsByNoHand(what) {
+  await desk.goesToBrowser();
+  const begun = (await home.asked()).length;
+  await desk.acts("button", "Allow once");
+  await sleep(STANDS_MS);
+  assert.ok((await desk.shows()).includes(what), "a card was answered while another program was in front");
+  assert.equal((await home.asked()).length, begun, "what it asks for was done all the same");
+  await desk.goesToApp();
+  await until("the keyboard at what asks", async () => (await desk.before()).front === ASKING);
+  await sleep(STANDS_MS);
+  await desk.acts("button", "Allow once");
 }
 
 /** Whose each part of the app is. */
@@ -193,14 +211,14 @@ async function slice() {
   await desk.sees(SAYS.use);
   await desk.picture("a-card");
   said("a message begins a turn, whose card stands on the system surface");
-  await app.allows();
+  await allowsByNoHand(SAYS.use);
   await desk.sees("You said: Hello there");
   await desk.picture("the-run-goes-on");
   // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
   assert.ok(await isCalled(SAYS.title("home.test")), "what its person reads counts as read, and the window says at which home they are");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
-  said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");
+  said("pressed by no hand, as a screen reader presses, the card is not answered while its person is at their browser, and is once they are back: the run goes on, the model was asked once, and its answer is in the thread, where it counts as read");
 
   // ── another home, and what is of each ───────────────────────
   await app.begins(THREAD);
@@ -247,7 +265,10 @@ async function slice() {
   assert.doesNotMatch(await desk.shows(), /^button: 1 card waiting$/m);
   await app.takesUp();
   await desk.sees("https://home.test");
-  await app.allows();
+  if (desk.allowsByNarrator) {
+    await desk.allowsByNarrator("Allow once");
+    said("whoever has Narrator on goes to that by Tab and allows it by Return, as Narrator presses it for them");
+  } else await app.allows();
   await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
   await home.release();
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);

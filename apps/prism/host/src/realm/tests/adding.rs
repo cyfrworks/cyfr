@@ -629,7 +629,7 @@ fn whoever_closes_the_page_adds_nothing() {
     let mut app = App::asks_to_add(Lets::In);
     // Its answer is on the way.
     let page = json!({"page": "homes", "act": {"add": {"address": CAROL}}});
-    app.pass(GUARD_MS);
+    app.arms();
     let token = app.shown["showing"]["token"].clone();
     let message = json!({"t": "submit", "submit": page, "token": token}).to_string();
     let (instance, now) = (app.homes.surface.instance().unwrap(), app.now());
@@ -836,12 +836,12 @@ fn whoever_signs_in_again_is_told_so_and_that_they_are_in_once_they_are() {
     let mut app = App::asks_to_add(Lets::In);
     app.homes.kept.account = app.homes.sign_in.account().cloned();
     app.adds(CAROL);
-    app.homes.attended(true);
+    app.attended(true);
     let now = app.now();
     let mut acts = app.homes.sign_out(now);
     acts.extend(app.homes.main_gone(app.homes.generation, now));
     app.done(acts);
-    app.homes.attended(false);
+    app.attended(false);
     (app.carol().heard, app.carol().lets) = (Vec::new(), Lets::Wait);
     app.called.clear();
     app.signs_in("start", &mut FakeLog::new(1), "alice");
@@ -865,12 +865,12 @@ fn what_came_of_a_sign_in_is_so_until_its_person_comes() {
         let mut app = App::asks_to_add(Lets::In);
         app.homes.kept.account = app.homes.sign_in.account().cloned();
         app.adds(CAROL);
-        app.homes.attended(true);
+        app.attended(true);
         let now = app.now();
         let mut acts = app.homes.sign_out(now);
         acts.extend(app.homes.main_gone(app.homes.generation, now));
         app.done(acts);
-        app.homes.attended(false);
+        app.attended(false);
         if has_a_link {
             app.comes_back(LINK);
         }
@@ -887,7 +887,7 @@ fn what_came_of_a_sign_in_is_so_until_its_person_comes() {
         // They count as here where they press their way back, and did not come.
         app.called.clear();
         app.pass(60_000);
-        app.homes.attended(true);
+        app.attended(true);
         let now = app.now();
         let acts = app.homes.came_not(now);
         app.done(acts);
@@ -900,8 +900,8 @@ fn what_came_of_a_sign_in_is_so_until_its_person_comes() {
         assert_eq!(app.called, [Some(Calls::Word), signed_in]);
         // They came, and are called for it no more.
         app.called.clear();
-        app.homes.attended(true);
-        app.homes.attended(false);
+        app.attended(true);
+        app.attended(false);
         let acts = app.homes.came_not(now);
         app.done(acts);
         assert!(!app.called.contains(&signed_in));

@@ -14,8 +14,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
-use prism_host::realm::Calls;
 use prism_host::realm::sight::Closes;
+use prism_host::realm::{Calls, Homes};
 #[cfg(target_os = "macos")]
 use prism_platform::InDock;
 #[cfg(windows)]
@@ -367,6 +367,8 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
         // once they are back.
         if label == MAIN {
             presses::takes();
+        } else {
+            whose::tells(app, Homes::is_left);
         }
         turns::decides(app);
     }
@@ -945,8 +947,8 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         WindowEvent::Focused(true) if label == MAIN && shell.has(MAIN) => {
             shell.with(|homes, now| homes.wake(now));
         }
-        WindowEvent::Focused(_)
-        | WindowEvent::Moved(_)
+        // Who has the keyboard is told in a turn (`focused`).
+        WindowEvent::Moved(_)
         | WindowEvent::Resized(_)
         | WindowEvent::ScaleFactorChanged { .. }
             if label == SYSTEM =>
@@ -1020,10 +1022,7 @@ pub(crate) fn tell(
 }
 
 fn disturbed(shell: &Shell) {
-    shell.with(|homes, now| {
-        homes.system_disturbed(now);
-        Vec::new()
-    });
+    shell.with(Homes::system_disturbed);
 }
 
 /// What the framework does not tell: that the system window came to be

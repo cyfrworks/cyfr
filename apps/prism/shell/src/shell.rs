@@ -383,8 +383,9 @@ impl Shell {
     ) -> bool {
         let mut is_led = false;
         self.comes(|homes, now| {
-            homes.attended(true);
-            let (leads, acts) = then(homes, now);
+            let mut acts = homes.attended(true, now);
+            let (leads, then) = then(homes, now);
+            acts.extend(then);
             is_led = leads;
             Next::led(by, acts, leads)
         });

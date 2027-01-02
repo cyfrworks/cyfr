@@ -185,8 +185,5 @@ pub(super) fn tells(app: &AppHandle, what: impl FnOnce(&mut Homes, Now) -> Vec<A
 /// before them it gives no notice, and it counts for how often it called them. So it
 /// is told wherever the keyboard comes to be CYFR's, or is so no more.
 pub(super) fn attends(app: &AppHandle, is: bool) {
-    tells(app, |homes, _| {
-        homes.attended(is);
-        Vec::new()
-    });
+    tells(app, |homes, now| homes.attended(is, now));
 }

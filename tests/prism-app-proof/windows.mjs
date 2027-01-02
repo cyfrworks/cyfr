@@ -26,6 +26,9 @@ const shell = (line) => text(run("pwsh", ["-NoProfile", "-NonInteractive", "-Com
 /** Has the rule `name` of `key` hold for this Windows. */
 const rules = (key, name) => run("reg", ["add", key, "/v", name, "/t", "REG_DWORD", "/d", 1, "/f"]);
 
+/** How long Narrator takes to begin. */
+const NARRATOR_MS = 8_000;
+
 const WINDOWS = {
   python: "python",
   chrome: join(process.env.ProgramFiles ?? "", "Google/Chrome/Application/chrome.exe"),
@@ -70,6 +73,13 @@ const WINDOWS = {
     const program = join(scratch, "hand", "hand.exe");
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
     const isRunning = async () => (await text(run("tasklist", ["/fi", "imagename eq prism.exe", "/nh"]))).includes("prism.exe");
+    /** They go to the window of `program`, which they were at before the one that is in front, as the keyboard goes there. */
+    const goesTo = (program) => until(`${program} in front`, async () => {
+      if ((await desk.before()).front.startsWith(`${program}:`)) return true;
+      await desk.keys("alt+Tab");
+      await wait(500);
+      return false;
+    });
     const its = {
       isRunning,
       /** What stands behind the lock can be read there as ever. */
@@ -93,6 +103,30 @@ const WINDOWS = {
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
       closesWindow: () => desk.presses("button", "Close"),
+      goesToApp: () => goesTo("prism"),
+      goesToBrowser: () => goesTo("msedge"),
+      /** They have Narrator on, go to the key of a card that is called `label` by Tab, and press it by Return. */
+      async allowsByNarrator(label) {
+        // It begins with a window of its own else, which says what it is.
+        await run("reg", ["add", "HKCU\\Software\\Microsoft\\Narrator\\NarratorHome", "/v", "AutoStart", "/t", "REG_DWORD", "/d", 0, "/f"]);
+        await run("cmd", ["/c", "start", "", join(process.env.SystemRoot, "System32", "Narrator.exe")], { stdio: "ignore" });
+        await until("Narrator", () => hand("is read"));
+        // It takes the keys a while after it says that it is there, and what is new of it may be said before them first.
+        await wait(NARRATOR_MS);
+        if ((await hand("shows", "ShellHost")).includes("Narrator updates")) await hand("presses", "ShellHost", "button", "Close");
+        await goesTo("prism");
+        await until(`the keyboard at "${label}"`, async () => {
+          if ((await hand("focused")) === label) return true;
+          await desk.keys("Tab");
+          await wait(500);
+          return false;
+        });
+        await wait(1000);
+        await desk.picture("narrator-at-it");
+        await desk.keys("Return");
+        await until("the end of what asked", async () => !(await desk.shows()).split("\n").includes(`button: ${label}`));
+        await run("taskkill", ["/f", "/im", "Narrator.exe"]);
+      },
       /** They put its window away, and close it in the taskbar. */
       async quitsFromAway() {
         await desk.presses("button", "Minimize");
