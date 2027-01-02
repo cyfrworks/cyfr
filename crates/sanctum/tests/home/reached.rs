@@ -9,19 +9,19 @@ use std::time::Duration;
 
 use prima::device::came::READS;
 use prima::device::whose::{MOST_MS, NONCE_BYTES, NotIts, Question};
-use prima::device::wire::{Admission, Ways};
+use prima::device::wire::Ways;
 use prima::identity::grammar::Home as Address;
 use prima::link::PeerKey;
 use prima::testkit::{text, vectors};
 use sanctum::ops::{
     DoorDeny, DoorExpect, DoorHandlers, InvitationCreate, InvitationHandlers, PairingExpect,
-    PairingHandlers, PairingWaiting, SettingsHandlers, SettingsWays,
+    PairingExpected, PairingHandlers, SettingsHandlers, SettingsWays,
 };
 use sanctum::testing::{carol, home_key, is_shown, linked, nonce, vouched};
-use sanctum::{ANSWERS_WITHIN, Greeted, Knock, Moved, Opened, Reach};
+use sanctum::{ANSWERS_WITHIN, Greeted, Knock, LetIn, Moved, Opened, Reach};
 
-use super::door::{invites, takes_back};
-use super::sessions::{bob_and_device, device_of};
+use super::door::invites;
+use super::sessions::{ATTEMPT, device_of};
 use super::setup::{led, opens, peer};
 use super::*;
 
@@ -50,7 +50,7 @@ fn question(home: &str, by: Option<PeerKey>, nonce: [u8; NONCE_BYTES]) -> Questi
 /// A home that is reached by a browser from anywhere and in its operator's own
 /// network, and by the app.
 fn home_with_ways(folder: Option<Folder>) -> Home {
-    let directory = Directory::holding(&[&alice(), &bob_and_device()]);
+    let directory = Directory::holding(&[&alice(), &bob(), &carol()]);
     home_of_parts(folder, directory, |parts| Parts {
         ways: Opened {
             browser: Address::parse(ORIGIN),
@@ -70,13 +70,10 @@ fn page(address: &str) -> String {
     format!("{DIRECTORY}/open#1/4000/{address}/{}", home_key())
 }
 
-fn not_let_in(greeted: Result<Greeted, Refusal>) {
-    let why = greeted.map(drop).unwrap_err();
-    assert_eq!(why.reason.as_str(), "device_not_let_in");
-}
-
-fn waits(greeted: Result<Greeted, Refusal>) {
-    assert!(matches!(greeted, Ok(Greeted::Waits(_))));
+/// That `came` is refused for `reason`.
+fn is_refused(came: Result<LetIn, Refusal>, reason: &str) {
+    let why = came.map(drop).unwrap_err();
+    assert_eq!(why.reason.as_str(), reason);
 }
 
 #[tokio::test]
@@ -176,9 +173,10 @@ async fn what_a_device_signs_as_it_says_hello_is_good_as_it_came_alone() {
         let answer = alice().device_answers(asking.request(), Some(signed_by));
         let greeted = devices.answer(asking, &answer).await;
         if signed_by == came_by {
-            waits(greeted);
+            assert!(matches!(greeted, Ok(Greeted::Waits(_))));
         } else {
-            not_let_in(greeted);
+            let why = greeted.map(drop).unwrap_err();
+            assert_eq!(why.reason.as_str(), "device_not_let_in");
         }
     }
     // A link's address without an installation, and one with it at another.
@@ -244,7 +242,7 @@ async fn devices_are_told_the_ways_that_are_open_and_when_they_last_changed() {
 /// The home of `folder`, whose listeners answer to `names`, and which is reached by
 /// its link where that is on. Nobody is let in before it is settled.
 fn unsettled(folder: Folder, names: &[&str], is_linked: bool) -> Home {
-    let directory = Directory::holding(&[&alice(), &bob_and_device()]);
+    let directory = Directory::holding(&[&alice(), &bob()]);
     home_of_parts(Some(folder), directory, |parts| Parts {
         ways: Opened {
             names: names.iter().map(|&name| name.to_owned()).collect(),
@@ -287,7 +285,7 @@ async fn a_sign_in_ends_with_its_address_and_does_not_come_back_with_it() {
         signed.unwrap().token
     };
     let hers = signs_in(&home, &alice(), ORIGIN).await;
-    let his = signs_in(&home, &bob_and_device(), ORIGIN).await;
+    let his = signs_in(&home, &bob(), ORIGIN).await;
     let here = signs_in(&home, &alice(), HERE).await;
     let by_number = signs_in(&home, &alice(), BY_NUMBER).await;
     let by_link = signs_in(&home, &alice(), &link).await;
@@ -374,7 +372,7 @@ async fn proxied_at(folder: Folder, browser: &str, network: Option<&str>) -> Hom
     let of_each = [&browser, &network].into_iter().flatten();
     let names = of_each.map(|it| it.host().to_owned());
     let names = names.chain(["localhost".to_owned()]).collect();
-    let directory = Directory::holding(&[&alice(), &bob_and_device()]);
+    let directory = Directory::holding(&[&alice(), &bob()]);
     let home = home_of_parts(Some(folder), directory, |parts| Parts {
         ways: Opened {
             names,
@@ -496,7 +494,7 @@ async fn a_device_says_by_which_installation_it_comes_through_the_link() {
         let me = home.alice().await;
         let him = home.bob_comes(&me).await;
         let hers = device_of(&home.lets_device_in(&alice()).await);
-        let his = device_of(&home.lets_device_in(&bob_and_device()).await);
+        let his = device_of(&home.lets_device_in(&bob()).await);
         let says = async |device: &Caller, key: &str| {
             let Caller::Person(device) = device else {
                 panic!("a device is its person's")
@@ -508,7 +506,7 @@ async fn a_device_says_by_which_installation_it_comes_through_the_link() {
             let by = if text(of) == "a" { &hers } else { &his };
             assert!(says(by, key).await);
             if text(of) == "b, removed" {
-                home.removes_device(&him, &bob_and_device()).await;
+                home.removes_device(&him, &bob()).await;
             }
         }
         let is = says(&hers, text(&case["key"])).await;
@@ -581,10 +579,10 @@ async fn whoever_invites_gets_a_link_for_each_way_that_is_open() {
 }
 
 /// Nobody knocks at the link where nobody is invited. Once its person, or an
-/// administrator, expects a computer of theirs, one of that account may, for ten
-/// minutes or until one has come, and it waits for its person alone.
+/// administrator, expects a computer of theirs, anybody may say hello there for ten
+/// minutes or until one of theirs is let in, and none but theirs is.
 #[tokio::test]
-async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
+async fn a_door_that_is_open_for_somebody_lets_in_one_computer_of_theirs() {
     let home = home_with_ways(None);
     let me = home.alice().await;
     let him = home.bob_comes(&me).await;
@@ -598,8 +596,10 @@ async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
             args
         ))
     };
+    let comes =
+        async |byte: u8, account: &Account| home.comes_through(peer(byte), account, None).await;
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
-    not_let_in(home.greets_through(peer(1), &bob_and_device(), None).await);
+    is_refused(comes(1, &bob()).await, "device_not_expected");
 
     let expected = expects(true).await;
     let until = json!(home.clock.now().0 + 10 * MINUTE_MS);
@@ -607,13 +607,19 @@ async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
     let links = json!({ "browser": ORIGIN, "network": NETWORK });
     assert_eq!(expected["expected"]["links"], links);
     assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
-    // It is his that is expected: hers is not heard, and neither is a stranger's.
-    not_let_in(home.greets_through(peer(1), &alice(), None).await);
+    // Each says hello, and nobody is told whose is meant. It is his that is expected:
+    // hers is not let in, and neither is a stranger's, and the door stays open.
+    is_refused(comes(1, &alice()).await, "device_not_expected");
+    is_refused(comes(1, &carol()).await, "not_admitted");
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
     // He reads that for as long as it is so.
     let read = async || {
         let args = raw(json!({}));
-        let waiting = call!(home, &him, PairingWaiting, PairingHandlers::waiting, args);
-        answer(waiting)["waiting"]["expected"].clone()
+        let expected = call!(home, &him, PairingExpected, PairingHandlers::expected, args);
+        let expected = answer(expected);
+        // None is where it says so.
+        assert!(expected.get("expected").is_some() || expected == json!({ "nobody": {} }));
+        expected["expected"].clone()
     };
     let at = home.clock.now().0;
     let his = json!({ "at": at, "by": "you", "until": until });
@@ -629,30 +635,49 @@ async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
     home.clock.advance_ms(1);
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
 
-    // One comes, and none after it. It keeps its place: it may have lost its
-    // connection while its person was in a browser.
+    // One comes, and none after it. Who only said hello closes it for nobody.
     expects(true).await;
-    waits(home.greets_through(peer(1), &bob_and_device(), None).await);
+    assert!(matches!(
+        home.greets_through(peer(1), &bob(), None).await,
+        Ok(Greeted::Waits(_))
+    ));
+    assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
+    assert!(comes(1, &bob()).await.is_ok());
     assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
-    assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
-    waits(home.greets_through(peer(1), &bob_and_device(), None).await);
-    // Nobody else comes by it, whatever they bring, and that they are here as well
-    // is told to nobody who has not shown who they are.
-    let (invitation, code) = invites(&home, &me).await;
-    let invited = Some(Admission::Invitation(Secret::new(code)));
-    let hers = home.greets_through(peer(1), &alice(), invited).await;
-    let why = hers.map(drop).unwrap_err();
-    assert_eq!(why.reason.as_str(), "installation_anothers");
-    not_let_in(home.greets_through(peer(1), &alice(), None).await);
-    takes_back(&home, &me, &invitation).await;
-    let here = home.greets_through(peer(1), &bob_and_device(), None).await;
-    let Ok(Greeted::Waits(here)) = here else {
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(person_of(&him)));
+    let other = bob().at_device(2);
+    is_refused(comes(2, &other).await, "device_not_expected");
+    // Nor does one that has its place here need it, or close it to the next.
+    home.removes_device(&him, &bob()).await;
+    expects(true).await;
+    assert!(comes(1, &bob()).await.is_ok());
+    assert!(comes(2, &other).await.is_ok());
+    assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
+}
+
+/// The door is asked about as the computer is let in: what was asked while it was open
+/// lets nothing in once it has closed, though there is time left for the answer.
+#[tokio::test]
+async fn a_door_that_closed_lets_nobody_in_by_what_was_asked_while_it_was_open() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let him = home.bob_comes(&me).await;
+    expects_his(&home, &him).await;
+    home.clock.advance_ms(9 * MINUTE_MS);
+    let hello = home.greets_through(peer(1), &bob(), None).await;
+    let Ok(Greeted::Waits(waits)) = hello else {
         panic!("it waits for him")
     };
-    home.confirms(&here, &bob_and_device()).await.unwrap();
-    let back = home.greets_through(peer(1), &bob_and_device(), None).await;
-    assert!(matches!(back, Ok(Greeted::LetIn(_))));
-    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(person_of(&him)));
+    let devices = home.sanctum.devices();
+    let signed = bob().passkey_answers(&devices.asked(&waits, ATTEMPT).await.unwrap());
+    home.clock.advance_ms(MINUTE_MS);
+    is_refused(
+        devices.confirmed(&waits, &signed).await,
+        "device_not_expected",
+    );
+    // Opened again it lets it in by the same answer.
+    expects_his(&home, &him).await;
+    assert!(devices.confirmed(&waits, &signed).await.is_ok());
 }
 
 #[tokio::test]
@@ -667,10 +692,12 @@ async fn an_administrator_has_a_computer_of_anybodys_here_knock_and_lets_none_in
     let his = bob().identifier;
     let expected = answer(expects(&me, &his, true).await);
     assert_eq!(expected["expected"]["account"], json!(his));
-    waits(home.greets_through(peer(1), &bob_and_device(), None).await);
-    // She answers for it by nothing: it is no device of hers.
-    let by_her = home.refuses_device(&me, &bob_and_device()).await;
-    assert_eq!(why(by_her).1, "device_not_found");
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    // By that none of hers comes in, and his does by his own passkey.
+    let hers = home.comes_through(peer(1), &alice(), None).await;
+    is_refused(hers, "device_not_expected");
+    assert!(home.comes_through(peer(1), &bob(), None).await.is_ok());
+    answer(expects(&me, &his, true).await);
     let off = answer(expects(&me, &his, false).await);
     assert_eq!(off, json!({ "called_off": { "account": his } }));
     // Whoever administers nothing has nobody knock but their own, and is told that
@@ -698,8 +725,11 @@ async fn an_opened_door_is_read_of_and_is_kept_open_by_no_administrator() {
     };
     let read = async || {
         let args = raw(json!({}));
-        let waiting = call!(home, &him, PairingWaiting, PairingHandlers::waiting, args);
-        answer(waiting)["waiting"]["expected"].clone()
+        let expected = call!(home, &him, PairingExpected, PairingHandlers::expected, args);
+        let expected = answer(expected);
+        // None is where it says so.
+        assert!(expected.get("expected").is_some() || expected == json!({ "nobody": {} }));
+        expected["expected"].clone()
     };
     let began = home.clock.now().0;
     for nth in 0..6 {
@@ -751,7 +781,7 @@ async fn whoever_runs_the_home_has_a_computer_knock_by_a_persons_name() {
         until,
     };
     assert_eq!(link.expect(None).await, Ok(expected("alice")));
-    waits(home.greets_through(peer(1), &alice(), None).await);
+    drop(home.comes_through(peer(1), &alice(), None).await.unwrap());
 
     // Of two it asks which, and one it does not know is none.
     home.bob_comes(&me).await;
@@ -766,7 +796,7 @@ async fn whoever_runs_the_home_has_a_computer_knock_by_a_persons_name() {
     }
     assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
     assert_eq!(link.expect(Some(his.clone())).await, Ok(expected(&his)));
-    waits(home.greets_through(peer(2), &bob_and_device(), None).await);
+    drop(home.comes_through(peer(2), &bob(), None).await.unwrap());
 
     // A name that both have as their accounts were last read is nobody's: each is
     // told by their account, and by that one is meant.
@@ -792,7 +822,7 @@ async fn whoever_runs_the_home_has_a_computer_knock_by_a_persons_name() {
 #[tokio::test]
 async fn devices_are_told_a_new_link_before_the_old_one_ends() {
     for has_address in [true, false] {
-        let directory = Directory::holding(&[&alice(), &bob_and_device()]);
+        let directory = Directory::holding(&[&alice(), &bob()]);
         let home = home_of_parts(None, directory, |parts| Parts {
             ways: Opened {
                 browser: Address::parse(ORIGIN).filter(|_| has_address),
@@ -810,9 +840,9 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
         let old = opens(&link, "tcold").await;
         let hers = home.lets_device_in(&alice()).await;
         // His computer was switched off a moment ago.
-        let his = home.lets_device_in(&bob_and_device()).await;
-        let another = home.adds_device(alice(), "alice-recovery");
-        drop(home.waits(&another).await);
+        let his = home.lets_device_in(&bob()).await;
+        // One that only said hello is told of none.
+        drop(home.waits(&alice().at_device(2)).await);
         let Caller::Person(device) = device_of(&hers) else {
             panic!("it is hers")
         };
@@ -952,35 +982,6 @@ async fn expects_his(home: &Home, him: &Caller) {
     ));
 }
 
-/// One of his waits already, which its home has say hello again every ten minutes.
-/// It is none that he expects, nor one of the six that an administrator has knock.
-#[tokio::test]
-async fn a_computer_that_waits_already_leaves_the_door_to_the_next_one() {
-    let home = home_with_ways(None);
-    let me = home.alice().await;
-    let him = home.bob_comes(&me).await;
-    expects_his(&home, &him).await;
-    waits(home.greets_through(peer(1), &bob_and_device(), None).await);
-    let args = json!({ "account": bob().identifier, "open": true });
-    let by_her = call!(home, &me, DoorExpect, DoorHandlers::expect, raw(args));
-    answer(by_her);
-    for _ in 0..2 {
-        waits(home.greets_through(peer(1), &bob_and_device(), None).await);
-        assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
-    }
-    // Nor is one that waits at an address, and comes by the link as well.
-    let another = home.adds_device(bob(), "bob-recovery");
-    drop(home.waits(&another).await);
-    waits(home.greets_through(peer(2), &another, None).await);
-    assert_eq!(home.reach(&peer(3)).await, Reach::Joining);
-    let another = home.adds_device(another, "bob-recovery");
-    waits(home.greets_through(peer(3), &another, None).await);
-    assert_eq!(home.reach(&peer(4)).await, Reach::Refused);
-    for byte in 1..=3 {
-        assert_eq!(home.reach(&peer(byte)).await, Reach::Kept);
-    }
-}
-
 /// Whoever opened the door for somebody closes what they opened and nothing else,
 /// and is told nothing of what that person opened. The person closes it all.
 #[tokio::test]
@@ -1033,30 +1034,6 @@ async fn a_device_that_was_removed_lists_no_installation() {
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
 }
 
-/// A computer that was given a new key has the place it had, and needs nobody to
-/// open a door for it: the one that is open is for another.
-#[tokio::test]
-async fn a_computer_that_comes_under_a_new_key_leaves_the_door_open_too() {
-    let home = home_with_ways(None);
-    let me = home.alice().await;
-    let him = home.bob_comes(&me).await;
-    expects_his(&home, &him).await;
-    let here = home.greets_through(peer(1), &bob_and_device(), None).await;
-    let Ok(Greeted::Waits(here)) = here else {
-        panic!("it waits for him")
-    };
-    home.confirms(&here, &bob_and_device()).await.unwrap();
-    let let_in = home.greets_through(peer(1), &bob_and_device(), None).await;
-    assert!(matches!(let_in, Ok(Greeted::LetIn(_))));
-    home.removes_device(&him, &bob_and_device()).await;
-    let anew = home.adds_device(bob_and_device(), "bob-recovery");
-    expects_his(&home, &him).await;
-    for _ in 0..3 {
-        waits(home.greets_through(peer(1), &anew, None).await);
-        assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
-    }
-}
-
 /// Nobody is expected for longer than was said, though the clock was put back.
 #[tokio::test]
 async fn a_clock_that_is_put_back_keeps_no_door_open() {
@@ -1068,13 +1045,17 @@ async fn a_clock_that_is_put_back_keeps_no_door_open() {
     assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
     home.clock.set_back_ms(72 * HOUR_MS);
     assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
-    not_let_in(home.greets_through(peer(1), &bob_and_device(), None).await);
+    let late = home.comes_through(peer(1), &bob(), None).await;
+    is_refused(late, "device_not_expected");
 
     // Nor again once its ten minutes were over, which he alone has looked at.
     let read = async || {
         let args = raw(json!({}));
-        let waiting = call!(home, &him, PairingWaiting, PairingHandlers::waiting, args);
-        answer(waiting)["waiting"]["expected"].clone()
+        let expected = call!(home, &him, PairingExpected, PairingHandlers::expected, args);
+        let expected = answer(expected);
+        // None is where it says so.
+        assert!(expected.get("expected").is_some() || expected == json!({ "nobody": {} }));
+        expected["expected"].clone()
     };
     expects_his(&home, &him).await;
     assert!(read().await.is_object());

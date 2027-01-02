@@ -50,6 +50,11 @@ fn digest(of: &str) -> Digest {
     Digest::of(of.as_bytes())
 }
 
+/// The name of the key that the device `at` has.
+fn a_device(at: u8) -> Digest {
+    Digest::of(&[at; 32])
+}
+
 fn new_person(at: u8, account: &str, log: String) -> PersonRow {
     PersonRow {
         id: PersonId::mint(2, [at; 10]),
@@ -153,6 +158,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         kept_from: None,
         put_away: Vec::new(),
         answered_on: None,
+        signed_by: None,
     }
 }
 
@@ -447,24 +453,22 @@ fn things(
     }
 
     for (at, state) in [
-        (1, DeviceState::Waiting),
         (2, DeviceState::Admitted),
         (3, DeviceState::Removed),
-        (4, DeviceState::Removed),
+        (4, DeviceState::Suspended),
     ] {
         let admitted = state == DeviceState::Admitted;
         rows.add_device(&DeviceRow {
-            kid: digest(&format!("device {at}")),
+            kid: a_device(at),
+            key: [at; 32],
             person: me,
             name: format!("Phone {at}"),
             calls_itself: None,
             certificate: admitted.then(|| "a certificate".to_owned()),
-            signer: admitted.then(|| digest("an account's key")),
+            signer: digest("an account's key"),
             state,
-            suspended: at == 4,
             at: 2,
             here_at: 2,
-            ended_by: None,
         })?;
     }
     // A token nobody has opened: what a restore must not leave open.
@@ -473,22 +477,13 @@ fn things(
         spent_at: None,
         at: 1,
     })?;
-    // One a device said hello through, one a browser alone came through,
-    // one an earlier restore suspended, and one of a device that its person
-    // removed.
-    let peers = [
-        (1, Some(2), false),
-        (2, None, false),
-        (3, Some(4), true),
-        (4, Some(3), false),
-    ];
-    for (at, device, suspended) in peers {
+    // One of a device that is let in, one of a device that an earlier restore
+    // suspended, and one of a device that its person removed.
+    for (at, device) in [(1, 2), (3, 4), (4, 3)] {
         rows.put_link_peer(&LinkPeerRow {
             key: PeerKey::parse(&format!("{at:02x}").repeat(32)).expect("a tunnel key"),
             person: me,
-            device: device.map(|at: u8| digest(&format!("device {at}"))),
-            suspended,
-            was_let_in: matches!(device, Some(2 | 4)),
+            device: a_device(device),
             at: 2,
         })?;
     }

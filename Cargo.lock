@@ -777,6 +777,7 @@ dependencies = [
  "emissary",
  "getrandom 0.4.4",
  "opus",
+ "p256",
  "prima",
  "sanctum",
  "serde",

@@ -25,7 +25,7 @@ use sanctum::testing::{Inline, carol};
 use sanctum::{Greeted, Reach};
 
 use super::restore::{Row, kept};
-use super::sessions::{bob_and_device, device_of, home_of_both};
+use super::sessions::{device_of, home_of_both};
 use super::setup::peer;
 use super::*;
 
@@ -1382,14 +1382,14 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     assert_eq!(shown().await[..2], [json!("live"), json!(true)]);
 }
 
-/// Of whoever was erased the home knows no more which computers they had removed.
-/// So none begins for them as they are let in again, whatever it brings: each
-/// waits for their passkey, and they have no athanor before one of theirs signs.
+/// Of whoever was erased the home knows no more which computers they had removed. As
+/// they are let in again each is new here, and waits for their passkey as any does:
+/// they have no athanor before that signs.
 #[tokio::test]
 async fn no_computer_begins_again_for_somebody_who_was_erased() {
     let home = home_of_both();
     let admin = home.alice().await;
-    let bob = bob_and_device();
+    let bob = bob();
     let him = home.bob_comes(&admin).await;
     drop(home.lets_device_in(&bob).await);
     home.removes_device(&him, &bob).await;
@@ -1402,19 +1402,18 @@ async fn no_computer_begins_again_for_somebody_who_was_erased() {
 
     let token = Admission::Setup(home.sanctum.mint_setup_token().await.unwrap());
     let greeted = home.says_hello(&bob, ORIGIN, Some(token)).await.unwrap();
-    let Greeted::Waits(mut waits) = greeted else {
+    let Greeted::Waits(waits) = greeted else {
         panic!("the computer he had removed is let in on its own key")
     };
-    assert!(waits.message.starts_with("This device is new here."));
+    assert_eq!(waits.message, super::sessions::NEW_HERE);
     let state = async || stands(&home, &admin, &bob).await["state"].clone();
     assert_eq!(state().await, "erased", "it began nothing for him");
 
-    // He begins again as he signs there, and administers nothing by its token.
-    home.confirms(&waits, &bob).await.unwrap();
-    let let_in = home.came_in(&mut waits).await;
+    // He begins again as he signs there, and by what it brought he administers.
+    let let_in = home.confirms(&waits, &bob).await.unwrap();
     assert_eq!(state().await, "live");
     let administers = stands(&home, &admin, &bob).await["administrator"].clone();
-    assert_eq!(administers, false);
+    assert_eq!(administers, true);
     assert!(asks(&home, &device_of(&let_in)).await.is_ok());
 }
 

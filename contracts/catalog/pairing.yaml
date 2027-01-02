@@ -6,13 +6,12 @@ owner: sanctum
 
 operations:
   # Another computer of the caller's comes by the private link, where nobody
-  # knocks who is let in nowhere. Once this is asked for, the home hears the
-  # hello of a device of the caller's account there, and of nobody else's, for
-  # ten minutes or until one has come, or until it is called off. It lets
-  # nobody in: whoever comes waits until the caller lets it in there, with a
-  # passkey, so it asks for no fresh confirmation, and calling it off
-  # takes no authority away. At an address a browser opens, a computer says
-  # hello at any time.
+  # knocks who is let in nowhere. Once this is asked for, the home hears any
+  # device's hello there, and lets in one of the caller's, for ten minutes or until
+  # one has come, or until it is called off. Who a device is of shows with their
+  # passkey, there, so this lets nobody in: it asks for no fresh confirmation, and
+  # calling it off takes no authority away. At an address a browser opens, a
+  # computer comes at any time.
   pairing.expect:
     summary: Add another computer of yours, or cancel that.
     effect: write
@@ -45,7 +44,7 @@ operations:
     comes_to: { expected: done, called_off: done }
     words:
       title: Add another computer
-      sentence: It asks to be let in as you, and you confirm that on it with your passkey.
+      sentence: You confirm on it with your passkey.
       labels: { open: Can ask }
 
   pairing.remove:
@@ -76,44 +75,14 @@ operations:
     comes_to: { removed: done }
     words:
       title: Remove this device
-      sentence: It is signed out of this CYFR, along with every browser it opened, and can't confirm anything for you until you let it back in there with your passkey. If you press Replace everything afterwards, an administrator may have to help you back in.
+      sentence: It is signed out of this CYFR, along with every browser it opened, and can't confirm anything for you until you let it back in there with your passkey.
       labels: { device: Device }
 
-  # A device that asks to be let in signed with a key its person's account lists,
-  # and waits for them. They let it in on that device, with a passkey of theirs
-  # (`let_in` of `device.json`), and nowhere else: so no operation lets one in.
-  # One that is refused is removed.
-  pairing.refuse:
-    summary: Refuse a device of yours that asks to be let in.
-    effect: write
-    planes: [external]
-    caller: person
-    scope: athanor
-    kernel_only: true
-    replay: keyed
-    reduces_authority: true
-    recorded: true
-    resource: { arg: device, kind: device }
-    args:
-      type: object
-      additionalProperties: false
-      required: [device]
-      properties:
-        device: { $ref: "#/$defs/DeviceKey" }
-    answers:
-      refused:
-        type: object
-        additionalProperties: false
-        required: [device]
-        properties:
-          device: { $ref: "#/$defs/DeviceKey" }
-    comes_to: { refused: done }
-    words:
-      title: Refuse this device
-      labels: { device: Device }
-
-  pairing.waiting:
-    summary: Your devices that ask to be let in here.
+  # For as long as a computer of the caller's is expected by the private link:
+  # since when and until when, and who said so, the person, an administrator of
+  # this CYFR (`door.expect`) or whoever runs its server.
+  pairing.expected:
+    summary: Whether another computer of yours is expected here.
     effect: read
     planes: [external]
     caller: person
@@ -124,19 +93,18 @@ operations:
     recorded: false
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
-      waiting:
+      expected:
         type: object
         additionalProperties: false
-        required: [devices]
+        required: [at, until, by]
         properties:
-          devices: { type: array, maxItems: 64, items: { $ref: "#/$defs/Waiting" } }
-          # For as long as a computer of theirs is expected by the private
-          # link: since when and until when, and who said so, the person, an
-          # administrator of this CYFR (`door.expect`) or whoever runs its
-          # server.
-          expected: { $ref: "#/$defs/Expected" }
+          at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+          until: { type: integer, minimum: 0, maximum: 9007199254740991 }
+          by: { $ref: "#/$defs/ExpectedBy" }
+      # None is.
+      nobody: { type: object, additionalProperties: false, properties: {} }
     words:
-      title: Devices waiting to be let in
+      title: Another computer expected
 
 $defs:
   # How others reach this CYFR, each where that way is on: a browser and the
@@ -152,23 +120,6 @@ $defs:
       # The link by the page of the home's directory (link.json, `pages`): at
       # most 1,024 bytes of link, and what it brings.
       app: { type: string, minLength: 1, maxLength: 2048 }
-  # The id of the device's key, as the account's log names it.
+  ExpectedBy: { type: string, enum: [you, administrator, server] }
+  # The name of the device's key: the digest of its public half.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }
-  Expected:
-    type: object
-    additionalProperties: false
-    required: [at, until, by]
-    properties:
-      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
-      until: { type: integer, minimum: 0, maximum: 9007199254740991 }
-      by: { type: string, enum: [you, administrator, server] }
-  Waiting:
-    type: object
-    additionalProperties: false
-    required: [at, device, name]
-    properties:
-      # When it asked.
-      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
-      device: { $ref: "#/$defs/DeviceKey" }
-      # What the device calls itself.
-      name: { type: string, minLength: 1, maxLength: 64 }

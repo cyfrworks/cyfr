@@ -5,9 +5,9 @@
 //! to a text frame (`contracts/vectors/device.json`), and nothing else.
 //!
 //! The channel reads no cookie and lets nobody in by itself. A device the
-//! home has no certificate of says hello, signs the home's sign-in request
-//! with its own key, and is let in with its person or waits for them. One
-//! that has a certificate connects under it, or asks for another, and
+//! home has no certificate of says hello and proves its key. Where the home has
+//! not let it in, it asks for what a passkey signs to do that, and says what was
+//! signed. One that has a certificate connects under it, or asks for another, and
 //! proves its key. Sanctum judges every one of these. After that the device
 //! calls operations as its person, each through the Gate, for as long as
 //! Sanctum lets it in and its certificate lasts. One that was let in by its
@@ -35,12 +35,11 @@ use prima::json::{self, Value};
 use prima::link::PeerKey;
 use prima::{CardId, Class, GateRejection, Ingress, Reason, Refusal};
 use sanctum::{
-    Asking, Client, DEVICES, Ends, Greeted, LetIn, PersonCaller, Proving, RawCall, Settled,
-    Tracked, Waits,
+    Asking, Client, Ends, Greeted, LetIn, PersonCaller, Proving, RawCall, Tracked, Waits,
 };
 use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
 
 use crate::Home;
@@ -57,14 +56,12 @@ const UNREADABLE: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
-/// How long a device that has proven nothing may take over its next step.
+/// How long a device that is let in by nothing yet may take over its next step:
+/// nobody has shown whose it is. One that leaves for longer comes again.
 const UNPROVEN_WITHIN: Duration = Duration::from_millis(PROOF_MS);
-/// How long a device has to answer what it was asked to sign: its person
-/// may be asked for a PIN first.
+/// How long a device has to answer what it was asked to sign, or had its person
+/// asked: they may be asked for a PIN first.
 const SIGNS_WITHIN: Duration = Duration::from_millis(prima::identity::sign_in::LIFETIME_MS);
-/// How long a device waits on its channel for its person's answer. It says
-/// hello again afterwards, and waits on.
-const WAITS_WITHIN: Duration = Duration::from_secs(10 * 60);
 /// How often a device that is let in is said to be there still, and asked
 /// whether it is.
 const REFRESH_EVERY: Duration = Duration::from_millis(REFRESH_INTERVAL_MS);
@@ -399,7 +396,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                     self.says(&answer).await.map_err(|_| None)?;
                 }
                 FromDevice::SignInAnswer(_)
-                | FromDevice::LetIn
+                | FromDevice::LetIn { .. }
                 | FromDevice::LetInAnswer(_)
                 | FromDevice::Proof(_)
                 | FromDevice::Tunnel(_)
@@ -409,8 +406,8 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         }
     }
 
-    /// Asks a device that said hello to sign in, and lets it in with its
-    /// person or once they have signed for it.
+    /// Asks a device that said hello to prove its key, and lets it in where the home
+    /// has done that before or once its person has signed for it.
     async fn signs_in(&mut self, asking: Asking) -> Result<(), Over> {
         let request = FromHome::SignInRequest(Box::new(asking.request().clone()));
         self.says(&request).await.map_err(|_| None)?;
@@ -421,10 +418,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         };
         let let_in = match self.devices().answer(asking, &answer).await {
             Ok(Greeted::LetIn(let_in)) => *let_in,
-            Ok(Greeted::Waits(mut waits)) => {
-                self.takes_a_place(&waits).await?;
-                self.waits(&mut waits).await?
-            }
+            Ok(Greeted::Waits(waits)) => self.waits(&waits).await?,
             Err(why) => return Err(self.refuses(&why).await),
         };
         // It knows the home by this key from here on, or knew it already.
@@ -445,86 +439,37 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         self.says(&admitted).await.map_err(|_| None)
     }
 
-    /// Has a device that waits by the link take a place among its person's, or
-    /// another once they refused it, where there is one.
-    async fn takes_a_place(&mut self, waits: &Waits) -> Result<(), Over> {
-        let tracked = self.at.tracked.as_ref();
-        match tracked.map(|tracked| tracked.waits(waits)) {
-            Some(Err(why)) => Err(self.refuses(&why).await),
-            Some(Ok(())) | None => Ok(()),
-        }
-    }
-
-    /// Waits until the person of a device that waits has let it in there, which
-    /// is told why it is not. The device asks what they sign and says what they
-    /// signed, and nothing else meanwhile. After a while it says hello again: what
-    /// it asked for last is good then too.
-    async fn waits(&mut self, waits: &mut Waits) -> Result<LetIn, Over> {
-        self.says(&FromHome::Waits(waits.message.clone()))
+    /// Tells a device that is not let in why, and lets it in once it says what a passkey
+    /// of its person's signed. It asks for what that is, and says nothing else
+    /// meanwhile. What it asked for last is good on its next connection too, so one
+    /// whose person is longer at it than this may stay comes again and says it then.
+    async fn waits(&mut self, waits: &Waits) -> Result<LetIn, Over> {
+        self.says(&FromHome::Waits(waits.message.to_owned()))
             .await
             .map_err(|_| None)?;
-        let mut within = Instant::now() + WAITS_WITHIN;
-        let mut changed = self.home.sanctum.store().signal(DEVICES);
+        let mut within = Instant::now() + UNPROVEN_WITHIN;
         loop {
-            // What happens from here on is heard below.
-            changed.borrow_and_update();
-            match self.home.sanctum.devices().settled(waits).await {
-                Ok(Settled::LetIn(let_in)) => return Ok(*let_in),
-                Ok(Settled::Waits) => {}
-                Ok(Settled::Refused) => {
-                    self.takes_a_place(waits).await?;
-                    let told = FromHome::Waits(waits.message.clone());
-                    self.says(&told).await.map_err(|_| None)?;
+            match self.hears_within(within).await {
+                Ok(FromDevice::LetIn { attempt }) => {
+                    let request = match self.devices().asked(waits, attempt).await {
+                        Ok(request) => FromHome::LetInRequest(Box::new(request)),
+                        Err(why) => return Err(self.refuses(&why).await),
+                    };
+                    self.says(&request).await.map_err(|_| None)?;
+                    within = Instant::now() + SIGNS_WITHIN;
                 }
-                Err(why) => return Err(self.refuses(&why).await),
-            }
-            match self.changes_within(&mut changed, within).await {
-                Ok(None) => {}
-                Ok(Some(Incoming::Ping(ping))) => self.pongs(&ping).await?,
-                Ok(Some(Incoming::Pong)) => {}
-                Ok(Some(Incoming::Close)) => return Err(None),
-                Ok(Some(Incoming::Text(text))) => match read(&text) {
-                    Some(FromDevice::LetIn) => {
-                        self.asks_to_sign(waits).await?;
-                        within = within.max(Instant::now() + SIGNS_WITHIN);
-                    }
-                    Some(FromDevice::LetInAnswer(answer)) => {
-                        let devices = self.home.sanctum.devices();
-                        if let Err(why) = devices.confirmed(waits, *answer).await {
-                            return Err(self.refuses(&why).await);
-                        }
-                    }
-                    // Nothing else is its to say until it is let in.
-                    Some(_) => return Err(Some(Close::Unproven)),
-                    None => return Err(Some(Close::Malformed)),
-                },
+                Ok(FromDevice::LetInAnswer(answer)) => {
+                    return match self.devices().confirmed(waits, &answer).await {
+                        Ok(let_in) => Ok(let_in),
+                        Err(why) => Err(self.refuses(&why).await),
+                    };
+                }
+                // Nothing else is its to say until it is let in.
+                Ok(_) => return Err(Some(Close::Unproven)),
+                // Its time is over, and it may come again.
                 Err(Some(Close::Unproven)) => return Err(Some(Close::TryAgain)),
                 Err(ends) => return Err(ends),
             }
-        }
-    }
-
-    /// Gives a device that waits what its person signs to let it in.
-    async fn asks_to_sign(&mut self, waits: &Waits) -> Result<(), Over> {
-        match self.home.sanctum.devices().asked(waits).await {
-            Ok(request) => {
-                let request = FromHome::LetInRequest(Box::new(request));
-                self.says(&request).await.map_err(|_| None)
-            }
-            Err(why) => Err(self.refuses(&why).await),
-        }
-    }
-
-    /// What a device that waits sends next, or none once a device stands
-    /// otherwise than it did.
-    async fn changes_within(
-        &mut self,
-        changed: &mut watch::Receiver<u64>,
-        within: Instant,
-    ) -> Result<Option<Incoming>, Over> {
-        tokio::select! {
-            _ = changed.changed() => Ok(None),
-            heard = self.heard_within(within) => heard.map(Some),
         }
     }
 
@@ -704,7 +649,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                         Some(
                             FromDevice::Hello(_)
                             | FromDevice::SignInAnswer(_)
-                            | FromDevice::LetIn
+                            | FromDevice::LetIn { .. }
                             | FromDevice::LetInAnswer(_)
                             | FromDevice::Connect { .. },
                         )

@@ -1419,7 +1419,7 @@ impl Cards {
     ) -> Result<SystemSettleAnswer, Refusal> {
         let core = self.core.clone();
         let args = call.args();
-        let settlement = Settlement::of(args);
+        let mut settlement = Settlement::of(args);
         let found = call.found();
         if args.verdict == Verdict::Sign {
             let session = call.session().map(|session| session.id());
@@ -1465,14 +1465,9 @@ impl Cards {
             // The account's own key signed the very record the card
             // holds, at the address the card was raised at.
             let (request, _) = deck::signing(&row)?;
-            signed_by(
-                &core,
-                found.person,
-                &home,
-                &request,
-                &Signed::read(&signed)?,
-            )
-            .await?;
+            let signed = Signed::read(&signed)?;
+            let signer = signed_by(&core, found.person, &home, &request, &signed).await?;
+            settlement.signed_by = Some(signer);
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
         // While the home's storage is depleted any answer is taken where what

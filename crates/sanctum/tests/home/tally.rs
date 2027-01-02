@@ -17,7 +17,7 @@ use prima::task::Exit;
 use sanctum::asking::Leave;
 use sanctum::ops::{
     AthanorErase, ChannelRevoke, DecisionHandlers, DecisionList, DoorDemote, DoorHandlers,
-    PairingHandlers, PairingRefuse, SystemCard,
+    PairingHandlers, PairingRemove, SystemCard,
 };
 use sanctum::testing::{Decision, decisions, tallied};
 
@@ -53,18 +53,26 @@ impl Home {
         ask!(self, caller, DoorDemote, DoorHandlers::demote, args)
     }
 
-    /// Refuses the device that waits, under `key`.
-    async fn turns_away(&self, caller: &Caller, key: &str, device: &str) -> Outcome {
+    /// Removes a device under `key`, as the `card` that was signed for it allows.
+    async fn turns_away(
+        &self,
+        caller: &Caller,
+        (key, card): (&str, Option<CardId>),
+        device: &str,
+    ) -> Outcome {
         let (first, again) = (self.sanctum.clone(), self.sanctum.clone());
         let gate = self.sanctum.gate();
-        let args = keyed(key, json!({ "device": device }));
+        let args = RawCall {
+            confirmation: card,
+            ..keyed(key, json!({ "device": device }))
+        };
         let first = move |call| -> BoxFuture<'static, _> {
-            Box::pin(async move { PairingHandlers::refuse(&*first, call).await })
+            Box::pin(async move { PairingHandlers::remove(&*first, call).await })
         };
         let again = move |call| -> BoxFuture<'static, _> {
-            Box::pin(async move { PairingHandlers::refuse_repeat(&*again, call).await })
+            Box::pin(async move { PairingHandlers::remove_repeat(&*again, call).await })
         };
-        gate.answer::<PairingRefuse>(caller, args, first, again)
+        gate.answer::<PairingRemove>(caller, args, first, again)
             .await
     }
 
@@ -505,34 +513,39 @@ async fn a_key_is_kept_with_what_was_taken_under_it() {
     for _ in 0..ROWS {
         assert!(home.revokes(&me, nobodys()).await.is_err());
     }
+    let another = alice().at_device(9);
+    drop(home.lets_device_in(&another).await);
+    let another = another.device_kid().to_string();
     let mut taken = Vec::new();
-    for (key, how) in [("k1", "rows"), ("k2", "flood"), ("k3", "room")] {
-        let account = home.adds_device(alice(), "alice-recovery");
-        drop(home.waits(&account).await);
+    for (number, (key, how)) in (2..).zip([("k1", "rows"), ("k2", "flood"), ("k3", "room")]) {
+        let account = alice().at_device(number);
+        drop(home.lets_device_in(&account).await);
         let device = account.device_kid().to_string();
+        let card = asked(home.turns_away(&me, (key, None), &device).await);
+        answer(home.signs(&me, &alice(), card).await);
+        let under = (key, Some(card));
         home.has_room(how != "room");
-        let first = home.turns_away(&me, key, &device);
+        let first = home.turns_away(&me, under, &device);
         let first = match how {
             "flood" => home.flooded(first).await,
             _ => first.await,
         };
         let first = answer(first);
-        assert_eq!(first, json!({ "refused": { "device": device } }), "{how}");
-        assert_eq!(answer(home.turns_away(&me, key, &device).await), first);
-        let other = why(home.turns_away(&me, key, "another").await);
-        assert_eq!(other.1, "idempotency_key_reused", "{how}");
+        assert_eq!(first, json!({ "removed": { "device": device } }), "{how}");
+        assert_eq!(answer(home.turns_away(&me, under, &device).await), first);
+        // Another under that key is not answered as the first was: it is asked about.
+        asked(home.turns_away(&me, under, &another).await);
         home.has_room(true);
-        taken.push((key, device, first));
+        taken.push((under, device, first));
     }
 
     let home = home_of(Some(closed(home).await));
     let people = home.sanctum.people();
     let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
     let me = Caller::from(me.unwrap());
-    for (key, device, first) in taken {
-        assert_eq!(answer(home.turns_away(&me, key, &device).await), first);
-        let other = why(home.turns_away(&me, key, "another").await);
-        assert_eq!(other.1, "idempotency_key_reused", "{key}");
+    for (under, device, first) in taken {
+        assert_eq!(answer(home.turns_away(&me, under, &device).await), first);
+        asked(home.turns_away(&me, under, &another).await);
     }
 }
 
@@ -545,7 +558,7 @@ async fn nothing_on_the_way_holds_up_what_takes_authority_away() {
     for room in [true, false] {
         let home = home_in_a_file();
         let me = home.alice().await;
-        let account = home.adds_device(alice(), "alice-recovery");
+        let account = alice().at_device(2);
         drop(home.lets_device_in(&account).await);
         let given = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
         let turned_down = asked(home.put(&me, raw(a_key("Other", "api_key", BOT, 1))).await);

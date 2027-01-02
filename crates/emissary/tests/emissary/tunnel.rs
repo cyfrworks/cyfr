@@ -9,15 +9,16 @@ use std::sync::LazyLock;
 
 use prima::device::came::READS;
 use prima::device::whose::{Answer, NotIts, Question};
-use prima::device::wire::Close;
+use prima::device::wire::{Admission, Close};
 use prima::identity::grammar::Home;
 use prima::link::{CONTROL_HOST, FromEndpoint, FromService, Path, PeerKey, PlainLink};
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
+use sanctum::Greeted;
 use sanctum::testing::{FakeCustody, alice, carol, is_shown, nonce};
 use serde_json::json;
 
-use ::emissary::routes::{Admission, ROUTES};
+use ::emissary::routes::{Admission as Reaches, ROUTES};
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -54,17 +55,27 @@ async fn closes(channel: &mut Kernel) -> Option<u16> {
 }
 
 impl House {
-    /// Sets the home up as Alice, whose browser comes through the link by
-    /// `peer`, and answers the cookie it keeps there.
+    /// Sets the home up as Alice, whose device comes through the link by `peer`, and
+    /// answers the cookie of a session of hers there.
     async fn set_up_through(&self, peer: PeerKey) -> String {
         let token = self.sanctum.mint_setup_token().await.unwrap();
+        let devices = self.sanctum.devices().through(peer);
+        let hello = alice().device_hello("Laptop", Some(Admission::Setup(token)));
+        let asking = devices.hello(&AT_LINK, Ingress::Tunnel, hello).unwrap();
+        let answer = alice().device_answers(asking.request(), Some(peer));
+        let Ok(Greeted::Waits(waits)) = devices.answer(asking, &answer).await else {
+            panic!("she signs there")
+        };
+        let asked = devices.asked(&waits, [7; 32]).await.unwrap();
+        let signed = alice().passkey_answers(&asked);
+        drop(devices.confirmed(&waits, &signed).await.unwrap());
+
         let at = |ask: Ask| self.linked(peer, ask.header("origin", &AT_LINK));
-        let asked = at(Ask::post("/auth/setup", &json!({}))).await;
+        let asked = at(Ask::post("/auth/sign-in", &json!({}))).await;
         assert_eq!(asked.status, 200, "{asked:?}");
         let asked = asked.json()["request"].as_str().unwrap().to_owned();
-        let signed = alice().passkey_signs(&asked);
-        let opened = json!({ "signed": signed, "token": token.expose_secret() });
-        let opened = at(Ask::post("/auth/setup", &opened)).await;
+        let signed = json!({ "signed": alice().passkey_signs(&asked) });
+        let opened = at(Ask::post("/auth/sign-in", &signed)).await;
         assert_eq!(opened.status, 200, "{opened:?}");
         let cookie = opened.header("set-cookie").unwrap();
         cookie.split(';').next().unwrap().to_owned()
@@ -80,7 +91,7 @@ async fn the_link_service_opens_its_channel_by_the_links_secret_and_as_no_peer()
         .find(|route| route.path == text(&named["path"]));
     let route = route.expect("the control channel is a route");
     assert_eq!(route.listener(), Some(Ingress::Tunnel));
-    assert_eq!(route.admission, Admission::Entry(AdmissionEntry::LinkAdmit));
+    assert_eq!(route.admission, Reaches::Entry(AdmissionEntry::LinkAdmit));
     let opened = Kernel::opens(&house, Ingress::Tunnel, control())
         .await
         .unwrap();
@@ -240,15 +251,18 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
         );
     }
 
-    // Nobody is set up: any peer may come to set the home up, and reaches
+    // Nobody is set up: any peer's device may come to set the home up, and reaches
     // nothing else. What there is not is refused as what there is.
-    let page = house.linked(peer(1), Ask::get("/setup")).await;
+    let page = house.linked(peer(1), Ask::get("/login")).await;
     assert_eq!(page.status, 200);
-    for served in ["/", "/login", "/invite", "/_k/404fabe7b6d099cf.js"] {
-        assert_eq!(house.linked(peer(2), Ask::get(served)).await.status, 200);
-    }
+    let hello = Kernel::asks_at("/device/websocket").through(peer(1));
+    assert!(Kernel::opens(&house, Ingress::Tunnel, hello).await.is_ok());
     let sync = Kernel::asks().through(peer(1));
     for ask in [
+        Ask::get("/").through(peer(1)),
+        Ask::get("/setup").through(peer(1)),
+        Ask::get("/_k/404fabe7b6d099cf.js").through(peer(1)),
+        Ask::post("/auth/setup", &json!({})).through(peer(1)),
         Ask::post("/api/v2/call/thread.stop", &json!({})).through(peer(1)),
         Ask::post("/auth/sign-in", &json!({})).through(peer(1)),
         Ask::get("/api/health").through(peer(1)),
@@ -384,28 +398,21 @@ async fn what_a_peer_holds_ends_once_the_home_lists_it_no_more() {
 #[tokio::test]
 async fn each_installation_is_counted_by_itself_and_none_with_whoever_is_at_home() {
     let house = House::new();
-    let token = house.sanctum.mint_setup_token().await.unwrap();
-    // A stranger's installation asks to set the home up as often as anyone
-    // may in a minute.
-    let asks = |by: PeerKey| {
-        let ask = Ask::post("/auth/setup", &json!({})).header("origin", &AT_LINK);
-        house.linked(by, ask)
-    };
+    let cookie = house.alice().await;
+    house.invites(&cookie).await;
+    // A stranger's installation asks as often as anyone may in a minute.
+    let asks = |by: PeerKey| house.linked(by, Ask::get("/login"));
     for _ in 0..30 {
         assert_eq!(asks(peer(1)).await.status, 200);
     }
     let often = asks(peer(1)).await;
     assert_eq!(often.status, 429);
-    assert_eq!(often.why(), refused("rate_limited", "rate_limited"));
+    assert_eq!(often.why(), refused("rate_limited", "asking_too_often"));
     // Nobody else is kept waiting by it: another installation, and whoever
     // is at the home's own listener.
     assert_eq!(asks(peer(2)).await.status, 200);
-    let at_home = house.page(Ask::post("/auth/setup", &json!({}))).await;
+    let at_home = house.page(Ask::post("/auth/sign-in", &json!({}))).await;
     assert_eq!(at_home.status, 200);
-    let asked = at_home.json()["request"].as_str().unwrap().to_owned();
-    let opened = json!({ "signed": alice().passkey_signs(&asked), "token": token.expose_secret() });
-    let opened = house.page(Ask::post("/auth/setup", &opened)).await;
-    assert_eq!(opened.status, 200, "{opened:?}");
 }
 
 #[tokio::test]

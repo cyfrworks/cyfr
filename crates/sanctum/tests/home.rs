@@ -1766,6 +1766,7 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
 async fn a_confirmation_is_signed_by_a_key_of_the_account_and_no_other() {
     let home = home();
     let me = home.alice().await;
+    drop(home.lets_device_in(&alice()).await);
     let args = a_key("OpenAI", "api_key", KEY, 1);
     let card = asked(home.put(&me, raw(args.clone())).await);
     let shown = home.card(&me, card).await;
@@ -3136,7 +3137,9 @@ async fn a_key_its_account_removed_signs_nobody_in_and_keeps_nobody_in() {
 #[tokio::test]
 async fn a_log_that_lost_entries_or_goes_another_way_is_not_believed() {
     let home = home();
-    let alice = alice();
+    let mut alice = alice();
+    alice.log = alice.recovered();
+    home.directory.serve(&alice.identifier, alice.log.clone());
     home.signs_in(&alice).await.unwrap();
     let refused = |log: Vec<String>| {
         home.directory.serve(&alice.identifier, log);

@@ -590,8 +590,6 @@ pub mod session {
     pub enum DeviceState {
         #[serde(rename = "admitted")]
         Admitted,
-        #[serde(rename = "key_gone")]
-        KeyGone,
         #[serde(rename = "removed")]
         Removed,
         #[serde(rename = "suspended")]

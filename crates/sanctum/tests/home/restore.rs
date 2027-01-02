@@ -133,13 +133,11 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         }
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
-            // One that was let in waits to be let back in, and one that only
-            // waited waits on.
+            // One that was let in waits to be let back in.
             if row["state"] == "admitted" {
-                set(&mut row, "suspended", "1");
                 let now = arca::testkit::clock().now().0;
                 set(&mut row, "at", &now.to_string());
-                set(&mut row, "state", "removed");
+                set(&mut row, "state", "suspended");
                 set(&mut row, "certificate", "NULL");
             }
         }
@@ -174,24 +172,14 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             }
             set(&mut row, "state", &state);
         }
-        // An installation is its device's way back. One of a device that its
-        // person removed before is out with that still, and one that none came
-        // through is listed no more.
-        "sanctum_link_peers" => {
-            let removed = prima::digest::Digest::of(b"device 3").to_string();
-            if row["device_kid"] == "NULL" {
-                return None;
-            }
-            if row["device_kid"] != removed {
-                set(&mut row, "state", "suspended");
-            }
-        }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {
             let now = arca::testkit::clock().now().0;
             set(&mut row, "spent_at", &now.to_string());
         }
+        // An installation is its device's way back.
         "sanctum_seats"
+        | "sanctum_link_peers"
         | "sanctum_door"
         | "sanctum_setup"
         | "sanctum_vault_envelopes"
@@ -400,7 +388,6 @@ async fn a_restore_takes_from_every_table_what_acts_by_itself_and_leaves_the_res
         "sanctum_sessions",
         "sanctum_channels",
         "sanctum_vault_entries",
-        "sanctum_link_peers",
     ] {
         let rows = &before[table];
         let stay = rows
