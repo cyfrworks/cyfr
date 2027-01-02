@@ -79,6 +79,23 @@ async fn a_card_is_denied_by_its_button() {
     assert!(late != "Denied." && !late.is_empty(), "{late}");
 }
 
+/// Whoever says no does so on a disk that is nearly full too, once however often
+/// the home opens there.
+#[tokio::test]
+async fn a_card_is_denied_on_a_disk_that_is_nearly_full() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    let card = chats.house.asks_leave(&chats.cookie, "wttr.in").await;
+    let press = chats.is_sent().await.buttons[0].press;
+    chats.house.clock.leave_free(0);
+    arca::testkit::look_at_disk(chats.house.sanctum.store());
+    chats.closes().await;
+    chats.opens_again();
+    assert_eq!(chats.presses("77", press).await, Ok(()));
+    assert_eq!(chats.hears().await, said("Denied."));
+    assert!(!chats.waits(card).await);
+}
+
 /// A card that ran out is not shown again, and whoever presses a button of it
 /// then is told so: nothing they pressed is done.
 #[tokio::test]
