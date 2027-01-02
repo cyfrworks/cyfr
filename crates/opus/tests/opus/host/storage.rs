@@ -395,7 +395,10 @@ async fn a_file_that_cannot_be_read_is_written_over_by_whoever_is_allowed() {
 #[tokio::test]
 async fn what_reads_bytes_that_do_not_come_has_failed_and_was_not_refused() {
     for (spoils, told) in [
-        (GONE, "What was stored couldn't be read."),
+        (
+            GONE,
+            "What was stored couldn't be read. Tell an administrator of this CYFR.",
+        ),
         (
             UNREADABLE,
             "This CYFR couldn't read that right now. Try again in a moment.",
@@ -455,7 +458,7 @@ async fn a_read_whose_sources_cannot_be_written_down_has_failed() {
     let card = asks(&home, run, &mut runner, &read).await;
     allows(&home, &browser, card, "allow_once").await;
     let failed = runner.call(Callback::Storage, &read).await.refused();
-    let told = r#"{"message":"Something went wrong."}"#.to_owned();
+    let told = json!({ "message": prima::FAULT }).to_string();
     assert_eq!(failed, ("failed".to_owned(), told));
     // They are asked anew before it is read again.
     by_hand(&folder, "DROP TRIGGER outage");

@@ -29,7 +29,7 @@ const RECENT: u64 = 20;
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("item_unwritable"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// Why something failed, as far as a page is told.

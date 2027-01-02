@@ -1652,17 +1652,17 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::Timeout => (
             Class::Timeout,
             "send_timeout",
-            "The other side took too long.",
+            "The server didn't answer in time. Try again later.",
         ),
         Why::ConnectFailed => (
             Class::Unavailable,
             "connect_failed",
-            "The other side couldn't be reached.",
+            "The server couldn't be reached. Check its address, or try again later.",
         ),
         Why::TlsFailed => (
             Class::Unavailable,
             "tls_failed",
-            "The other side couldn't prove who it is.",
+            "The server's certificate isn't trusted, so nothing was sent.",
         ),
         Why::Unmaskable => (
             Class::Internal,
@@ -1672,7 +1672,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::CredentialEchoed => (
             Class::Internal,
             "credential_echoed",
-            "The other side sent the credential back, so the connection was closed.",
+            "The server sent the credential back, so the connection was closed.",
         ),
         // Its person can do something about the first, and time about the
         // second.

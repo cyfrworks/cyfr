@@ -604,7 +604,10 @@ async fn frames(
                     Ok(None) => break,
                     // A response that stalls is ended here, and said so.
                     Err(_) => {
-                        last = error("timeout", "The other side took too long.");
+                        last = error(
+                            "timeout",
+                            "The server didn't answer in time. Try again later.",
+                        );
                         break;
                     }
                 };

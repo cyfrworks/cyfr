@@ -324,13 +324,13 @@ pub struct BlobRef {
 const UNCHARGED: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("storage_not_charged"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 pub(crate) const OVER_QUOTA: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("storage_quota_reached"),
-    "This person's storage is full. Delete what isn't needed, then try again.",
+    "Your storage here is full. Delete files you don't need, then try again.",
 );
 
 const NOT_THERE: Refusal = Refusal::new(

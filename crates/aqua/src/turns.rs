@@ -61,8 +61,8 @@ const NOT_BEGUN: &str = "This isn't answered yet: something it needs to start co
     administrator of this CYFR.";
 
 /// The same while their Aqua is nobody of their crew.
-const NOBODY_YET: &str = "Your Aqua isn't set up yet. Your message is kept, and is answered once \
-    it is.";
+const NOBODY_YET: &str = "Your Aqua isn't set up yet. Set it up under Settings → Your Aqua. Your \
+    message is kept, and is answered then.";
 
 /// What was said that a turn answers next: what it passes over, which has to
 /// wait, what it answers, and whether that may be.
@@ -163,7 +163,7 @@ const LEFT_OUT_BESIDE: &str = "Not all of its latest messages are here, as they 
 const NOT_DECIDED: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("turn_decision_unknown"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 /// The step was landed by another, or its turn is at it no more.
 const LANDED: Refusal = Refusal::new(

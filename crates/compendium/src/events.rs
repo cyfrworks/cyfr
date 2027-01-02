@@ -69,7 +69,7 @@ pub(crate) fn random() -> Result<[u8; 10], Refusal> {
         Refusal::new(
             Class::Unavailable,
             Reason::new("no_randomness"),
-            "Something went wrong.",
+            prima::FAULT,
         )
     })?;
     Ok(bytes)
@@ -87,7 +87,7 @@ pub(crate) fn owe<P: Serialize>(
     const UNWRITABLE: Refusal = Refusal::new(
         Class::Internal,
         Reason::new("record_unwritable"),
-        "Something went wrong.",
+        prima::FAULT,
     );
     rows.emit(OutboxRecord {
         kind,

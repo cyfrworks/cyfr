@@ -47,7 +47,7 @@ const TELLS: Refusal = Refusal::new(
 const UNDECIDED: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("aloud_undecided"),
-    "Something went wrong.",
+    prima::FAULT,
 );
 
 /// What a run is about to say in a shared thread.
