@@ -695,14 +695,14 @@ export class Forms extends FormDialog {
     if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
   }
 
-  /** Says that the device whose key has the id `kid` is shut out here, and where else one that is lost has to be, what closes most first: while it has a passkey, one touch lets it back in, and a browser on it stays signed in whatever becomes of the device. A CYFR knows of none of its own people's other CYFRs, and of no passkey that lies there: each CYFR removes a device by itself, and a passkey is removed at the account. */
+  /** Says that the device whose key has the id `kid` is shut out here, and where else one that is lost has to be, what closes most first: while it has a passkey, its own or one that an account syncs to it, one touch lets it back in, and a browser on it stays signed in whatever becomes of the device. No row of a sign-in says which computer it is on, so the one key that signs out every other place is named. A CYFR knows of none of its own people's other CYFRs, and of no passkey that lies there: each CYFR removes a device by itself, and a passkey is removed at the account. */
   #removed(kid: string): void {
     const { accounts } = this.home;
     const steps = [
       ...(accounts ? [`If it had a passkey of its own, remove that passkey at ${accounts}, under Your passkeys. That signs out every browser and device it let in, usually within five minutes.`] : []),
-      "Sign out its browsers here, under Where you’re signed in.",
-      `In each of your other CYFRs, do the same under Security: remove the device, which has the code ${codeOf(kid)} there too, and sign out its browsers.`,
       "Sign it out of your Google or Apple account or password manager. Your passkey may be in there, and would let it in again.",
+      "Sign out its browsers here: open Security and press “Sign out everywhere else”.",
+      `In each of your other CYFRs, open Security: remove the device, which has the code ${codeOf(kid)} there too, and press “Sign out everywhere else”.`,
     ];
     void this.ask("That device can’t open this CYFR anymore", "Is it lost or stolen? Then remove it everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))]);
   }

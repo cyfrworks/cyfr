@@ -336,7 +336,7 @@ test("of two devices of one name the page says which is this computer, and when 
 test("in a browser the page that says a device was removed says where its passkey is removed, and opens nothing", async () => {
   const { forms, page } = await shown();
   forms.done({ op: "pairing.remove", args: { device: "k3" }, idem: "k" }, { ok: { removed: { device: "k3" } } });
-  assert.match(page.textContent, /That device can’t open this CYFR anymore.*If it had a passkey of its own, remove that passkey at accounts\.example, under Your passkeys\..*Sign out its browsers here, under Where you’re signed in\.In each of your other CYFRs, do the same under Security: remove the device, which has the code k3 there too, and sign out its browsers\./);
+  assert.match(page.textContent, /That device can’t open this CYFR anymore.*If it had a passkey of its own, remove that passkey at accounts\.example, under Your passkeys\..*Sign it out of your Google or Apple account or password manager\..*Sign out its browsers here: open Security and press “Sign out everywhere else”\.In each of your other CYFRs, open Security: remove the device, which has the code k3 there too, and press “Sign out everywhere else”\./);
   assert.deepEqual(page.querySelectorAll("button").map((key) => key.textContent), ["Close"]);
 });
 
