@@ -4585,7 +4585,7 @@ fn asks_instead(program: &Program, answer: AnswerRow, held: &EntryRow, now: &Ent
 /// Gives `now` to each tool server and program that had `held`, the credential
 /// whose place it takes, and that it is of use to: its person signed for that
 /// with a card that named each. One that it is of no use to is given nothing, and its
-/// yes ends.
+/// yes ends, as every other that was for `held` does (`ends_before`).
 pub(crate) fn gives_instead(
     by: (&Core, &AthanorRead<'_, '_>),
     rows: &RowsMut<'_, '_>,
@@ -4605,7 +4605,14 @@ pub(crate) fn gives_instead(
             ..it.answer
         })?;
     }
-    Ok(())
+    ends_before(rows, now)
+}
+
+/// Ends what is always allowed with a credential as it stood before it was `now`,
+/// by whoever it was given: none of it lets anything out any more, and its
+/// person is told of nothing that doesn't.
+pub(crate) fn ends_before(rows: &RowsMut<'_, '_>, now: &EntryRow) -> Result<(), Refusal> {
+    Ok(rows.drop_answers_before(now.id, &bound(now)?)?)
 }
 
 /// Leave for one request to `server`, with the credential its person gave it

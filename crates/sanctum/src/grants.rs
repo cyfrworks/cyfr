@@ -209,17 +209,21 @@ fn endpoint(url: &str) -> Option<(Scheme, &str, u16, &str)> {
 }
 
 /// Whether a secret bound to `destination` may be sent to the token
-/// endpoint `url`.
+/// endpoint `url`, which is over TLS whatever it is bound to: the teller trades
+/// at no other.
 pub(crate) fn trades_at(destination: &Destination, url: &str) -> Result<(), Refusal> {
-    let covered = endpoint(url).is_some_and(|(scheme, host, port, path)| {
-        destination.covers(&Target {
-            scheme,
-            host,
-            port,
-            method: Method::Post,
-            path,
-        })
-    });
+    let trades = |(scheme, host, port, path)| {
+        let is_secure = scheme == Scheme::Https;
+        is_secure
+            && destination.covers(&Target {
+                scheme,
+                host,
+                port,
+                method: Method::Post,
+                path,
+            })
+    };
+    let covered = endpoint(url).is_some_and(trades);
     covered.then_some(()).ok_or(CLIENT_ADDRESSES)
 }
 
@@ -1281,6 +1285,14 @@ mod tests {
             let traded = trades_at(&destination, url);
             assert_eq!(traded, Err(CLIENT_ADDRESSES), "{url}");
         }
+        // One that goes there in the clear is traded there by nobody.
+        let clear = Destination {
+            scheme: Scheme::Http,
+            port: 80,
+            ..destination.clone()
+        };
+        let traded = trades_at(&clear, "http://id.example/token");
+        assert_eq!(traded, Err(CLIENT_ADDRESSES));
         let read = Destination {
             methods: vec![Method::Get],
             ..destination
