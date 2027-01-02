@@ -62,6 +62,18 @@ pub use system::{
 pub use system::{hold, stands_alone};
 pub use system::{is_another_in_front, refuse};
 
+/// A line of the trial's trace.
+pub fn trace(what: &str) {
+    use std::io::Write as _;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let (s, ms) = (now.as_secs() % 86400, now.subsec_millis());
+    let line = format!("{:02}:{:02}:{:02}.{ms:03} {what}\n", s / 3600, s / 60 % 60, s % 60);
+    let at = std::env::temp_dir().join("prism-trace.txt");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(at) {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
 /// What the program is given of the device it runs on.
 pub struct Platform {
     pub holder: Arc<dyn Holder>,
