@@ -17,11 +17,12 @@ const CF_UNICODETEXT: u32 = 13;
 
 /// What says of all that is there with it that it is in no history and on no other
 /// device of its person's, and that no program is to keep it that watches. Each is a
-/// number of four bytes, and a zero is no.
-const KEPT_OUT: [PCWSTR; 3] = [
-    w!("CanIncludeInClipboardHistory"),
-    w!("CanUploadToCloudClipboard"),
-    w!("ExcludeClipboardContentFromMonitorProcessing"),
+/// number of four bytes. Windows goes by the last one's name alone, and other programs
+/// may read it for a yes.
+const KEPT_OUT: [(PCWSTR, u16); 3] = [
+    (w!("CanIncludeInClipboardHistory"), 0),
+    (w!("CanUploadToCloudClipboard"), 0),
+    (w!("ExcludeClipboardContentFromMonitorProcessing"), 1),
 ];
 
 /// Another program may have it open for a moment.
@@ -37,12 +38,12 @@ pub fn copy_secret(text: &str) -> io::Result<()> {
 }
 
 /// Puts `text` in the place of what is there, and beside it each of `marks`.
-fn put(text: &str, marks: &[PCWSTR]) -> Result<()> {
+fn put(text: &str, marks: &[(PCWSTR, u16)]) -> Result<()> {
     let units = units_of(text);
     // What cannot be held leaves what is there as it is.
     let mut held = Vec::new();
-    for mark in marks {
-        held.push((registered(*mark)?, Held::of(&[0; 2])?));
+    for (name, says) in marks {
+        held.push((registered(*name)?, Held::of(&[*says, 0])?));
     }
     // The marks are there before what they are of.
     held.push((CF_UNICODETEXT, Held::of(&units)?));
@@ -96,6 +97,8 @@ impl Opened {
     fn new() -> Result<Self> {
         let mut tried = 1;
         loop {
+            // By Microsoft's word nothing can be put there in no window's name. Data that
+            // is there already is taken all the same.
             // SAFETY: no window is named.
             match unsafe { OpenClipboard(None) } {
                 Ok(()) => return Ok(Self),
