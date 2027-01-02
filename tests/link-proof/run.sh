@@ -484,7 +484,7 @@ print(*free[:2], streets[0], streets[0][10])
 PY
 ) || fail "there is no room for the run's networks"
 GATEWAY="${PROOF_NET}.129"
-DIR_PORT="$(run_names_free_port)"
+DIR_PORT="$(run_names_free_port 0.0.0.0)"
 # Bind 0.0.0.0 so both the host helper (127.0.0.1, required by accounts.mjs)
 # and cyfrd (via the compose network gateway ${PROOF_NET}.129) reach dir.test.
 python3 -I "$ROOT/tests/registry-stand-in/standin.py" \

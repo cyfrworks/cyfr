@@ -1011,14 +1011,8 @@ project_new() {
   fi
   ok "built $CYFR and $STANDIN_IMAGE"
 
-  FREE_PORT="$(run_names_free_port)"
-  PROXY_PUBLISH="127.0.0.1:$(run_names_free_port)"
-  while [ "$PROXY_PUBLISH" = "127.0.0.1:$FREE_PORT" ]; do
-    PROXY_PUBLISH="127.0.0.1:$(run_names_free_port)"
-  done
-
   step "starting local account directory stand-in"
-  DIR_PORT="$(run_names_free_port)"
+  DIR_PORT="$(run_names_free_port 0.0.0.0)"
   python3 -I "$ROOT/tests/registry-stand-in/standin.py" \
     --address 0.0.0.0 --port "$DIR_PORT" --origin "http://dir.test:$DIR_PORT" \
     --state "$WORK/dir.state.json" --ready-file "$WORK/dir.ready" >"$WORK/dir.log" 2>&1 &
@@ -1029,6 +1023,13 @@ project_new() {
     sleep 0.1
   done
   ok "directory stand-in listening on 0.0.0.0:$DIR_PORT (http://dir.test:$DIR_PORT)"
+
+  # Others than the one that is listened on by now.
+  FREE_PORT="$(run_names_free_port)"
+  PROXY_PUBLISH="127.0.0.1:$(run_names_free_port)"
+  while [ "$PROXY_PUBLISH" = "127.0.0.1:$FREE_PORT" ]; do
+    PROXY_PUBLISH="127.0.0.1:$(run_names_free_port)"
+  done
 
   if update_case; then
     PROOF_NET="$(pick_net)" || fail "no free 172.16.241-254 subnet for the project"
