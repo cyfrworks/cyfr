@@ -29,8 +29,7 @@ func Methods() []string { return []string{"DELETE", "GET", "HEAD", "OPTIONS", "P
 // URI is a URL's parts as URI.parse/1 reads them: Scheme lowercased, a
 // part absent nil (a Path absent is empty), Host without its brackets,
 // Port the port in decimal without leading zeros: the digits after the
-// host's colon, or the scheme's default port (URI.default_port/1) where
-// there are none.
+// host's colon, or the scheme's own (defaultPorts) where there are none.
 type URI struct {
 	Scheme   string
 	Userinfo *string
@@ -44,11 +43,10 @@ type URI struct {
 func alpha(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 func digit(c byte) bool { return c >= '0' && c <= '9' }
 
-// defaultPort is URI.default_port/1: the port a scheme's URL names when
-// it names none.
-var defaultPort = map[string]string{
-	"ftp": "21", "sftp": "22", "tftp": "69", "http": "80", "https": "443", "ldap": "389", "ws": "80", "wss": "443",
-}
+// defaultPorts are the schemes a request may have, each with the port its URL
+// means where it names none: ParseURI fills it in, and a request's URL and its
+// Host header leave it out (HostPort).
+var defaultPorts = map[string]string{"http": "80", "https": "443"}
 
 // ParseURI reads text as URI.parse/1 does, by RFC 3986's appendix B,
 // ^(([a-z][a-z0-9+\-.]*):)?(//([^/?#]*))?([^?#]*)(\?([^#]*))?(#(.*))?
@@ -89,7 +87,7 @@ func ParseURI(text string) URI {
 		}
 		rest = after[end:]
 	}
-	if port, known := defaultPort[u.Scheme]; known && !named {
+	if port, known := defaultPorts[u.Scheme]; known && !named {
 		u.Port = &port
 	}
 	end := strings.IndexAny(rest, "?#")
@@ -176,7 +174,7 @@ func hostLength(rest string) int {
 // empty, a port, and no user information.
 func ParseURL(text string) (URI, bool) {
 	u := ParseURI(text)
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == nil || *u.Host == "" || u.Port == nil || u.Userinfo != nil {
+	if _, known := defaultPorts[u.Scheme]; !known || u.Host == nil || *u.Host == "" || u.Port == nil || u.Userinfo != nil {
 		return URI{}, false
 	}
 	return u, true
@@ -315,14 +313,12 @@ func CredentialHeader(name string) bool {
 	return false
 }
 
-var defaultPorts = map[string]string{"http": "80", "https": "443"}
-
-// HostHeader is the Host header a request to host on port carries
-// (Prima.Network.host_header/1): the host, a bracketed host's one opening
-// bracket and every closing one dropped, and any host holding a colon in
-// brackets; then :port unless port, decimal digits without leading zeros,
-// is the scheme's default or absent ("").
-func HostHeader(scheme, host, port string) string {
+// HostPort is where a request to host on port goes, as its Host header says it
+// and its URL after the two slashes (URL): the host, a bracketed host's one
+// opening bracket and every closing one dropped, and any host holding a colon
+// in brackets; then :port unless port, decimal digits without leading zeros,
+// is the scheme's own (defaultPorts) or absent ("").
+func HostPort(scheme, host, port string) string {
 	if strings.HasPrefix(host, "[") {
 		host = strings.TrimRight(host[1:], "]")
 	}
@@ -333,6 +329,16 @@ func HostHeader(scheme, host, port string) string {
 		return host
 	}
 	return host + ":" + port
+}
+
+// URL is the URL of a request to host on port for path, with query where there
+// is one.
+func URL(scheme, host, port, path string, query *string) string {
+	url := scheme + "://" + HostPort(scheme, host, port) + path
+	if query != nil {
+		url += "?" + *query
+	}
+	return url
 }
 
 // AttachedRequest is a guest's request that names a connection, as the

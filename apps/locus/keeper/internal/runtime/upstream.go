@@ -234,7 +234,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 	if request.URL.RequestURI() != target.String() {
 		return "http_error"
 	}
-	request.Host = network.HostHeader(pin.Scheme, host, strconv.Itoa(pin.Port))
+	request.Host = network.HostPort(pin.Scheme, host, strconv.Itoa(pin.Port))
 	for _, h := range req.sends.headers {
 		request.Header.Add(h[0], h[1])
 	}

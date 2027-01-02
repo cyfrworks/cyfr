@@ -359,7 +359,7 @@ func pinnedAdmitted(b *bound, held heldPin, f runnerwire.Frame) (pinnedRequest, 
 	now := time.Now().UnixMilli()
 	path, query := splitTarget(f.Path)
 	host := unbracket(held.pin.Host)
-	url := uriString(held.pin.Scheme, host, held.pin.Port, path, query)
+	url := network.URL(held.pin.Scheme, host, strconv.Itoa(held.pin.Port), path, query)
 	r := pinnedRequest{url: url, path: path, query: query, uri: network.ParseURI(url), pin: held.pin, method: f.Method,
 		sends: newUnsent(f), purpose: held.purpose, from: held.from}
 	switch {
@@ -437,34 +437,6 @@ func unbracket(host string) string {
 		return strings.TrimRight(rest, "]")
 	}
 	return host
-}
-
-// uriString is the URL Elixir's URI.to_string/1 writes of these parts: the
-// host bracketed where it holds a colon, the port left out where it is the
-// scheme's default, and the query where there is one.
-func uriString(scheme, host string, port int, path string, query *string) string {
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	out := scheme + "://" + host
-	if port != defaultPort(scheme) {
-		out += ":" + strconv.Itoa(port)
-	}
-	out += path
-	if query != nil {
-		out += "?" + *query
-	}
-	return out
-}
-
-func defaultPort(scheme string) int {
-	switch scheme {
-	case "http":
-		return 80
-	case "https":
-		return 443
-	}
-	return -1
 }
 
 // startWorker runs a fetch's worker beside the relay, until the attempt's

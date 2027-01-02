@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -211,7 +212,7 @@ func TestEveryHostHeaderIsWrittenAsPrimaWritesIt(t *testing.T) {
 		if c.Port != nil {
 			port = string(*c.Port)
 		}
-		if got := HostHeader(c.Scheme, c.Host, port); got != c.Header {
+		if got := HostPort(c.Scheme, c.Host, port); got != c.Header {
 			t.Errorf("%s %s %v: %q, want %q", c.Scheme, c.Host, port, got, c.Header)
 		}
 	}
@@ -258,6 +259,35 @@ func TestTheMethodsAreTheRelaysAndADestinations(t *testing.T) {
 	}
 }
 
+// A request's URL and its Host header name one place, and the URL reads back to
+// the port it was written with: a scheme's own port is in neither, any other in
+// both, and an IPv6 address is in brackets in both.
+func TestARequestsURLAndItsHostHeaderNameOnePlace(t *testing.T) {
+	query := "q=1"
+	for _, c := range []struct{ scheme, host, port, want string }{
+		{"https", "api.example.test", "443", "api.example.test"},
+		{"http", "api.example.test", "80", "api.example.test"},
+		{"https", "api.example.test", "80", "api.example.test:80"},
+		{"http", "api.example.test", "443", "api.example.test:443"},
+		{"https", "api.example.test", "8443", "api.example.test:8443"},
+		{"https", "2001:db8::20", "443", "[2001:db8::20]"},
+		{"http", "2001:db8::20", "80", "[2001:db8::20]"},
+		{"https", "[2001:db8::20]", "8443", "[2001:db8::20]:8443"},
+	} {
+		url, header := URL(c.scheme, c.host, c.port, "/x", &query), HostPort(c.scheme, c.host, c.port)
+		if header != c.want || url != c.scheme+"://"+c.want+"/x?q=1" {
+			t.Errorf("%s %s %s: the URL %s, the Host %s", c.scheme, c.host, c.port, url, header)
+		}
+		read, ok := ParseURL(url)
+		if !ok || *read.Port != c.port || *read.Host != strings.Trim(c.host, "[]") || *read.Query != query {
+			t.Errorf("%s reads as %s", url, show(read))
+		}
+	}
+	if url := URL("http", "x", "80", "/", nil); url != "http://x/" {
+		t.Errorf("a URL without a query: %s", url)
+	}
+}
+
 // ParseURI reads an empty authority, a scheme's default port and a port
 // past its bound as URI.parse/1 does (Elixir 1.20.5's answers, written
 // here): an empty authority's host is empty, an authority of userinfo
@@ -277,7 +307,7 @@ func TestParseURIReadsAnEmptyAuthorityAndADefaultPortAsURIParseDoes(t *testing.T
 		{"https://u@", nil, text("443"), ""},
 		{"http:foo", nil, text("80"), "foo"},
 		{"foo://x", text("x"), nil, ""},
-		{"ws://x", text("x"), text("80"), ""},
+		{"ws://x", text("x"), nil, ""},
 		{"https://x:12ab", text("x"), text("12"), ""},
 		{"https://x:65535", text("x"), text("65535"), ""},
 		{"https://x:0000000000065535", text("x"), text("65535"), ""},
