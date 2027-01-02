@@ -197,7 +197,7 @@ arca::statements! { AquaTables;
             AND t.is_settled = 0
         ORDER BY t.asked DESC LIMIT :limit";
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id,
-            t.record
+            t.record, t.member, t.called, t.as_aqua
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
     // The session that a turn is to go on with which has its name alone: the
     // one that the last turn of the thread to be in one of that name was in.
@@ -818,8 +818,8 @@ impl TurnRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub(crate) struct Pinned(pub(crate) u64, pub(crate) u64, pub(crate) u64);
 
-/// The fence of a turn that goes on, what it has drawn on, and where, by what
-/// and at which of the home's records it was asked.
+/// The fence of a turn that goes on, what it has drawn on, who answers it, and where,
+/// by what and at which of the home's records it was asked.
 pub(crate) struct FenceRow {
     pub(crate) fence: Generation,
     pub(crate) read_scopes: ScopeSet,
@@ -827,6 +827,7 @@ pub(crate) struct FenceRow {
     pub(crate) beside: Option<SharedThreadId>,
     pub(crate) standing: Option<StandingId>,
     pub(crate) record: Seq,
+    pub(crate) by: Option<Who>,
 }
 
 impl Record for FenceRow {
@@ -838,6 +839,7 @@ impl Record for FenceRow {
             beside: unless_null(row, "beside", || parsed(row, "beside"))?,
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
             record: Seq(number(row, "record")?),
+            by: who(row)?,
         })
     }
 }

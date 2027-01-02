@@ -124,8 +124,8 @@ pub use people::{
 };
 pub use ports::{
     ACCOUNT_UNKNOWN, BegunBy, Chats, Credentials, Definitions, DirectoryTransport, Dispatch,
-    EntryFacts, ExecutionFences, Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts,
-    ToolProxy,
+    EntryFacts, ExecutionFences, Handlers, Logged, Naming, OfTheCrew, Place, Ports, Subscribe,
+    ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;

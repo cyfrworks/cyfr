@@ -401,6 +401,45 @@ async fn whoever_is_aqua_is_itself_in_a_thread_of_its_own() {
     }
 }
 
+/// Whoever shows a card of a turn's is told who of the crew makes it, by what they were
+/// called as it began, for as long as that one carries it on.
+#[tokio::test]
+async fn whoever_shows_its_card_is_told_who_of_the_crew_makes_a_turn() {
+    let running = || Ok(opus::RunState::Running);
+    let home = home(Scripted::default().then(running()).then(running()));
+    sets(&home, ("ada", "Ada", 0), json!({})).await.unwrap();
+    let with = json!({ "title": "Sums", "member": "ada" });
+    let call = admitted::<ThreadCreate>(&home, me(), "t1", &with).await;
+    let ThreadCreateAnswer::Created { thread: hers } =
+        ThreadHandlers::create(&*home.aqua, call).await.unwrap();
+    let said = json!({ "body": "2+2?", "thread": hers });
+    home.send(&person(me()), "k1", said).await.unwrap();
+    let daily = home.say("k2", "Morning").await;
+    // Both are called otherwise, and the role goes on, as the turns are under way.
+    sets(&home, ("ada", "Ada Lovelace", 1), json!({}))
+        .await
+        .unwrap();
+    makes_aqua(&home, "ada", Some(FIRST)).await.unwrap();
+
+    let who = async |thread: ThreadId, fence: u64| {
+        use arca::Tx as _;
+        let turn = turn(&home, thread).await;
+        let read = home.sanctum.store().read(move |tx| {
+            let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+            let fence = Generation::new(fence).unwrap();
+            aqua::ports::Fences.of_the_crew(&rows, turn, fence)
+        });
+        read.await.unwrap()
+    };
+    let is = |called: &str, as_aqua| {
+        let called = called.to_owned();
+        Some(sanctum::OfTheCrew { called, as_aqua })
+    };
+    assert_eq!(who(hers, 1).await, is("Ada", false));
+    assert_eq!(who(daily, 1).await, is("First", true));
+    assert_eq!(who(daily, 2).await, None, "another carries it");
+}
+
 /// Whichever of them reads the crew in a turn is told which one it is itself.
 #[tokio::test]
 async fn whoever_of_the_crew_reads_it_is_told_which_of_them_it_is() {

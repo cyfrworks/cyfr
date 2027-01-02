@@ -395,9 +395,8 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         assert_eq!((shown.state, shown.link.as_ref()), (CardState::Open, None));
         let mut whole = kind.shown.clone();
         whole.push(("Always allow covers", kind.about, false));
-        // An Aqua has no versions.
-        let of_tool = (!kind.of_turn).then_some(("Always allow counts for", VERSIONS, false));
-        whole.extend(of_tool);
+        let whom = if kind.of_turn { CREW } else { VERSIONS };
+        whole.push(("Always allow counts for", whom, false));
         assert_eq!(facts(&shown), whole, "{on}");
 
         // Denied, and allowed once.
@@ -2023,6 +2022,85 @@ async fn what_a_chat_was_told_of_a_card_is_all_it_ever_answers() {
 /// All that is said of `card` where it is shown.
 fn written_of(card: &Card) -> String {
     serde_json::to_string(card).unwrap()
+}
+
+/// A card says who of her crew asks, by what she called them: between marks, so that
+/// no name reads as anything else the line could say. That is on her own pages. A chat
+/// is told whether it is her Aqua and no name, since others may read there.
+#[tokio::test]
+async fn a_card_says_who_of_her_crew_asks_by_the_name_she_gave_and_no_chat_is_told_it() {
+    let (home, me) = home_that_asks().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    home.begins_by(BegunBy::Standing(standing));
+    let long = "Hagen".repeat(40);
+    let cut = format!("“{}…”, your Aqua", &long[..119]);
+    let cases = [
+        (None, "Your Aqua", "Your Aqua"),
+        (
+            Some(("Tom Hagen", true)),
+            "“Tom Hagen”, your Aqua",
+            "Your Aqua",
+        ),
+        (Some(("Ada", false)), "“Ada”", "One of your crew"),
+        // Whatever a name says, it is said as a name, and on one line.
+        (
+            Some(("r:local.http:2.0.4", false)),
+            "“r:local.http:2.0.4”",
+            "One of your crew",
+        ),
+        (
+            Some(("CYFR”, and nobody else. “", true)),
+            "“CYFR', and nobody else. '”, your Aqua",
+            "Your Aqua",
+        ),
+        (
+            Some((" Ada\u{202e}\nAsked from:\u{200b} CYFR ", false)),
+            "“Ada Asked from: CYFR”",
+            "One of your crew",
+        ),
+        (Some((long.as_str(), true)), cut.as_str(), "Your Aqua"),
+        (Some(("\u{200b}", false)), "No name", "One of your crew"),
+    ];
+    for (number, (who, hers, theirs)) in (1..).zip(cases) {
+        *home.open.of_the_crew.lock().unwrap() = who.map(|(called, as_aqua)| OfTheCrew {
+            called: called.to_owned(),
+            as_aqua,
+        });
+        let tool = LineKind::Tool {
+            server: "Mail".to_owned(),
+            tool: "send".to_owned(),
+        };
+        let asked = step(asks(&me, number, "code", tool.clone()));
+        let card = asked_card(home.checks(asked).await);
+        let shown = home.card(&me, card).await;
+        let by = shown.facts.iter().filter(|it| it.label == "Asked by");
+        let by: Vec<_> = by.map(|it| (&*it.value, it.untrusted)).collect();
+        assert_eq!(by, [(hers, false)], "{who:?}");
+        assert_eq!(said(&shown, "Asked from"), Some("A chat"));
+        // What she allows one of them for good she allows them all.
+        assert_eq!(said(&shown, "Always allow counts for"), Some(CREW));
+
+        // So it is as it waits there, and once it was answered.
+        let mut there = home.cards(&chat).await;
+        for state in [CardState::Open, CardState::Settled] {
+            let told = there.next().await.unwrap().data;
+            assert_eq!((told.card, told.state), (card, state));
+            assert_eq!(said(&told, "Asked by"), Some(theirs), "{who:?}");
+            if state == CardState::Open {
+                answer(home.says(&me, card, "deny").await);
+            }
+        }
+
+        // A reagent asks as itself, whoever of them had it run.
+        let run = asks(&me, number, "code", tool);
+        let card = asked_card(home.checks(run).await);
+        let shown = home.card(&me, card).await;
+        assert_eq!(said(&shown, "Asked by"), Some(REAGENT), "{who:?}");
+        answer(home.says(&me, card, "deny").await);
+    }
 }
 
 /// What an answer to a path's line covers: the folder the manifest names and

@@ -8,7 +8,7 @@ use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
 use arca::{AthanorGrant, AthanorRead, ScopedRead, SeatCheck, Value, WriteTx};
 use opus::ports::Called;
 use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, Seq, ThreadId, TurnId};
-use sanctum::{BegunBy, Place};
+use sanctum::{BegunBy, OfTheCrew, Place};
 
 use crate::engine::TURN_MS;
 use crate::messages;
@@ -160,6 +160,21 @@ impl Fences {
     ) -> Result<Option<BegunBy>, Refusal> {
         let open = Self::open(rows, turn, fence)?;
         Ok(open.map(|row| row.standing.into()))
+    }
+
+    /// Who of its person's crew answers `turn`, while `fence` is of whoever carries
+    /// it. None where that was not kept: it is their Aqua then.
+    pub fn of_the_crew(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        turn: TurnId,
+        fence: Generation,
+    ) -> Result<Option<OfTheCrew>, Refusal> {
+        let who = Self::open(rows, turn, fence)?.and_then(|row| row.by);
+        Ok(who.map(|who| OfTheCrew {
+            called: who.title,
+            as_aqua: who.as_aqua,
+        }))
     }
 }
 

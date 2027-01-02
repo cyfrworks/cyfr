@@ -52,7 +52,7 @@ use crate::instead;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, AnsweredOn, AnsweredOnKind as On, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
-use crate::ports::{BegunBy, Credentials};
+use crate::ports::{BegunBy, Credentials, OfTheCrew};
 use crate::rows::{
     AnswerRow, AthanorRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept,
     Through,
@@ -315,6 +315,13 @@ fn too_many_read(all: usize) -> Refusal {
     }
 }
 
+/// Who asks a line.
+const ASKED_BY: &str = "Asked by";
+/// What the one is called that answers for a person, whoever of their crew it is.
+const YOUR_AQUA: &str = "Your Aqua";
+/// What a person's crew is always allowed is allowed to all of them, whoever of them
+/// asks: they go by one code (`asking::aqua`).
+const ALL_OF_THE_CREW: &str = "Your Aqua and everyone in your crew";
 /// The one fact of a line that every chat of its person is told.
 const ASKED_FROM: &str = "Asked from";
 /// That of what its person began in CYFR.
@@ -341,6 +348,10 @@ pub(crate) struct Shown {
     /// What began whatever asks, where its owner says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     begun_by: Option<BegunBy>,
+    /// Who asks as a chat is told it, where its person's own pages say by what name:
+    /// others may read there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unnamed: Option<String>,
 }
 
 impl Shown {
@@ -1192,6 +1203,12 @@ pub(crate) fn item(
         // Each keeps its words and its facts in the same shape.
         CardKind::Line | CardKind::Ask | CardKind::News => {
             let mut shown = shown_of(row)?;
+            if surface.chat.is_some()
+                && let Some(unnamed) = shown.unnamed.take()
+                && let Some(by) = shown.facts.iter_mut().find(|it| it.label == ASKED_BY)
+            {
+                by.value = unnamed;
+            }
             if surface.chat.is_some() && surface.is_told(row) && shown.is_read_here {
                 shown.facts = vec![elsewhere()];
                 shown.writes = None;
@@ -1215,11 +1232,11 @@ pub(crate) fn item(
                 let about = always.about.iter();
                 let about = about.flat_map(|it| pieces("Always allow covers", it));
                 facts.extend(about.map(|(label, it)| fact(&label, it)));
-                facts.extend(
-                    always
-                        .versions
-                        .map(|it| fact("Always allow counts for", it)),
-                );
+                // What one says aloud counts for the Aqua alone, and says so itself.
+                let is_of_all = row.asker.starts_with(TURN) && row.thread.is_none();
+                let of_all = is_of_all.then(|| ALL_OF_THE_CREW.to_owned());
+                let whom = always.versions.or(of_all);
+                facts.extend(whom.map(|it| fact("Always allow counts for", it)));
             }
             payload = shown.payload.filter(|_| waiting);
             writes = shown.writes.filter(|_| waiting).and_then(|it| it.wire());
@@ -3127,12 +3144,12 @@ fn shown(
     catalog: &Catalog,
     line: &Line,
     ways: &[Way],
-    (begun_by, from): (Option<BegunBy>, Option<AskedFrom>),
+    (begun_by, from, who): (Option<BegunBy>, Option<AskedFrom>, Option<OfTheCrew>),
 ) -> Result<String, Refusal> {
     // What is always allowed is allowed to the tool, and no version is said.
     let (caller, tool) = match (&line.entry, line.by) {
         (Some(entry), _) => (entry.to_string(), entry.unversioned().to_string()),
-        (None, Actor::Turn { .. }) => ("Your Aqua".to_owned(), "Your Aqua".to_owned()),
+        (None, Actor::Turn { .. }) => (named_as(who.as_ref()), YOUR_AQUA.to_owned()),
         // A run is of an entry.
         (None, _) => return Err(NOT_A_LINE),
     };
@@ -3142,7 +3159,7 @@ fn shown(
         untrusted,
         kind: FactKind::Plain,
     };
-    let mut facts = vec![fact("Asked by", &caller, false)];
+    let mut facts = vec![fact(ASKED_BY, &caller, false)];
     if let Some(AskedFrom { what, called }) = from {
         facts.push(fact(ASKED_FROM, what, false));
         // Its person or a model wrote it.
@@ -3264,7 +3281,8 @@ fn shown(
         let label = fact.label.chars().count();
         (1..=MAX_LABEL_CHARS).contains(&label) && fact.value.chars().count() <= MAX_VALUE_CHARS
     };
-    // One more for each thing that allowing it always would allow.
+    // One more for each thing that allowing it always would allow, and one for whom
+    // that counts.
     let about = best.about.iter().map(|it| pieces("", it).count());
     // An Aqua makes versions of what was made here, and of nobody else's.
     let aquas = if line.code.is_own {
@@ -3276,7 +3294,7 @@ fn shown(
         .entry
         .as_ref()
         .map(|_| format!("Every version of {tool} you use from the same maker{aquas}"));
-    let takes = facts.len() + about.sum::<usize>() + usize::from(versions.is_some());
+    let takes = facts.len() + about.sum::<usize>() + 1;
     if takes > MAX_FACTS || !facts.iter().all(bounded) {
         // Where it is mostly for how many read there, that is said.
         let readers = facts.iter().filter(|it| is_of(&it.label, flow::READ_BY));
@@ -3319,8 +3337,29 @@ fn shown(
         ),
         always: for_good.then_some(always),
         begun_by,
+        unnamed: who.map(|it| unnamed(&it).to_owned()),
     };
     serde_json::to_string(&shown).map_err(|_| UNSHOWN)
+}
+
+/// Who of its person's crew asks, as a card says it to them. What they called that
+/// one are their own words on a line that the home vouches for: those stand between
+/// marks, and read as a name and as nothing else the line could say.
+fn named_as(who: Option<&OfTheCrew>) -> String {
+    match who {
+        None => YOUR_AQUA.to_owned(),
+        Some(it) if it.as_aqua => format!("{}, your Aqua", quoted(&it.called)),
+        Some(it) => quoted(&it.called),
+    }
+}
+
+/// The same without the name.
+const fn unnamed(who: &OfTheCrew) -> &'static str {
+    if who.as_aqua {
+        YOUR_AQUA
+    } else {
+        "One of your crew"
+    }
 }
 
 /// Where a line was asked from, as its card says it.
@@ -3401,6 +3440,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
     let basis = core.continuing(tx, person, claim, None)?;
     let own = core.enter(tx, &basis)?;
     let begun_by = core.fences.begun_by(&tx.read_athanor(&own), claim)?;
+    let who = core.fences.of_the_crew(&tx.read_athanor(&own), claim)?;
     let found = basis.found;
     let asked = rows.card_asked(found.athanor, &asker, line.number)?;
     let code = line.code;
@@ -3483,7 +3523,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         return Err(NOBODY_ANSWERED.into());
     }
     let from = asked_from(core, (&rows, &tx.read_athanor(&own)), begun_by)?;
-    let shown = shown(&core.catalog, line, &ways, (begun_by, from))?;
+    let shown = shown(&core.catalog, line, &ways, (begun_by, from, who))?;
     let best = ways.into_iter().next().ok_or(NO_CREDENTIAL)?;
     let stood = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let kind = match line.kind {

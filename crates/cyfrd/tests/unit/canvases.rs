@@ -137,6 +137,8 @@ async fn an_aqua_draws_where_others_read_once_its_person_said_yes() {
     let card = page.until(1, |it| it["data"]["card"].is_string()).await["data"].clone();
     // She is shown all of it, and nobody else anything.
     assert!(card.to_string().contains("The plan is this"), "{card}");
+    let by = json!({ "label": "Asked by", "value": "“Thinker”, your Aqua", "untrusted": false });
+    assert!(card["facts"].as_array().unwrap().contains(&by), "{card}");
     assert_eq!(bob.reads(thread).await["revision"], 0);
     let settle =
         json!({ "card": card["card"], "revision": card["revision"], "verdict": "allow_once" });

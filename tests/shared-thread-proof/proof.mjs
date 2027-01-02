@@ -100,6 +100,7 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     };
     const joining = await aside("Relay Oranges");
     const narrow = await joining();
+    assert.deepEqual(narrow.facts.find((it) => it.label === "Asked by"), { label: "Asked by", value: "“First”, your Aqua", untrusted: false });
     await seat(bob, "add", c);
     const before = cards.here;
     await settle(alice, narrow, "allow_once");
