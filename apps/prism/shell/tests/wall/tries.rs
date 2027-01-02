@@ -274,7 +274,11 @@ pub fn main() {
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
     let mut failed = u32::from(!says_how(FIRST, ended == Some(0)));
+    let only = std::env::var("ONLY").unwrap_or_default();
     for (name, _) in TRIES {
+        if !only.is_empty() && !only.split('|').any(|it| *name == it) {
+            continue;
+        }
         let its = Command::new(&this).env(TRY, name).spawn();
         let ended = ends(its.expect("it starts"), COMES * 4);
         failed += u32::from(!says_how(name, ended == Some(0)));
@@ -1676,6 +1680,8 @@ fn here_without_the_page(app: &AppHandle) {
 #[cfg(windows)]
 fn goes_for_another_alone(app: &AppHandle) {
     open(app, MAIN);
+    press(app, MAIN);
+    sleep(NEVER / 4);
     open(app, SYSTEM);
     asks_in_front(app);
     let key = "const key = document.createElement('button');

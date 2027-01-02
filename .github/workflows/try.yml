@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], part: [whole, whole2, whole3, pair, pair2] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -46,6 +46,8 @@ jobs:
           B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
           cd apps/prism/shell
           HANDONLY=1 "$B" >/dev/null 2>&1; A="what CYFR asks goes from the front for another program alone, and for no screen reader"
-          ok=0; bad=0; end=$((SECONDS+780))
-          while [ $SECONDS -lt $end ]; do n=$((ok+bad+1)); if PRISM_WALL_TRY="$A" "$B" >/dev/null 2>err; then ok=$((ok+1)); else bad=$((bad+1)); echo "== RED $n"; tr -d '\000\r' <err | grep -a -E "NOTE|panicked|did not|another was|was not let|no key" -A1 | tail -24 | sed 's/^/== t: /'; fi; done
+          D="whoever is at the application stays there as its page lets go of the keyboard"; L="no window is put away by itself where the app is closed"
+          ok=0; bad=0; end=$((SECONDS+900)); case "${{ matrix.part }}" in pair*) O="$L|$D|$A";; *) O="";; esac
+          while [ $SECONDS -lt $end ]; do n=$((ok+bad+1)); ONLY="$O" "$B" >out 2>err; grep 'FAILED' out | sed "s/^/== $n /"
+            if grep -q "$A: ok" out; then ok=$((ok+1)); else bad=$((bad+1)); tr -d '\000\r' <err | grep -a -E "NOTE|another was|was not let|no key|s press$" | tail -24 | sed 's/^/== t: /'; fi; done
           echo "== $ok green, $bad red"; tr -d '\000\r' <err | grep -a NOTE | tail -4 | sed 's/^/== last: /'
