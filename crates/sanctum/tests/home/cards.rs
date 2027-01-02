@@ -1232,13 +1232,22 @@ async fn what_is_done_by_a_standing_yes_leaves_no_yes_behind() {
     assert!(used.await.unwrap());
 }
 
+/// Who asks: one tool that a turn calls, or tools that started one another.
+const WHO_ASKS: [fn(Line) -> Line; 2] = [step, by_three];
+
+/// `line`, as three tools ask it that started one another.
+fn by_three(line: Line) -> Line {
+    let chain = through([WEATHER, TEXTS, FILES]);
+    Line { chain, ..line }
+}
+
 /// What was allowed once ends with the place that it was allowed at, where its person
 /// ends that from elsewhere or takes off the passkey that let them in there: they are
 /// asked again. Whoever signs out there themselves has what they allowed done still, and
-/// so has any other place of theirs.
+/// so has any other place of theirs. It is so of what tools ask through one another as well.
 #[tokio::test]
 async fn what_was_allowed_once_ends_with_the_place_it_was_allowed_at() {
-    for (how, ends) in [
+    for (how, ends, by) in [
         ("left alone", false),
         ("signed out there", false),
         ("signed out from elsewhere", true),
@@ -1246,14 +1255,17 @@ async fn what_was_allowed_once_ends_with_the_place_it_was_allowed_at() {
         ("computer removed", true),
         ("passkey taken off", true),
         ("passkey taken off after they signed out there", true),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|(how, ends)| WHO_ASKS.map(|by| (how, ends, by)))
+    {
         let home = home();
         let other = alice().with_another_passkey();
         let serves = |log| home.directory.serve(&other.identifier, log);
         serves(other.log.clone());
         let me = home.alice().await;
         home.served.declares("Mail", "send", "sends a message");
-        let line = |number| step(asks(&me, number, "code", tool("Mail", "send")));
+        let line = |number| by(asks(&me, number, "code", tool("Mail", "send")));
         let there = if how == "computer removed" {
             let device = super::sessions::device_of(&home.lets_device_in(&alice()).await);
             home.unlocks(&device, &alice()).await.caller
@@ -1289,7 +1301,7 @@ async fn what_was_allowed_once_ends_with_the_place_it_was_allowed_at() {
 /// nothing more, and of nothing that leaves it as it is.
 #[tokio::test]
 async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
-    for (how, ends) in [
+    for (how, ends, by) in [
         ("left alone", false),
         ("signed out everywhere else", false),
         ("disconnected", true),
@@ -1298,7 +1310,10 @@ async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
         ("paused and resumed", true),
         ("it may allow no more", true),
         ("it may allow still", false),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|(how, ends)| WHO_ASKS.map(|by| (how, ends, by)))
+    {
         let (home, me) = home_that_asks().await;
         home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
             .await;
@@ -1306,7 +1321,7 @@ async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
         let chat = home.redeems(&code).await.unwrap();
         allows_once(&home.sanctum, standing, true).await;
         home.begins_by(BegunBy::Standing(standing));
-        let line = |number| step(asks(&me, number, "code", gets("example.com")));
+        let line = |number| by(asks(&me, number, "code", gets("example.com")));
         home.asked_and(&chat, line(1), "allow_once").await;
         home.asked_and(&me, line(2), "allow_once").await;
         let updates = async |said: &str, so: bool| {
@@ -1338,6 +1353,67 @@ async fn what_was_allowed_once_in_a_chat_ends_with_that_chat() {
         let by_me = home.checks(line(2)).await;
         assert!(is_allowed(&by_me), "{how}: it was allowed at another place");
     }
+}
+
+/// What tools that started one another are always allowed answers what waits for the same
+/// tools, and goes on though the place where that was said ends. What was allowed once
+/// there ends with it.
+#[tokio::test]
+async fn what_is_always_allowed_outlives_the_place_it_was_allowed_at() {
+    let home = home();
+    let other = alice().with_another_passkey();
+    home.directory.serve(&other.identifier, other.log.clone());
+    let me = home.alice().await;
+    home.served.declares("Mail", "send", "sends a message");
+    let line = |number| by_three(asks(&me, number, "", tool("Mail", "send")));
+    let part = |number| Line {
+        chain: through([TEXTS, FILES]),
+        ..line(number)
+    };
+    let there = home.signs_in(&other).await.unwrap().0;
+    let waits = asked_card(home.checks(line(1)).await);
+    home.asked_and(&there, part(2), "allow_once").await;
+    home.asked_and(&there, line(3), "allow_always").await;
+    assert!(home.waiting(&me).await.iter().all(|it| it.card != waits));
+    let log = other.without_its_passkey();
+    home.directory.serve(&other.identifier, log);
+    testing::follow_all(&home.sanctum).await;
+    assert!(!home.acts(&there).await);
+    assert!(is_allowed(&home.checks(line(4)).await), "for good");
+    assert!(home.asks_again(part(2)).await, "once ends");
+    asked_card(home.checks(part(5)).await);
+}
+
+/// Somebody who was removed and is allowed again comes in by their device anew. What they
+/// always allowed is as it was. Nothing that they allowed once is, nor any place they were
+/// at, and none of it comes back by itself.
+#[tokio::test]
+async fn whoever_is_allowed_again_has_what_they_always_allowed_and_nothing_they_allowed_once() {
+    let home = super::sessions::home_of_both();
+    let admin = home.alice().await;
+    let theirs = home.bob_comes(&admin).await;
+    home.served.declares("Mail", "send", "sends a message");
+    let line = |number| by_three(asks(&theirs, number, "", tool("Mail", "send")));
+    let part = |number| Line {
+        chain: through([TEXTS, FILES]),
+        ..line(number)
+    };
+    let device = super::sessions::device_of(&home.lets_device_in(&bob()).await);
+    let there = home.unlocks(&device, &bob()).await.caller;
+    home.asked_and(&there, part(1), "allow_once").await;
+    home.asked_and(&there, line(2), "allow_always").await;
+    assert!(!home.asks_again(part(1)).await);
+    super::door::keeps_out(&home, &admin, &bob()).await;
+    let is_out = async || !home.acts(&there).await && !home.acts(&device).await;
+    assert!(is_out().await);
+    super::door::lets_back(&home, &admin, &bob()).await;
+    assert!(is_out().await, "nothing comes back by itself");
+    let back = super::sessions::device_of(&home.lets_device_in(&bob()).await);
+    assert!(home.acts(&back).await);
+    assert!(!home.acts(&there).await, "the session before is over");
+    assert!(home.asks_again(part(1)).await, "once is over");
+    asked_card(home.checks(part(3)).await);
+    assert!(is_allowed(&home.checks(line(4)).await), "for good");
 }
 
 /// What nobody answered is neither allowed nor denied, and the same is not asked

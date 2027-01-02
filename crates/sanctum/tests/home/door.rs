@@ -167,7 +167,7 @@ fn said((reason, words): (&str, &str)) -> (String, String) {
 /// The app shows no more of it than so much.
 fn said_to_an_invited((reason, words): (&str, &str)) -> (String, String) {
     let words = format!(
-        "{words} An invitation can't change that, and yours wasn't used. An administrator can allow you again under Settings → People."
+        "{words} An invitation can't change that, and yours wasn't used. An administrator can allow you again under Settings → Security."
     );
     assert!(words.chars().count() <= MAX_SAID_CHARS, "{words}");
     (reason.to_owned(), words)

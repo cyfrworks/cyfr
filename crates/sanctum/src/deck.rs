@@ -3430,7 +3430,7 @@ fn shown(
             elsewhere: _,
         } => {
             let decl = asked_about(&core.catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
-            // What it is done to is called what its &core.catalog file calls it.
+            // What it is done to is called what its operation's catalog file calls it.
             let named = |of: &Resource| {
                 let mut labels = decl.labels.iter();
                 labels

@@ -366,7 +366,7 @@ async fn whoever_is_followed_for_any_reason_is_asked_of_by_name() {
     let reasons = [
         "UPDATE sanctum_people SET paused = 1 WHERE person_id = :p".to_owned(),
         format!("INSERT INTO sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, opened_at, expires_at, ended) VALUES ('s', 's', :p, 'a', 'k', 'loopback', 1, {late}, 0)"),
-        "INSERT INTO sanctum_devices (device_kid, person_id, name, state, at) VALUES ('d', :p, 'n', 'admitted', 1)".to_owned(),
+        "INSERT INTO sanctum_devices (device_kid, device_key, person_id, name, signing_kid, state, at, here_at) VALUES ('d', 'k', :p, 'n', 'k', 'admitted', 1, 1)".to_owned(),
         "INSERT INTO sanctum_standings (standing_id, athanor_id, kind, state, security_rev, made_at) VALUES ('st', :a, 'feed', 'active', 1, 1)".to_owned(),
         "INSERT INTO sanctum_shares (share_id, athanor_id, entry_id, audience_kind, state, made_at) VALUES ('sh', :a, 'e', 'everyone', 'live', 1)".to_owned(),
         format!("INSERT INTO sanctum_door (door_id, kind, expires_at, by_person, at) VALUES ('i', 'invitation', {late}, :p, 1)"),
@@ -382,7 +382,7 @@ async fn whoever_is_followed_for_any_reason_is_asked_of_by_name() {
             .replace(":p", &format!("'{person}'"))
             .replace(":a", &format!("'{athanor}'"));
         arca::testkit::by_hand(&folder.0, &sql);
-        let account = format!("neighbour-{number}.dir.test");
+        let account = testing::neighbours_account(number);
         followed.push(account);
     }
     followed.pop();
