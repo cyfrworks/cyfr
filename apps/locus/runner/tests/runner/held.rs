@@ -41,9 +41,10 @@ const KEY_IN_BASE64: &str = "c2stbGl2ZS0wMTIzNDU2Nzg5YWJjZGVm";
 
 /// The system's allocator, which counts what each thread has of it, and how
 /// often the key was in what the thread gave back. Every block is blank as it is
-/// handed out: what another test gave back with the key in it comes to this one
-/// again, and is not written whole by everyone who has it. So a key that is in
-/// what is given back was put there by who had it.
+/// handed out. The texts that a test makes with the key in them are given back as
+/// they grow, and such a block goes to whoever asks next, a list with room to
+/// spare among them, which is not written whole. So a key that is in what is given
+/// back was put there by who had it last.
 struct Counting;
 
 thread_local! {
