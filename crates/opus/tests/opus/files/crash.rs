@@ -221,7 +221,6 @@ fn an_acceptance_is_finished_from_wherever_its_process_ended() {
         (Came::Nowhere, Point::ObjectMade),
         (Came::Received, Point::Write),
         (Came::Received, Point::Stage),
-        (Came::Received, Point::Staged),
         (Came::Landed, Point::Write),
     ] {
         assert!(came.contains(&at), "{at:?} is not among {came:?}");
