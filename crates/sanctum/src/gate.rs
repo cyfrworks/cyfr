@@ -105,6 +105,8 @@ impl From<PersonCaller> for Caller {
 pub struct Session {
     pub(crate) id: SessionId,
     pub(crate) going: Arc<Going>,
+    /// As its row has it (`SessionRow::at_latest`).
+    pub(crate) at_latest: Option<WallTime>,
 }
 
 /// How long one session, or one connection of a device, goes on: the same
@@ -153,7 +155,8 @@ impl Session {
     }
 
     /// When it ends by itself. One that a device unlocked goes on for as
-    /// long as the device is seen to stand, so this moves while it is held.
+    /// long as the device is seen to stand, and one on a computer that isn't its
+    /// person's while a page of it is open, so this moves while it is held.
     pub fn expires_at(&self) -> WallTime {
         self.going.expires_at()
     }

@@ -267,6 +267,9 @@ $defs:
     properties:
       # Where the browser reached this CYFR.
       address: { type: string, minLength: 1, maxLength: 300 }
+      # Of one on a computer that its person said isn't theirs: when it ends though
+      # a page of it is open. It ends a few minutes after its last page is closed.
+      at_latest: { $ref: "#/$defs/Time" }
       # The device that unlocked it.
       device: { $ref: "#/$defs/DeviceKey" }
       expires_at: { $ref: "#/$defs/Time" }

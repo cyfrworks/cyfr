@@ -55,6 +55,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
+/// For how long a browser keeps an ordinary sign-in, as its cookie says it: 14 days.
+pub const KEPT_FOR: &str = "; Max-Age=1209600";
+
 /// Where the test's home is reached, as its browser says it.
 pub const HOST: &str = "localhost:4000";
 pub const ORIGIN: &str = "http://localhost:4000";

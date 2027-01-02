@@ -183,6 +183,7 @@ pub fn signed_in(person: PersonId) -> (PersonCaller, Canceller) {
             revoked: going.revoked.or(&ended),
             ..going
         }),
+        at_latest: None,
     };
     let caller = PersonCaller {
         person,
@@ -1440,6 +1441,7 @@ pub async fn comes(sanctum: &Sanctum, person: PersonId) {
             device: None,
             opened_at: now,
             expires_at: now + 365 * 24 * 60 * 60 * 1_000,
+            at_latest: None,
             ended: false,
         })?;
         Ok::<_, Refusal>(())

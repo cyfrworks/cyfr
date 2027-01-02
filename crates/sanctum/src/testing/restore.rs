@@ -173,6 +173,7 @@ fn session(at: u8, person: PersonId, ended: bool) -> SessionRow {
         device: None,
         opened_at: 2,
         expires_at: 1 << 50,
+        at_latest: None,
         ended,
     }
 }

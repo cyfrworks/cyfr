@@ -77,8 +77,11 @@ dialog.secret { border: 2px solid var(--accent); }
 label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 8px 0; }
 /* What a field does stands under it, and close to it. */
 .told small { display: block; margin: -4px 0 12px; color: var(--ink-muted); font-size: 0.85rem; line-height: 1.4; }
-label.check { display: flex; align-items: baseline; gap: 8px; }
+/* What is ticked is a line that is pressed as a whole, its box in the middle of it. */
+label.check { display: flex; align-items: center; gap: 10px; min-height: var(--control-height); cursor: pointer; }
 input, select, textarea, button { box-sizing: border-box; min-height: var(--control-height); font: inherit; color: inherit; padding: 7px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-raised); }
+label.check input { flex: none; width: 1.15rem; height: 1.15rem; min-height: 0; margin: 0; accent-color: var(--action-bg); cursor: inherit; }
+label.check span { color: inherit; }
 input::placeholder, textarea::placeholder { color: var(--ink-muted); }
 input:disabled, textarea:disabled, select:disabled { border-color: var(--border-default); background: var(--surface-subtle); color: var(--ink-secondary); }
 input[aria-invalid="true"] { border-color: var(--status-bad); }
