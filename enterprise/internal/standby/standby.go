@@ -42,9 +42,6 @@ import (
 )
 
 const (
-	// looksEach is how often a node looks at each home that it stands by for or that
-	// has a standby, and for what other nodes ask of it.
-	looksEach = 5 * time.Second
 	// again is how long after a step failed it is tried once more, and longest the
 	// most that is: twice as long each time.
 	again   = time.Second
@@ -222,13 +219,13 @@ func still(config Config) *Standbys {
 	e := &Standbys{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}, yet: map[string]string{}, kept: map[string]bool{}}
 	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Standbys), Of: "standby", Log: e.Log}
 	if e.Looks == 0 {
-		e.Looks = looksEach
+		e.Looks = letters.Each
 	}
 	if e.Silent == 0 {
 		e.Silent = replica.SilentFor
 	}
 	if e.Answers == 0 {
-		e.Answers = answersWithin
+		e.Answers = letters.AnsweredWithin
 	}
 	if e.Now == nil {
 		e.Now = time.Now
