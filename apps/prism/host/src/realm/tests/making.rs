@@ -798,6 +798,15 @@ fn a_passkey_of_an_account_that_was_given_up_says_so() {
         json!({"failed": {"why": "no_such_account"}})
     );
     assert!(!new.app.homes.is_signed_in());
+    // They have another made from there, and are at that home by it.
+    new.app.did();
+    new.app
+        .submits(&json!({"page": "homes", "act": {"new": {}}}));
+    new.answers();
+    new.passkey = FakePasskey::new(3);
+    new.goes();
+    new.answers();
+    assert!(new.page()["confirms"].is_object(), "{}", new.page());
 }
 
 /// A computer that can keep no key signs nobody in, so no account is made there that its

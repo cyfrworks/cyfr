@@ -16,6 +16,7 @@ use serde::Serialize;
 use super::card::{AnsweredOn, Verdict};
 use super::form;
 use crate::outside::Wall;
+use crate::signin::Failure;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Private, Unfit, case, is_nothing, text};
@@ -241,6 +242,18 @@ pub struct Going {
     pub invited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
+}
+
+impl Going {
+    /// Whether their passkey is of no account that there is.
+    fn is_of_nobody(&self) -> bool {
+        let passkey = match &self.note {
+            Some(Note::Waits { passkey, .. }) => passkey.as_ref(),
+            _ => None,
+        };
+        let none = Failure::NoSuchAccount.name();
+        passkey.is_some_and(|it| matches!(it, Passkey::Failed { why } if *why == none))
+    }
 }
 
 /// What came through a browser to let this device in at a home, by the passkey of
@@ -950,6 +963,8 @@ impl Submit {
                         || homes.iter().any(HomeRow::is_pressed),
                     computer: computer.is_some(),
                     elsewhere: *elsewhere,
+                    makes: *elsewhere
+                        || *first && *passkey && adding.as_deref().is_some_and(Going::is_of_nobody),
                     going: adding.as_deref(),
                 };
                 Ok(Self::Homes(homes_act(act, homes, &offers)?))
@@ -1024,6 +1039,9 @@ struct Offers<'a> {
     computer: bool,
     /// They say where their passkey is.
     elsewhere: bool,
+    /// Whoever is not known here may have an account made: they say where their passkey
+    /// is, or the one that they used is of none.
+    makes: bool,
     /// The home that it goes to, which no row has before it is kept.
     going: Option<&'a Going>,
 }
@@ -1130,7 +1148,7 @@ fn homes_act(
             own(&[])?;
             HomesAct::Phone
         }
-        "new" if offers.elsewhere => {
+        "new" if offers.makes => {
             own(&[])?;
             HomesAct::New
         }
