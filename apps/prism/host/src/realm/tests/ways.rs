@@ -4,7 +4,6 @@
 //! What a person meets whose home is reached by several ways.
 
 use prima::device::wire::{FromHome, Ways};
-use prima::identity::sign_in::{Request, parse_fragment};
 use prima::link::PlainLink;
 
 use super::adding::{CAROL, account};
@@ -271,9 +270,9 @@ fn a_home_hears_of_its_ways_by_the_write_that_has_them_and_by_none_before() {
         let acts = told(&mut app, at_ms);
         assert_eq!(writes(&acts), 1);
     }
-    let after_the_first = app.homes.was_kept(true, now);
+    let after_the_first = app.homes.was_kept(Written::Done, now);
     assert_eq!(says(&mut app, after_the_first), None);
-    let after_the_second = app.homes.was_kept(true, now);
+    let after_the_second = app.homes.was_kept(Written::Done, now);
     let said = says(&mut app, after_the_second);
     assert_eq!(said, Some(second.to_string()));
 }
@@ -431,14 +430,9 @@ fn a_home_that_waits_is_named_by_the_way_that_is_signed_for() {
         (&going["home"], &going["origin"], &going["by_link"]),
         (&json!(ALICE), &json!(by_link.as_str()), &json!(true))
     );
-    app.submits(&json!({"page": "homes", "act": {"confirm": {"home": ALICE}}}));
-    let address = app.pages.pop().expect("a page is opened");
-    let (_, carried) = address.split_once('#').unwrap();
-    let request = Request::read(&parse_fragment(carried).unwrap()).unwrap();
+    let request = app.page_opened();
     assert_eq!(request.audience, by_link);
-    app.doors.get_mut(by_link.as_str()).unwrap().lets = Lets::In;
-    app.hangs_up("alice", Close::TryAgain);
-    app.pass(10_000);
+    app.alice_signs(&request);
     app.lists();
     assert!(app.row(ALICE).get("by_link").is_none());
     assert_eq!(app.row(ALICE)["home"], ALICE, "{}", app.shown["page"]);
@@ -666,13 +660,15 @@ fn a_home_that_waits_is_gone_to_again_by_the_same_way() {
     }
     app.lists();
     app.adds(ALICE);
+    app.went();
     for _ in 0..3 {
         app.hangs_up("alice", Close::TryAgain);
         app.pass(10_000);
+        assert!(app.went().is_empty(), "nobody has done anything for it");
+        app.adds(ALICE);
         assert!(app.row(ALICE)["note"].get("waits").is_some());
+        assert_eq!(app.went(), [ALICE]);
     }
-    let went = app.went();
-    assert!(went.iter().all(|it| it == ALICE), "{went:?}");
 }
 
 /// A row that waited under an address of its own goes once it is known whose it
@@ -684,9 +680,8 @@ fn a_row_that_waited_joins_the_one_that_is_here() {
     app.lists();
     app.adds(NEW);
     assert_eq!(app.keeps().len(), 3, "{:?}", app.keeps());
-    app.doors.get_mut(NEW).unwrap().lets = Lets::In;
-    app.hangs_up("new", Close::TryAgain);
-    app.pass(10_000);
+    let request = app.page_opened();
+    app.alice_signs(&request);
     assert_eq!(app.keeps().len(), 2, "{:?}", app.keeps());
     assert_eq!(app.homes.homes.len(), 2);
 }
@@ -727,9 +722,7 @@ fn a_window_follows_its_home_into_the_one_that_it_is() {
     assert_eq!(app.keeps().len(), 2);
     app.starts_again();
     assert_eq!(app.homes.shown(), Some(&origin("carol")));
-    app.carol().lets = Lets::In;
-    app.hangs_up("carol", Close::TryAgain);
-    app.pass(10_000);
+    app.lets_in(CAROL, &FakeLog::new(1));
     assert_eq!(app.keeps().len(), 1);
     assert_eq!(app.goes_on(), second);
     assert_eq!(app.kept.as_ref().unwrap().shown, Some(at(&second)));

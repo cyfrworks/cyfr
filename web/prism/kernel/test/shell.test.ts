@@ -482,8 +482,9 @@ test("a call answered with another card once its person signed waits for that on
   const shown = { card: NEXT, revision: 1, kind: "fresh_confirmation", state: "open", title: "Store this credential", facts: [], verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" };
   const entry = fixtureId("ent", 1);
   const of = { entry, revision: 2, name: "OpenAI", provider: "example", placement: "authorization: Bearer {}" };
-  const done: [string, Json, Json, string][] = [
-    ["vault.put", { ...of, kind: "api_key", disclosable: false, sealed: { kid: "k1", enc: "e".repeat(87), ciphertext: "c".repeat(22) } }, { stored: { entry, revision: 2 } }, "Stored"],
+  // What is said once it is done: nothing of a credential that was stored, which the page it was asked from shows.
+  const done: [string, Json, Json, string | undefined][] = [
+    ["vault.put", { ...of, kind: "api_key", disclosable: false, sealed: { kid: "k1", enc: "e".repeat(87), ciphertext: "c".repeat(22) } }, { stored: { entry, revision: 2 } }, undefined],
     ["vault.authorize", { ...of, destination: { scheme: "https", hosts: ["id.example"], port: 443, methods: ["GET"], paths: [] }, returns: "browser" }, { sign_in: { url: "https://id.example/authorize", expires_at: 1 } }, "Sign in at example"],
   ];
   for (const [op, args, ok, title] of done) for (const isShownFirst of [true, false]) {
@@ -542,7 +543,8 @@ test("back from the account's pages, only the tab that asked settles the card an
   assert.deepEqual([again.op, again.idem, again.confirmation], ["vault.put", "k1", CARD]);
   origin.home.say({ t: "ret", id: again.id, ok: { stored: { entry: "e", revision: 1 } } });
   await settle();
-  assert.equal(origin.form.querySelectorAll("h2")[0]?.textContent, "Stored");
+  // It is done, and has no page of its own: the page it was asked from shows it.
+  assert.equal(origin.form.querySelectorAll("h2")[0]?.textContent, undefined);
 
   // A tab handed the same return without the call: nothing is settled, and it says why.
   const other = new FakeStore();
@@ -1613,7 +1615,7 @@ test("another session's ready drops all that the last one showed, and shows what
 });
 
 test("the application opens no form over a card, and what the kernel says over one is put beneath it, its guard begun anew", async () => {
-  // Back from signing: the kernel says what was stored, and a card waits too.
+  // Back from signing: the kernel says what became of it, here that it was not done, and a card waits too.
   const store = new FakeStore();
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1", session_id: SESSION } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
@@ -1629,10 +1631,11 @@ test("the application opens no form over a card, and what the kernel says over o
   for (const op of ["system.settle", "vault.put"]) {
     await settle();
     assert.equal(calledBy(kernel.home).at(-1)?.op, op);
-    kernel.home.say({ t: "ret", id: calledBy(kernel.home).at(-1)?.id, ok: { stored: { entry: "e", revision: 1 } } });
+    const id = calledBy(kernel.home).at(-1)?.id;
+    kernel.home.say(op === "vault.put" ? { t: "ret", id, refusal: { class: "conflict", reason: "entry_taken", message: "That name is taken.", stage: "handler" } } : { t: "ret", id, ok: {} });
   }
   await settle();
-  assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent, kernel.system.shows], ["Stored", 2]);
+  assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent, kernel.system.shows], ["That wasn’t done", 2]);
   approve();
   kernel.clock.advance(399);
   approve();
@@ -1642,7 +1645,7 @@ test("the application opens no form over a card, and what the kernel says over o
   for (const [id, act] of ["secret_form", "pair_form", "share_form"].entries()) app.send({ t: "host", id, act });
   await settle();
   assert.deepEqual(app.replies().filter(({ refusal }) => refusal).map(({ id, refusal }) => [id, refusal.reason]), [[0, "card_open"], [1, "card_open"], [2, "card_open"]]);
-  assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent, kernel.form.shows], ["Stored", 1]);
+  assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent, kernel.form.shows], ["That wasn’t done", 1]);
   kernel.clock.advance(1);
   approve();
   assert.equal(verdicts(), 1);

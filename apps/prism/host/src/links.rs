@@ -11,13 +11,11 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use prima::Secret;
-use prima::identity::Identifier;
 use prima::identity::sign_in::{PasskeyAnswer, parse_fragment};
 use prima::net::is_this_computer;
 use prima::task::BoxFuture;
 
 use crate::outside::Draw;
-use crate::signin::Signed;
 
 /// The private-use scheme every package registers (RFC 8252 §7.1).
 pub const SCHEME: &str = crate::app::NAME;
@@ -304,16 +302,14 @@ impl GrantState {
 
 /// What a link says it brings back.
 pub enum Return {
-    /// What the account pages had a passkey sign, for one attempt.
-    Done {
-        attempt: AttemptId,
-        account: Identifier,
-        signed: Signed,
-    },
+    /// What a passkey signed on the account pages to say who is there, for the
+    /// attempt that is its challenge.
+    Done(Box<PasskeyAnswer>),
     /// What they had a passkey sign to let this device in at a home, which is
     /// found by its challenge.
     LetIn(Box<PasskeyAnswer>),
-    /// No passkey was used.
+    /// No passkey was used, for a sign-in or for what a home asked with this
+    /// attempt.
     None { attempt: AttemptId },
     /// A provider's code for one grant.
     Grant {
@@ -325,7 +321,7 @@ pub enum Return {
 impl std::fmt::Debug for Return {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Done { .. } => "a finished sign-in",
+            Self::Done(_) => "a finished sign-in",
             Self::LetIn(_) => "what lets a device in",
             Self::None { .. } => "a sign-in without a passkey",
             Self::Grant { .. } => "a provider's code",
@@ -342,22 +338,14 @@ impl Return {
         }
         let rest = link.strip_prefix(SCHEME)?.strip_prefix(":/")?;
         let (path, query) = rest.split_once('?')?;
+        let answer = || {
+            let [answer] = parameters(query, ["answer"])?;
+            let answer = PasskeyAnswer::read(&parse_fragment(&answer).ok()?).ok()?;
+            Some(Box::new(answer))
+        };
         match path {
-            "account/done" => {
-                let [attempt, signed] = parameters(query, ["attempt", "signed"])?;
-                let attempt = AttemptId::parse(&attempt)?;
-                let (account, signed) = Signed::read(&signed)?;
-                Some(Self::Done {
-                    attempt,
-                    account,
-                    signed,
-                })
-            }
-            "account/let-in" => {
-                let [answer] = parameters(query, ["answer"])?;
-                let answer = PasskeyAnswer::read(&parse_fragment(&answer).ok()?).ok()?;
-                Some(Self::LetIn(Box::new(answer)))
-            }
+            "account/done" => answer().map(Self::Done),
+            "account/let-in" => answer().map(Self::LetIn),
             "account/none" => {
                 let [attempt] = parameters(query, ["attempt"])?;
                 let attempt = AttemptId::parse(&attempt)?;
@@ -479,30 +467,23 @@ mod tests {
         }
     }
 
-    /// What the pages hand back for a new key, in the form a link carries it.
-    fn signed() -> (Identifier, String) {
-        let mut log = crate::testkit::FakeLog::new(1);
-        log.passkey();
-        let entry = log.signs(crate::keys::PublicKey([5; 32])).to_json();
-        let account = log.account();
-        let named = account.to_string().as_str().into();
-        let all = prima::json::object([("account", named), ("entry", entry)]);
-        (account, prima::identity::sign_in::fragment(&all))
+    /// What the pages hand back of a signature, in the form a link carries it.
+    fn signed() -> String {
+        let attempt = AttemptId::parse(ATTEMPT).unwrap();
+        let answer = crate::testkit::FakeLog::new(1).signs_in(&attempt);
+        prima::identity::sign_in::fragment(&answer.to_json())
     }
 
     #[test]
-    fn a_return_link_has_one_of_three_shapes() {
-        let (of, signed) = signed();
-        let done = format!("{SCHEME}:/account/done?attempt={ATTEMPT}&signed={signed}");
-        let Some(Return::Done {
-            attempt,
-            account,
-            signed: Signed::Entry(_),
-        }) = Return::parse(&done)
-        else {
+    fn a_return_link_has_one_of_four_shapes() {
+        let signed = signed();
+        let done = format!("{SCHEME}:/account/done?answer={signed}");
+        let Some(Return::Done(answer)) = Return::parse(&done) else {
             panic!("{done}");
         };
-        assert_eq!((attempt.encoded(), account), (ATTEMPT.to_owned(), of));
+        assert_eq!(prima::b64::encode_url(&answer.challenge), ATTEMPT);
+        let let_in = done.replace("done", "let-in");
+        assert!(matches!(Return::parse(&let_in), Some(Return::LetIn(it)) if it == answer));
         let none = format!("{SCHEME}:/account/none?attempt={ATTEMPT}");
         assert!(matches!(Return::parse(&none), Some(Return::None { .. })));
         let oauth = format!("{SCHEME}:/oauth?state=n.{ATTEMPT}&code=4%2F0Ab");
@@ -518,10 +499,10 @@ mod tests {
             done.replace(":/account", "://account"),
             done.replace(SCHEME, &SCHEME.to_uppercase()),
             format!("{done}&extra=1"),
-            format!("{done}&signed={signed}"),
-            done.replace("&signed=", "&entry="),
+            format!("{done}&answer={signed}"),
+            format!("{done}&attempt={ATTEMPT}"),
+            done.replace("?answer=", "?signed="),
             done.replace("done", "gone"),
-            done.replace(ATTEMPT, &ATTEMPT[1..]),
             done.replace(&signed, &signed[..signed.len() - 4]),
             done.replace(&signed, ""),
             format!("{none}#x"),

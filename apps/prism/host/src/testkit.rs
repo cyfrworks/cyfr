@@ -43,7 +43,9 @@ mod home;
 
 #[cfg(test)]
 pub(crate) use home::drawn;
-pub use home::{CERTIFICATE_MS, FakeHome, Lets, TOO_LATE, at_the_doors, door_of, peer};
+pub use home::{
+    CERTIFICATE_MS, FakeHome, Lets, NOT_INVITED, TOO_LATE, at_the_doors, door_of, peer,
+};
 
 /// Clocks that stand still until they are moved.
 pub struct FakeClock {
@@ -228,7 +230,7 @@ impl LockWatch for FakeLockWatch {
 }
 
 /// What a holder has: the device's own seed, and one that is pending.
-#[derive(Default)]
+#[derive(Debug, Default, Clone)]
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
@@ -242,7 +244,7 @@ struct Seeds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holds {
     Nothing,
-    /// A key no account is known to list, whether or not it has its own too.
+    /// One that was made for a sign-in, whether or not it has its own too.
     Pending,
     Own,
 }
@@ -303,6 +305,21 @@ impl FakeHolder {
         held(&self.seeds).is_shut = is_shut;
     }
 
+    /// Another that holds what this one does now, as a start of the program finds it.
+    pub fn as_it_is(&self) -> Self {
+        let other = Self::empty(self.watch.clone());
+        *held(&other.seeds) = held(&self.seeds).clone();
+        other.lock(self.is_locked());
+        other.is_away.store(self.is_away(), Ordering::Release);
+        other
+    }
+
+    /// The same in a word, by which two are told apart.
+    pub fn as_a_word(&self) -> String {
+        let (is_locked, is_away) = (&self.is_locked, &self.is_away);
+        format!("{:?} {is_locked:?} {is_away:?}", held(&self.seeds))
+    }
+
     /// How often its person was asked to open what keeps the keys.
     pub fn asked(&self) -> usize {
         self.asked.load(Ordering::Acquire)
@@ -317,6 +334,19 @@ impl FakeHolder {
     /// known all the same.
     pub fn goes_away(&self) {
         self.is_away.store(true, Ordering::Release);
+    }
+
+    pub fn is_away(&self) -> bool {
+        self.is_away.load(Ordering::Acquire)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.is_locked.load(Ordering::Acquire)
+    }
+
+    /// It answers again.
+    pub fn comes_back(&self) {
+        self.is_away.store(false, Ordering::Release);
     }
 
     fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {
@@ -436,8 +466,8 @@ impl Holder for FakeHolder {
     }
 }
 
-/// How an app stands whose device has `holder`'s key for an account that
-/// lists it, and whose person is signed in or is not.
+/// How an app stands whose device has `holder`'s key for an account, and whose
+/// person is signed in or is not.
 pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
     let log = FakeLog::new(1);
     let (seq, head) = log.head();
@@ -446,10 +476,12 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         handle: Some("alice".to_owned()),
         seq,
         head,
+        key: holder.key().kid(),
         signed_in,
-        taken: None,
     };
-    SignIn::new(holder.clone(), directory(), Some(account))
+    let mut sign_in = SignIn::new(holder.clone(), directory());
+    sign_in.belongs_to(Some(account));
+    sign_in
 }
 
 /// What there is to say of a home, as its person's list has it.
@@ -563,8 +595,8 @@ pub fn directory() -> Address {
     Address::parse("https://account.example").expect("an address")
 }
 
-/// An account's log, kept by its recovery key, and by a passkey once it has one
-/// (`passkey`).
+/// An account's log, kept by its recovery key. It lists one passkey from the
+/// beginning.
 pub struct FakeLog {
     recovery: SigningKey,
     passkey: p256::ecdsa::SigningKey,
@@ -588,26 +620,25 @@ impl FakeLog {
             directory,
             recovery: vec![public],
         });
+        log.lists(log.point(), CREDENTIAL);
         log
     }
 
+    fn lists(&mut self, point: [u8; 65], credential_id: [u8; 16]) {
+        let credential_id = credential_id.to_vec();
+        let key = Key {
+            point,
+            credential_id,
+        };
+        self.append(Change::AddKey { key, aaguid: None });
+    }
+
     fn append(&mut self, change: Change) {
-        self.append_at(1, change);
-    }
-
-    /// Every key of the account goes, by its recovery code, `at` that time.
-    pub fn replace(&mut self, at: u64) {
-        let recovery = vec![self.recovery.verifying_key().to_bytes()];
-        let keys = Vec::new();
-        self.append_at(at, Change::Recover { keys, recovery });
-    }
-
-    fn append_at(&mut self, at: u64, change: Change) {
         let kid = Digest::of(&self.recovery.verifying_key().to_bytes());
         let mut entry = Entry {
             prev: self.entries.last().map(Entry::hash),
             seq: self.entries.len() as u64,
-            at,
+            at: 1,
             signer: Signer::Recovery(kid),
             change,
             signature: None,
@@ -628,12 +659,15 @@ impl FakeLog {
         (last.seq, last.hash())
     }
 
-    pub fn add(&mut self, key: PublicKey) {
-        let key = Key::Device { public: key.0 };
-        self.append(Change::AddKey { key, aaguid: None });
+    /// It lists one more passkey, the `nth`, which nobody here has.
+    pub fn goes_on(&mut self, nth: u8) {
+        let other = p256::ecdsa::SigningKey::from_slice(&[nth; 32]).expect("a scalar");
+        self.lists(point_of(&other), [nth; 16]);
     }
 
-    pub fn remove(&mut self, kid: Digest) {
+    /// The passkey that signs here comes off.
+    pub fn loses_passkey(&mut self) {
+        let kid = Digest::of(&self.point());
         self.append(Change::RemoveKey { kid });
     }
 
@@ -642,17 +676,7 @@ impl FakeLog {
     }
 
     fn point(&self) -> [u8; 65] {
-        let point = self.passkey.verifying_key().to_sec1_point(false);
-        point.as_bytes().try_into().expect("an uncompressed point")
-    }
-
-    /// The account has a passkey from here on.
-    pub fn passkey(&mut self) {
-        let key = Key::Passkey {
-            point: self.point(),
-            credential_id: CREDENTIAL.to_vec(),
-        };
-        self.append(Change::AddKey { key, aaguid: None });
+        point_of(&self.passkey)
     }
 
     /// What the passkey answers `challenge` with, at the account's pages.
@@ -687,50 +711,29 @@ impl FakeLog {
         }
     }
 
-    /// The name of the passkey's key in the log.
-    pub fn passkey_kid(&self) -> Digest {
-        Digest::of(&self.point())
-    }
-
-    /// The entry that the pages have the passkey sign to list `key`. Nobody has
-    /// put it in the log yet (`takes`).
-    pub fn signs(&self, key: PublicKey) -> Entry {
-        let (seq, head) = self.head();
-        let mut entry = Entry {
-            prev: Some(head),
-            seq: seq + 1,
-            at: 1,
-            signer: Signer::Key(self.passkey_kid()),
-            change: Change::AddKey {
-                key: Key::Device { public: key.0 },
-                aaguid: None,
-            },
-            signature: None,
-        };
-        let asked = Digest::of(entry.signing_bytes().as_bytes());
-        entry.signature = Some(LogSignature::Passkey(self.asserts(&asked)));
-        entry
-    }
-
-    /// The directory takes `entry`, where it follows.
-    pub fn takes(&mut self, entry: Entry) {
-        assert_eq!(entry.prev, Some(self.head().1), "it follows");
-        self.entries.push(entry);
-    }
-
-    /// What the pages have the passkey sign on a computer whose key the log
-    /// lists: that it was used for `attempt`, whose offered key is `kid`.
-    pub fn proves(&self, attempt: &AttemptId, kid: &Digest) -> PasskeyAnswer {
-        let id = attempt.encoded();
-        let asked =
-            format!(r#"{{"attempt":"{id}","kid":"{kid}","protocol":"cyfr-native-sign-in/v2"}}"#);
+    fn answers(&self, challenge: [u8; 32], asked: &Digest) -> PasskeyAnswer {
         PasskeyAnswer {
-            challenge: prima::b64::decode_url(&id)
-                .and_then(|it| it.try_into().ok())
-                .expect("32 bytes"),
+            challenge,
             identifier: self.account(),
             credential_id: CREDENTIAL.to_vec(),
-            assertion: self.asserts(&Digest::of(asked.as_bytes())),
+            assertion: self.asserts(asked),
         }
     }
+
+    /// What the pages have the passkey sign for a sign-in by `attempt`.
+    pub fn signs_in(&self, attempt: &AttemptId) -> PasskeyAnswer {
+        let id = attempt.encoded();
+        let asked = format!(r#"{{"attempt":"{id}","protocol":"cyfr-native-sign-in/v3"}}"#);
+        self.answers(*attempt.bytes(), &Digest::of(asked.as_bytes()))
+    }
+
+    /// What they have it sign for `request`, to let a device in.
+    pub fn lets_in(&self, request: &Request) -> PasskeyAnswer {
+        self.answers(request.challenge, &request.digest())
+    }
+}
+
+fn point_of(passkey: &p256::ecdsa::SigningKey) -> [u8; 65] {
+    let point = passkey.verifying_key().to_sec1_point(false);
+    point.as_bytes().try_into().expect("an uncompressed point")
 }

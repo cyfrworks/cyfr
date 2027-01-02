@@ -193,15 +193,52 @@ impl Done {
     }
 }
 
+/// A service whose models an Aqua uses by a key, by the name the application
+/// and the host know it by (`host_bridge.json`). What a form fills in of it
+/// is the kernel's (`web/prism/shared/src/services.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Service {
+    Openai,
+    Openrouter,
+}
+
+impl Service {
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "openai" => Some(Self::Openai),
+            "openrouter" => Some(Self::Openrouter),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Openai => "openai",
+            Self::Openrouter => "openrouter",
+        }
+    }
+}
+
+/// What a secret is entered for, where that is not any new credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Of {
+    /// The credential it is entered for in the place of what it holds.
+    Entry(EntryId),
+    /// The service it is a key of.
+    Service(Service),
+}
+
 /// A form as it is presented.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Shown {
     pub form: Form,
     /// The host of the account service, whose keys and passkeys it names.
     pub accounts: String,
-    /// The credential a secret is entered for in the place of what it holds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub entry: Option<EntryId>,
+    /// What a secret is entered for.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub of: Option<Of>,
     /// What it says first: what became of something it had asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<Done>,

@@ -17,11 +17,12 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::by_link::{ByLink, Unled};
 use prism_host::catalog::Catalog;
 use prism_host::channel::{Known, STEP_MS};
-use prism_host::kept::Kept;
+use prism_host::kept::{Kept, Written};
 use prism_host::keys::PublicKey;
 use prism_host::links::GrantState;
 use prism_host::lock::DeviceState;
 use prism_host::outside::{Clock as _, SystemClock, SystemDraw};
+use prism_host::prima::device::came::LEAST;
 use prism_host::prima::device::whose::Question;
 use prism_host::prima::link::PlainLink;
 use prism_host::prima::op::IdempotencyKey;
@@ -435,7 +436,7 @@ impl Program for App {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
                 Act::Keep(kept) => {
                     *held(&self.kept) = *kept;
-                    acts.extend(homes.was_kept(true, now));
+                    acts.extend(homes.was_kept(Written::Done, now));
                 }
                 Act::CreateSystem { instance } => {
                     acts.extend(homes.system_listen(instance, now));
@@ -1058,6 +1059,28 @@ async fn whoever_answers_no_question_is_told_nothing_though_no_key_is_known() {
         let opened = Open::over(&way, Line::Device).await;
         assert_eq!(opened.err(), Some(Unmet::Another));
         assert_eq!(house.asked().len(), asked, "{body}");
+    }
+}
+
+/// A home of a release that this app speaks nothing with any more shows that as it says
+/// whose it is, at an address and by its link: it hears nothing of anybody.
+#[tokio::test]
+async fn an_older_home_is_told_apart_before_it_is_told_anything() {
+    for house in [
+        House::opens(key(), None).await,
+        House::behind_a_link(key()).await,
+    ] {
+        let gate = Gate::to(&house);
+        let way = match house.link {
+            Some(_) => through(&house, &gate),
+            None => house.way(),
+        };
+        held(&house.device).reads = LEAST - 1;
+        assert_eq!(directory_of(&way).await, Err(Unmet::TooOld));
+        let opened = Open::over(&way, Line::Device).await;
+        assert_eq!(opened.err(), Some(Unmet::TooOld));
+        assert!(house.asked().is_empty());
+        assert!(held(&house.device).texts.is_empty());
     }
 }
 
@@ -1971,8 +1994,7 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
         way: house.way(),
         directory: below,
     };
-    let mut log = FakeLog::new(1);
-    log.add(key());
+    let log = FakeLog::new(1);
     let (account, entries) = (log.account(), log.values());
     let page = |from: u64, entries: &[json::Value], next: Json| {
         let entries: Vec<Json> = entries

@@ -93,6 +93,7 @@ impl Service {
 
     /// Has the directory take `entry` as the next of `account`'s log, as it does
     /// the first.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the host makes no account yet"))]
     pub(crate) async fn appends(
         &self,
         account: &Identifier,

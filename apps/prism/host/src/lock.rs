@@ -64,7 +64,8 @@ pub struct Keys {
     holder: Arc<dyn Holder>,
     watch: Arc<dyn LockWatch>,
     watched: Result<(), WatchError>,
-    /// The key of the account that is signed in, and none while nobody is.
+    /// The key of the account that is signed in, or of whoever comes by a home first,
+    /// and none else.
     key: Option<PublicKey>,
 }
 
@@ -99,11 +100,13 @@ impl Keys {
         self.key
     }
 
-    /// Holds the key to how `sign_in` stands. A device that has a key, and
-    /// an account that lists it, sign nothing until that account's person
-    /// has confirmed it; and nothing else says that they have.
+    /// Holds the key to how `sign_in` stands. The key of an account signs nothing
+    /// until that account's person has said that they are there; and nothing else
+    /// says that they have. One that was made for whoever comes by a home first is
+    /// nobody's yet, and no home has let it in: it says hello there.
     pub fn follow(&mut self, sign_in: &SignIn) {
-        self.key = sign_in.known().filter(|_| sign_in.is_signed_in());
+        let signs = sign_in.is_signed_in() || sign_in.is_arriving();
+        self.key = sign_in.known().filter(|_| signs);
     }
 
     /// How the device stands at this moment. Of one that cannot be watched
@@ -132,7 +135,7 @@ impl Keys {
         self.key.ok_or(HolderError::SignedOut)
     }
 
-    /// Whether the device's key opens here, whoever is signed in. None while
+    /// Whether the device's key opens here, whoever's it is. None while
     /// nothing can tell.
     pub(crate) fn opens(&self) -> Option<bool> {
         if !self.is_unlocked() {
@@ -180,6 +183,7 @@ mod tests {
     use crate::{
         keys::{CardFace, Seed, SignInRequest, Standing},
         outside::{Draw, SystemDraw},
+        signin::Account,
         testkit::{confirm_signing, directory},
     };
     use prima::device::came::Came;
@@ -246,9 +250,9 @@ mod tests {
         );
     }
 
-    /// Rule 7: a key an account lists signs nobody in, and signs nothing.
+    /// Rule 7: a key signs nobody in by itself, and signs nothing until then.
     #[test]
-    fn a_listed_key_signs_nothing_until_its_person_is_signed_in() {
+    fn a_key_signs_nothing_until_its_person_is_signed_in() {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let (mut keys, holder) = keys(&watch);
         let proof = asked(&holder);
@@ -375,8 +379,13 @@ mod tests {
     fn nothing_of_a_seed_stays_in_memory() {
         let store = Arc::new(Turned((&SystemDraw as &dyn Draw).bytes()));
         let watch = Arc::new(FakeLockWatch::unlocked());
-        let account = following(&Arc::new(FakeHolder::new([3; 32], watch.clone())), true);
-        let sign_in = SignIn::new(store.clone(), directory(), account.account().cloned());
+        let of = following(&Arc::new(FakeHolder::new([3; 32], watch.clone())), true);
+        let of = of.account().cloned().map(|it| Account {
+            key: store.key().unwrap().kid(),
+            ..it
+        });
+        let mut sign_in = SignIn::new(store.clone(), directory());
+        sign_in.belongs_to(of);
         let mut keys = Keys::new(store.clone(), watch, Box::new(|_| ()));
         keys.follow(&sign_in);
 
@@ -404,7 +413,7 @@ mod tests {
         };
         assert_eq!(left_by(&store, confirms), 0, "to confirm a change");
 
-        let mut begins = SignIn::new(store.clone(), directory(), None);
+        let mut begins = SignIn::new(store.clone(), directory());
         let offers = || assert!(!begins.start(&SystemDraw, 1).is_empty());
         assert_eq!(left_by(&store, offers), 0, "to offer a key");
 
