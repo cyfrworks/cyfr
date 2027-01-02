@@ -2719,8 +2719,8 @@ func (s *server) sweep() {
 
 // helperEnviron is the environment of relay and retire processes.
 func helperEnviron() []string {
-	if v := os.Getenv("CYFR_LOG_FORMAT"); v != "" {
-		return []string{"CYFR_LOG_FORMAT=" + v}
+	if v := os.Getenv(logx.FormatEnv); v != "" {
+		return []string{logx.FormatEnv + "=" + v}
 	}
 	return []string{}
 }

@@ -147,11 +147,15 @@ services:
       net.ipv4.icmp_ratelimit: "0"
     tmpfs:
       - /run/cyfr-guard:mode=0755,size=1m
+    # It reads the format of its log there, and nothing else.
+    env_file:
+      - path: .env.locus
+        required: false
     # No role reaches CYFR, at its address on either network: what one has to
     # say goes over the stream CYFR dialled.
     environment:
       - CYFR_GUARD_CONTROL_PLANE=${CYFR_NET:-172.16.241}.130,${CYFR_NET:-172.16.241}.2
-      - CYFR_PRIVATE_EGRESS_TARGETS=${CYFR_PRIVATE_EGRESS_TARGETS:-locus}
+      - CYFR_PRIVATE_EGRESS_TARGETS=${CYFR_PRIVATE_EGRESS_TARGETS:-}
       - CYFR_GUARD_CONTROL=/run/cyfr-guard-control/guard.sock
     volumes:
       - guard-control:/run/cyfr-guard-control
