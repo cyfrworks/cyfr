@@ -2276,6 +2276,26 @@ plant_unit "vocabulary.sh refuses a path that is gone, in a file no other word o
 plant_unit "vocabulary.sh refuses a path that is gone, spelled in parts" \
   enterprise/internal/vocabulary_plant.go "var gone = filepath.Join(root, \"tests\", \"fix""tures\", \"access.json\")"
 
+# The folders of the program's own code, one that is added among them, in
+# one run: each plant is named.
+label="vocabulary.sh reads each crate, the hosted half and what the pages share"
+planted=(crates/cyfrd/src crates/emissary/src crates/vocabulary-plant/src enterprise/internal web/prism/shared/src)
+for folder in "${planted[@]}"; do
+  mkdir -p "$folder"
+  printf '// A %s runs here.\n' "cata""lyst" > "$folder/vocabulary_plant.ts"
+done
+printf 'var says = fmt.Sprintf("It was for “%%s”.", asked)\n' > enterprise/internal/vocabulary_plant.go
+printf 'export const says = "It waits for your approval";\n' > web/prism/shared/src/vocabulary-plant.ts
+git add -N crates enterprise web/prism/shared/src
+run scripts/ci/vocabulary.sh
+missed=""
+for said in "${planted[@]/%//vocabulary_plant.ts:1:}" enterprise/internal/vocabulary_plant.go:1: "web/prism/shared/src/vocabulary-plant.ts:1 says approval"; do
+  grep -qF "$said" "$scratch/out" || missed="$missed $said"
+done
+if [ "$code" -eq 1 ] && [ -z "$missed" ]; then pass "$label"; else fail "$label"; echo "  missed:$missed"; fi
+git reset -q
+git clean -fdq
+
 # A seed root nobody named is refused however many files it holds: a list
 # as long as this one outlives a reader that stops at its first line.
 # A value between marks that were typed by hand.
