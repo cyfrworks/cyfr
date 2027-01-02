@@ -265,9 +265,11 @@ impl Homes {
     // ----- Somebody whom this computer does not know.
 
     /// Whether this computer knows nobody: it has no account, and no home of
-    /// anybody's. Whoever is here may give a home before they say who they are.
+    /// anybody's, which what can't be read does not say. Whoever is here may give a home
+    /// before they say who they are.
     pub(super) fn may_come_first(&self) -> bool {
-        self.sign_in.account().is_none() && !self.kept.has_others() && self.keys.fault().is_none()
+        let has_none = self.sign_in.account().is_none() && !self.kept.has_others();
+        has_none && !self.owes.is_unread() && self.keys.fault().is_none()
     }
 
     /// The page that asks for a home is there in the place of the sign-in's.

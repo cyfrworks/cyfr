@@ -812,6 +812,15 @@ fn nothing_is_taken_away_where_what_is_kept_cannot_be_read() {
         app.did();
         presses(&mut app, "start");
         assert_eq!(app.did(), ["say \"still_unread\""]);
+        // Nobody comes by a home there, and nothing that changes is written over it.
+        assert!(!app.homes.may_come_first());
+        let mut acts = Vec::new();
+        app.homes
+            .keeps(|kept| kept.hushed = !kept.hushed, &mut acts);
+        app.done(acts);
+        let again = app.now().steady + AGAIN_MS;
+        app.pass(AGAIN_MS / 2);
+        assert_eq!(app.homes.due(app.now()), Some(again));
         app.pass(5 * AGAIN_MS);
         assert_eq!(app.did(), [""; 0]);
         assert_eq!(app.shown["page"], said);
@@ -825,6 +834,24 @@ fn nothing_is_taken_away_where_what_is_kept_cannot_be_read() {
         assert_eq!(app.keeps(), [("alice".to_owned(), true)]);
         assert_eq!(app.holder.key(), key);
     }
+}
+
+/// What is found while that everything goes is being written over it changes nothing:
+/// the page stands, as for every removal.
+#[test]
+fn what_is_found_as_everything_goes_is_not_gone_by() {
+    let mut app = kept();
+    app.is_unread = true;
+    app.starts_again();
+    app.holds_writes = true;
+    presses(&mut app, "remove");
+    let page = app.shown["showing"].clone();
+    app.pass(AGAIN_MS);
+    assert!(!app.homes.is_signed_in());
+    assert_eq!(app.shown["showing"], page);
+    app.holds_writes = false;
+    app.hears_of_writes();
+    assert_eq!(app.shown["page"], first_page("removed"));
 }
 
 /// The link that the process was started with waits with it: what they signed in their

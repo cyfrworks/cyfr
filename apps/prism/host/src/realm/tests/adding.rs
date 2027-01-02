@@ -1208,6 +1208,17 @@ fn a_key_store_that_is_late_signs_nobody_out() {
         assert!(!app.did().contains(&"open".to_owned()), "no browser");
         assert!(!app.homes.surface.is_open());
     }
+    // Another that comes in its place meanwhile is not taken for it.
+    let (mut app, _) = moved();
+    app.starts_again();
+    let other = Attempt {
+        id: AttemptId::draw(&FakeDraw::default()),
+        expires_at: 1,
+    };
+    app.holder.create_pending(&other).unwrap();
+    app.holder.adopt().unwrap();
+    app.tries_the_key();
+    assert_eq!(app.shown["page"]["why"], "key_unopened");
     // One that fails while the app runs signs nobody out either.
     let (mut app, _) = moved();
     app.holder.shuts(false);
