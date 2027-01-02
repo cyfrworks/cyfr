@@ -700,7 +700,8 @@ async fn a_card_holds_for_whom_it_names_and_for_nobody_else() {
     for person in [her, him] {
         testing::comes(&home.sanctum, person).await;
     }
-    home.directory.names("neighbour-1001.dir.test", "first");
+    home.directory
+        .names(&testing::neighbours_account(1001), "first");
     testing::reads_names(&home.sanctum).await;
     home.clock.advance_ms(DAY_MS - 1_000);
     let me = home.alice().await;
@@ -709,8 +710,10 @@ async fn a_card_holds_for_whom_it_names_and_for_nobody_else() {
     home.shows(&me, card, &["@first"]).await;
     answer(home.signs(&me, &alice(), card).await);
     // The name goes to somebody else within the day.
-    home.directory.names("neighbour-1001.dir.test", "second");
-    home.directory.names("neighbour-1002.dir.test", "first");
+    home.directory
+        .names(&testing::neighbours_account(1001), "second");
+    home.directory
+        .names(&testing::neighbours_account(1002), "first");
     home.clock.advance_ms(1_001);
     testing::reads_names(&home.sanctum).await;
     let anew = asked(home.share_call(&me, with(card, args)).await);
@@ -769,7 +772,8 @@ async fn a_card_holds_for_everybody_in_a_group_named_or_not() {
     for person in [one, two] {
         testing::comes(&home.sanctum, person).await;
     }
-    home.directory.names("neighbour-3001.dir.test", "sam");
+    home.directory
+        .names(&testing::neighbours_account(3001), "sam");
     testing::reads_names(&home.sanctum).await;
     home.clock.advance_ms(DAY_MS - 1_000);
     let me = home.alice().await;
@@ -781,8 +785,10 @@ async fn a_card_holds_for_everybody_in_a_group_named_or_not() {
     let peer = testing::by_device(one);
     answer(home.adds(&peer, thread, two).await);
     answer(home.removes(&peer, thread, one).await);
-    home.directory.names("neighbour-3001.dir.test", "old");
-    home.directory.names("neighbour-3002.dir.test", "sam");
+    home.directory
+        .names(&testing::neighbours_account(3001), "old");
+    home.directory
+        .names(&testing::neighbours_account(3002), "sam");
     home.clock.advance_ms(1_001);
     testing::reads_names(&home.sanctum).await;
     let anew = asked(home.share_call(&me, with(card, args)).await);
