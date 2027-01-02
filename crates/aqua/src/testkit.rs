@@ -67,6 +67,8 @@ pub const TILES_READ_BEFORE: &str = "card.list";
 /// puts in a thread was called a tile.
 pub const BEFORE_TILES: &str = "
     PRAGMA ignore_check_constraints = ON;
+    UPDATE aqua_turns SET state = replace(state, ',\"beside\":',
+        ',\"thread_kind\":\"workspace\",\"beside\":');
     DROP INDEX aqua_crew_is_aqua;
     ALTER TABLE aqua_crew DROP COLUMN is_aqua;
     DROP INDEX aqua_turns_answered;

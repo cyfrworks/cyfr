@@ -26,8 +26,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, NO_KEY, Picture, Place, Sight, StopReason, ToolCall,
-    ToolOutcome, TurnEvent, heard,
+    BrainEnd, BrainRequest, CallId, NO_KEY, Picture, Place, Sight, ToolCall, ToolOutcome,
+    TurnEvent, heard,
 };
 use arca::{AthanorRead, AthanorTx, Blobs, Lane, ScopedRead, Store, WallTime, WriteTx};
 use canvas::Canvas;
@@ -272,7 +272,7 @@ impl Engine {
             let why = match self.goes(turn, &stops, mind).await {
                 Ok(_) if token.is_cancelled() => return Err(Exit::Done),
                 Ok(_) if revoked.is_cancelled() => {
-                    break TurnEvent::Stop(StopReason::StandingEnded);
+                    break TurnEvent::Stop;
                 }
                 Ok(Left::Over) => return Err(Exit::Done),
                 Ok(Left::Idle) => return Ok(()),
@@ -284,7 +284,7 @@ impl Engine {
             match why.class {
                 // Whoever has the home now ends what this one left.
                 Class::NotOwner => return Err(Exit::Done),
-                Class::Unauthenticated => break TurnEvent::Stop(StopReason::StandingEnded),
+                Class::Unauthenticated => break TurnEvent::Stop,
                 _ if !may_pass(&why) => break TurnEvent::Failed(why),
                 _ => {}
             }
