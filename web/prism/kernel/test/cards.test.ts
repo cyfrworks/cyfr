@@ -179,12 +179,12 @@ test("a card to write a file shows what is written as the letters it has, all of
   assert.match(dialog.textContent, /What is written is a picture of 640 by 480 pixels\. It isn't shown here\./);
 });
 
-test("news says when it came by its reader's own clock, as it says until when it can be answered", () => {
+test("news says when it came by its reader's own clock, and not until when it can be answered, since it asks nothing", () => {
   const { layer, dialog } = layered();
   const asked_at = Date.UTC(2027, 0, 1, 8, 51, 53);
-  layer.take({ ...checklist, asked_at });
+  layer.take({ ...checklist, asked_at, deadline: Date.now() + 30 * 86_400_000 });
   assert.deepEqual(dialog.querySelectorAll("dl")[0]?.elements.slice(-2).map((made) => made.textContent), ["At", new Date(asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })]);
-  assert.doesNotMatch(dialog.textContent, /UTC/);
+  assert.doesNotMatch(dialog.textContent, /UTC|answered/);
 });
 
 test("the key that removes a device says which, by a name that is one name there whatever it is, and no longer than a key", () => {

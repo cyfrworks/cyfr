@@ -1179,7 +1179,8 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
 /// Whether the detail `name` of `preview` says how something is done and never
 /// what: the digest of what a credential is bound to, in which header of a request
 /// it stands, and that it goes over https at the usual port. What is otherwise than
-/// it was until now stands beside that.
+/// it was until now stands beside that. So is the whole key of a device whose code
+/// the card shows.
 fn is_aside(preview: &Preview, name: &str) -> bool {
     let said = |name: &str| match preview.details.get(name) {
         Some(Detail::Text(text)) => Some(&**text),
@@ -1188,6 +1189,7 @@ fn is_aside(preview: &Preview, name: &str) -> bool {
     let changes = |was: &str| preview.details.contains_key(was);
     match name {
         BINDING => true,
+        "device" => preview.details.contains_key(devices::CODE),
         "placement" => {
             let place = said(name).and_then(|it| Placement::parse(it).ok());
             place.is_some_and(|it| it.is_header()) && !changes("was_placement")

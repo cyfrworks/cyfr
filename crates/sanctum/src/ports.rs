@@ -330,5 +330,5 @@ pub enum Logged {
 pub const ACCOUNT_UNKNOWN: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("account_unknown"),
-    "The account service doesn't know that account.",
+    "That account doesn't exist. Try another passkey, or get your @name.",
 );

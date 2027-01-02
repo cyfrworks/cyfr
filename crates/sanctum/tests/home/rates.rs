@@ -438,7 +438,7 @@ async fn so_many_answers_are_handed_over_from_one_place_in_a_minute() {
     let not_believed = not_so(
         Class::Unauthenticated,
         "signature_refused",
-        "That didn't sign you in. Try again.",
+        "That didn't sign you in. Try again. If your passkey was removed, use another one.",
     );
     let hands = async |client| people(client).sign_in(forged()).await.map(drop);
     // The first is what was asked for, and every other is no answer.

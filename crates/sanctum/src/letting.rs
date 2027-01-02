@@ -24,7 +24,7 @@ use prima::{Actor, CardId, Class, PersonId, Reason, Refusal};
 
 use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
-use crate::devices::{Devices, LetIn, NOT_LET_IN, Waits, certify, connected};
+use crate::devices::{self, Devices, LetIn, NOT_LET_IN, Waits, certify, connected};
 use crate::entropy;
 use crate::link;
 use crate::people::{ASKED_ANEW, Arrival};
@@ -205,13 +205,13 @@ fn tells(
         untrusted,
         kind: FactKind::Plain,
     };
+    let (label, called) = match &device.calls_itself {
+        Some(now) => (devices::NOW_CALLED, now),
+        None => ("Name", &device.name),
+    };
     let facts = vec![
         fact("Code", shown_code(&device.kid), false),
-        fact(
-            "Calls itself",
-            device.calls_itself.as_ref().unwrap_or(&device.name).clone(),
-            true,
-        ),
+        fact(label, called.clone(), true),
         fact(
             "If it wasn't you",
             "Remove the device here, and remove the passkey that was used from your account."
