@@ -31,7 +31,7 @@ const [alice] = homes;
 const card = exchanges[0].steps[0].card;
 const steps = exchanges.flatMap(({ steps }) => steps);
 /** One that is signed, and what the host says of it once nobody answered the system. */
-const signed = { ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] };
+const signed = () => ({ ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] });
 const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer from you, so nothing was signed. Press Sign to be asked again.", stage: "surface" };
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
 /** The size of the app's window for it (`apps/prism/shell/src/windows.rs`). */
@@ -580,7 +580,7 @@ async function run(keep, pictures) {
   step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
 
   // The person signs, the computer asks for their password, and its window goes while they type it.
-  await says({ t: "card", showing: { token: "signs", seq: 5, home: alice }, card: signed, own: true, filled: true });
+  await says({ t: "card", showing: { token: "signs", seq: 5, home: alice }, card: signed(), own: true, filled: true });
   await arms("signs");
   await press("Sign");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "sign", token: "signs" }]);
@@ -589,7 +589,7 @@ async function run(keep, pictures) {
   const signing = (await asked()).length;
   await page.type("love");
   await says({ t: "close", token: "signs", why: "replaced" });
-  await says({ t: "card", showing: { token: "unsigned", seq: 5, home: alice }, card: signed, own: true, filled: true });
+  await says({ t: "card", showing: { token: "unsigned", seq: 5, home: alice }, card: signed(), own: true, filled: true });
   await says({ t: "say", token: "unsigned", refusal: UNANSWERED });
   const arming = arms("unsigned");
   for (let nth = 0; nth < 3; nth++) await page.type("lace\n");
