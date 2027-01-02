@@ -51,6 +51,13 @@ pub(crate) const INCOMPLETE: Refusal = no(
     "node_incomplete",
     "This is missing something that this kind of item needs.",
 );
+/// A row without cells is drawn empty, and whoever wrote it believes that it is
+/// filled: a program may leave out what it was given under another name.
+pub(crate) const ROW: Refusal = no(
+    "row_without_cells",
+    "A row of a table needs \"cells\": one text for each column, in the columns' order, such as \
+     {\"key\": \"tea\", \"cells\": [\"Tea\", \"18\"]}.",
+);
 pub(crate) const INCONSISTENT: Refusal = no(
     "node_inconsistent",
     "These settings of the item don't go together.",

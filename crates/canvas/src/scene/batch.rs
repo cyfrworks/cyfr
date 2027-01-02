@@ -430,6 +430,15 @@ impl Draft {
     /// Writes the members `given` gives, and leaves the others as they are.
     fn merges(&mut self, id: &NodeId, what: &str, given: Json) -> Step<()> {
         let there = self.doc.get(id).and_then(|node| node.value(what)).cloned();
+        // What is said of a row that is not there is of one that somebody took
+        // out, unless it has cells of its own. Of a table that the batch adds
+        // itself its writer knows better.
+        if there.is_none() && kinds::list_of(what) == "rows" && given.get("cells").is_none() {
+            return Err(match self.is_own(id) {
+                true => no::ROW.into(),
+                false => Stop::News(self.is_none(id, what)),
+            });
+        }
         let whole = match (there, given) {
             (Some(Json::Object(mut there)), Json::Object(given)) => {
                 there.extend(given);

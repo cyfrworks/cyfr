@@ -20,7 +20,7 @@ fn group(node: &str) -> Json {
 fn a_batch_undone_gives_back_what_was_there_and_undone_again_what_it_did() {
     let mut board = Board::default();
     let table = json!({ "add": { "node": "t", "is": { "table": { "columns": [{ "key": "c" }],
-        "rows": [{ "key": "r1", "about": { "node": "n" } }, { "key": "r2" }, { "key": "r3" }] } } } });
+        "rows": [{ "key": "r1", "cells": [], "about": { "node": "n" } }, { "key": "r2", "cells": [] }, { "key": "r3", "cells": [] }] } } } });
     board
         .hand(json!([
             group("g"),
@@ -819,7 +819,7 @@ fn what_was_only_there_within_a_batch_never_comes_back() {
     let mut board = Board::default();
     let links = |about: &str| json!({ "set": { "node": "t", "to": { "table": { "rows": [{ "key": "r", "about": { "node": about } }] } } } });
     let table = json!({ "add": { "node": "t", "is": { "table": {
-        "columns": [{ "key": "c" }], "rows": [{ "key": "r", "about": { "node": "a" } }] } } } });
+        "columns": [{ "key": "c" }], "rows": [{ "key": "r", "cells": [], "about": { "node": "a" } }] } } } });
     board
         .hand(json!([note("a"), note("b"), note("c"), table]))
         .applied();
@@ -858,7 +858,7 @@ fn what_was_only_there_within_a_batch_never_comes_back() {
 fn what_came_back_since_keeps_what_it_is_tied_to() {
     let mut board = Board::default();
     let table = json!({ "add": { "node": "t", "is": { "table": {
-        "columns": [{ "key": "c" }], "rows": [{ "key": "r", "about": { "node": "a" } }] } } } });
+        "columns": [{ "key": "c" }], "rows": [{ "key": "r", "cells": [], "about": { "node": "a" } }] } } } });
     board.hand(json!([note("a"), table])).applied();
     board.hand(json!([{ "remove": "t" }])).applied();
     board.hand(json!([{ "remove": "a" }])).applied();
@@ -1038,7 +1038,8 @@ fn a_node_that_cannot_go_back_keeps_what_the_batch_tied_it_to() {
     let sets =
         |node: &str, kind: &str, is: Json| json!({ "set": { "node": node, "to": { kind: is } } });
     let about = |node: &str| json!({ "about": { "node": node }, "text": "This" });
-    let row = |node: &str| json!({ "rows": [{ "key": "r", "about": { "node": node } }] });
+    let row =
+        |node: &str| json!({ "rows": [{ "key": "r", "cells": [], "about": { "node": node } }] });
     let table = |node: &str| {
         let mut is = row(node);
         is["columns"] = json!([{ "key": "c" }]);
@@ -1113,7 +1114,7 @@ fn a_node_that_cannot_go_back_keeps_what_the_batch_tied_it_to() {
 #[test]
 fn what_stays_keeps_what_is_inside_what_the_same_batch_added() {
     let table = json!({ "add": { "node": "t", "is": { "table": {
-        "columns": [{ "key": "c" }], "rows": [{ "key": "r", "about": { "node": "target" } }] } } } });
+        "columns": [{ "key": "c" }], "rows": [{ "key": "r", "cells": [], "about": { "node": "target" } }] } } } });
     let mut board = Board::default();
     board
         .hand(json!([
@@ -1212,7 +1213,7 @@ fn a_lock_of_the_batch_itself_keeps_nothing_it_added() {
 /// together again.
 #[test]
 fn what_a_batch_put_together_is_taken_apart_in_whatever_order() {
-    let about = |node: &str| json!([{ "key": "r", "about": { "node": node } }]);
+    let about = |node: &str| json!([{ "key": "r", "cells": [], "about": { "node": node } }]);
     let mut board = Board::default();
     let first = json!([
         group("g"),
