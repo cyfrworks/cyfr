@@ -85,7 +85,7 @@ func (c *client) read(build func(id string) []byte, result any) (*refusal, error
 // own, so a start of many steps, a long thread read back page by page among
 // them, goes on for as long as Codex goes on answering. A var, so a test can
 // shorten it.
-var answerWait = 150 * time.Second
+var answerWait = brainwire.AnswerWait
 
 // answer writes the request `build` makes, reads to its answer and writes
 // the lines `then` that follow one, all within answerWait. A write that fails

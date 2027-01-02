@@ -34,13 +34,12 @@ const (
 	stopError     = "error"
 )
 
-// answerWait bounds Claude Code's answer to a start, CYFR's tools reaching
-// it included: a session opens within a second (measured), and a program's first
-// start may fetch what it needs.
+// answerWait bounds Claude Code's answer to a start, CYFR's tools reaching it
+// included.
 // askedWait bounds the end of a turn stopped for a question. Vars, so a test
 // can shorten them.
 var (
-	answerWait = 150 * time.Second
+	answerWait = brainwire.AnswerWait
 	askedWait  = 3 * time.Second
 )
 
@@ -154,20 +153,18 @@ func askedEnd() error {
 }
 
 func (d *driver) Command(t string, members map[string]json.RawMessage) error {
-	str := func(name string) string { return brainwire.Str(members, name) }
+	id := brainwire.Str(members, "id")
 	switch t {
 	case "start":
-		return d.start(members, str)
+		return d.start(brainwire.ReadStart(members))
 	case "work":
-		return d.work(str("id"))
+		return d.work(id)
 	case "post":
-		return d.post(str("id"), str("work"), members)
+		return d.post(brainwire.ReadPost(members))
 	case "answer":
-		var isError bool
-		_ = json.Unmarshal(members["is_error"], &isError)
-		return d.answer(str("id"), str("ask"), str("content"), isError)
+		return d.answer(brainwire.ReadAnswer(members))
 	case "models":
-		return d.models(str("id"))
+		return d.models(id)
 	case "reply":
 		return d.reply(brainwire.ReadReply(members))
 	}
@@ -188,7 +185,7 @@ func (d *driver) claude() (string, error) {
 	return filepath.Abs(path)
 }
 
-func (d *driver) start(members map[string]json.RawMessage, str func(string) string) error {
+func (d *driver) start(asked brainwire.Start) error {
 	// A bridge that said a session is gone ends by itself; a start after its
 	// `gone` waits for that end.
 	if d.h != nil && d.h.Expected {
@@ -197,13 +194,8 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	if d.h != nil {
 		return brainwire.Fail(2, brainwire.WhyBroken, "a start while a session runs")
 	}
-	var config brainwire.Config
-	var pending []string
-	d.tools = nil
-	_ = json.Unmarshal(members["tools"], &d.tools)
-	_ = json.Unmarshal(members["config"], &config)
-	_ = json.Unmarshal(members["pending"], &pending)
-	access, listed := brainwire.Choose(accessChoices, config.Access)
+	d.tools = asked.Tools
+	access, listed := brainwire.Choose(accessChoices, asked.Config.Access)
 	if !listed {
 		return brainwire.Fail(2, brainwire.WhyUnfit, "the start names an access CYFR does not run Claude Code with")
 	}
@@ -216,13 +208,13 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 			return brainwire.Fail(1, brainwire.WhyUnrunnable, "CYFR's tool socket could not be bound: "+err.Error())
 		}
 	}
-	s := &starting{session: str("session"), pending: pending}
+	s := &starting{session: asked.Session, pending: asked.Pending}
 	s.resume = s.session != ""
 	if !s.resume {
 		s.session = brainwire.NewUUID()
 	}
-	uuids := make([]string, len(pending))
-	for i, id := range pending {
+	uuids := make([]string, len(asked.Pending))
+	for i, id := range asked.Pending {
 		uuids[i] = brainwire.PostUUID(id)
 	}
 	packs := brainwire.Packs()
@@ -236,8 +228,8 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	d.h, d.starting, d.due = h, s, time.Now().Add(answerWait)
 	d.spent = ledger{known: !s.resume}
 	return d.writeStart(job(map[string]any{
-		"op": "start", "claude": claude, "session": s.session, "resume": s.resume, "model": config.Model, "effort": config.Effort,
-		"mode": access.Native, "system": str("system"), "packs": packs, "pending": uuids,
+		"op": "start", "claude": claude, "session": s.session, "resume": s.resume, "model": asked.Config.Model, "effort": asked.Config.Effort,
+		"mode": access.Native, "system": asked.System, "packs": packs, "pending": uuids,
 	}))
 }
 
@@ -261,36 +253,34 @@ func (d *driver) work(id string) error {
 	return d.c.Accept(id)
 }
 
-func (d *driver) post(id, work string, members map[string]json.RawMessage) error {
+func (d *driver) post(p brainwire.Post) error {
+	id := p.ID
 	if !d.running() {
 		return d.c.Refuse(id, "No session runs: a post follows a start.")
 	}
-	if work != d.c.Work() {
+	if p.Work != d.c.Work() {
 		return d.c.Refuse(id, "This post is of a work the session was not given.")
 	}
-	var content, context []brainwire.Block
-	_ = json.Unmarshal(members["content"], &content)
-	_ = json.Unmarshal(members["context"], &context)
 	uuid := brainwire.PostUUID(id)
 	d.posts[uuid] = id
 	d.turning = true
-	if err := d.h.Write(job(map[string]any{"op": "post", "uuid": uuid, "content": append(apiBlocks(context), apiBlocks(content)...)})); err != nil {
+	if err := d.h.Write(job(map[string]any{"op": "post", "uuid": uuid, "content": apiBlocks(p.Blocks)})); err != nil {
 		return err
 	}
 	return d.c.Accept(id)
 }
 
-func (d *driver) answer(id, ask, content string, isError bool) error {
+func (d *driver) answer(a brainwire.Answer) error {
 	if d.sock != nil {
-		held, written := d.sock.Answer(ask, bounded(content), isError)
+		held, written := d.sock.Answer(a.Ask, bounded(a.Content), a.IsError)
 		switch {
 		case written:
-			return d.c.Accept(id)
+			return d.c.Accept(a.ID)
 		case held:
-			return d.c.Refuse(id, "Claude Code no longer waits for this call.")
+			return d.c.Refuse(a.ID, "Claude Code no longer waits for this call.")
 		}
 	}
-	return d.c.Refuse(id, "Claude Code holds no call of that id.")
+	return d.c.Refuse(a.ID, "Claude Code holds no call of that id.")
 }
 
 // models answers with the running session's listing, or a query's of its own

@@ -85,6 +85,9 @@ const (
 	// update_wait_ms), the ten minutes a vendor's download of a few
 	// hundred megabytes is given.
 	UpdateWait = 10 * time.Minute
+	// AnswerWait bounds each answer of a program's start: a first start may
+	// fetch what it needs.
+	AnswerWait = 150 * time.Second
 	// ModelsWait bounds a program's listing of its models, from its start
 	// (the vector's models_wait_ms): a person waits on it at a page.
 	ModelsWait = 15 * time.Second

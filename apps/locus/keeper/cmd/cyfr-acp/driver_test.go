@@ -369,7 +369,7 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 	given := sessionGiven(s, "stp_params")
 	opened := given["session"].(map[string]any)
 	name := named(opened)
-	server := []any{map[string]any{"name": name, "command": defaultStub, "args": []any{"--socket", s.d.socketName}, "env": []any{}}}
+	server := []any{map[string]any{"name": name, "command": brainwire.StubPath, "args": []any{"--socket", s.d.socketName}, "env": []any{}}}
 	cwd, _ := os.Getwd()
 	if !reflect.DeepEqual(opened["mcpServers"], server) || opened["cwd"] != cwd || opened["_meta"] != nil || opened["systemPrompt"] != nil {
 		t.Fatalf("session/new names CYFR's server alone and the working folder, and no private member: %v", opened)

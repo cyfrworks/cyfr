@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
@@ -1042,7 +1043,7 @@ func serverGiven(params map[string]any) (name, socket, why string) {
 		args, _ := server["args"].([]any)
 		omitted, _ := json.Marshal(server["omit_tools_from"])
 		wait, _ := server["tool_timeout_sec"].(float64)
-		if len(servers) != 1 || server["command"] != defaultStub || len(args) != 2 || args[0] != "--socket" || server["required"] != true ||
+		if len(servers) != 1 || server["command"] != brainwire.StubPath || len(args) != 2 || args[0] != "--socket" || server["required"] != true ||
 			server["supports_parallel_tool_calls"] != true || string(omitted) != `["deferred"]` || wait < 24*60*60 || server["env"] != nil {
 			return "", "", "fake-codex was not given CYFR's server whole"
 		}

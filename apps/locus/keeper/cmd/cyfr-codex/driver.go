@@ -112,7 +112,7 @@ type driver struct {
 }
 
 func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Driver {
-	return &driver{harnessCommand: command, c: c, home: home, inbox: make(chan func() error), stub: defaultStub, socketName: toolsock.Name,
+	return &driver{harnessCommand: command, c: c, home: home, inbox: make(chan func() error), stub: brainwire.StubPath, socketName: toolsock.Name,
 		posts: map[string]string{}, turns: map[string]*turn{}, own: map[string]item{},
 		changing: map[string]string{}, questions: map[string]*question{}}
 }
@@ -142,20 +142,18 @@ func (d *driver) nextID(what string) string {
 // Commands
 
 func (d *driver) Command(t string, members map[string]json.RawMessage) error {
-	str := func(name string) string { return brainwire.Str(members, name) }
+	id := brainwire.Str(members, "id")
 	switch t {
 	case "start":
-		return d.start(members, str)
+		return d.start(brainwire.ReadStart(members))
 	case "work":
-		return d.work(str("id"))
+		return d.work(id)
 	case "post":
-		return d.post(str("id"), str("work"), members)
+		return d.post(brainwire.ReadPost(members))
 	case "answer":
-		var isError bool
-		_ = json.Unmarshal(members["is_error"], &isError)
-		return d.answer(str("id"), str("ask"), str("content"), isError)
+		return d.answer(brainwire.ReadAnswer(members))
 	case "models":
-		return d.models(str("id"))
+		return d.models(id)
 	case "reply":
 		return d.reply(brainwire.ReadReply(members))
 	}
@@ -170,19 +168,15 @@ func (d *driver) work(id string) error {
 	return d.c.Accept(id)
 }
 
-func (d *driver) post(id, work string, members map[string]json.RawMessage) error {
+func (d *driver) post(p brainwire.Post) error {
+	id := p.ID
 	if !d.running() {
 		return d.c.Refuse(id, "No harness runs: a post follows a start.")
 	}
-	if work != d.c.Work() {
+	if p.Work != d.c.Work() {
 		return d.c.Refuse(id, "That is of another work than the one begun.")
 	}
-	var content, context []brainwire.Block
-	_ = json.Unmarshal(members["content"], &content)
-	if raw, ok := members["context"]; ok {
-		_ = json.Unmarshal(raw, &context)
-	}
-	w := &waiting{id: id, kind: "post", uuid: brainwire.PostUUID(id), input: inputItems(append(context, content...))}
+	w := &waiting{id: id, kind: "post", uuid: brainwire.PostUUID(id), input: inputItems(p.Blocks)}
 	d.waiting = w
 	if !d.signedIn {
 		// Codex was signed out when it started: the sign-in is read again,
@@ -220,13 +214,13 @@ func (d *driver) deliver(w *waiting) error {
 }
 
 // answer returns CYFR's answer to the call Codex holds as `ask`.
-func (d *driver) answer(id, ask, content string, isError bool) error {
+func (d *driver) answer(a brainwire.Answer) error {
 	if d.running() && d.sock != nil {
-		if held, written := d.sock.Answer(ask, content, isError); held && written {
-			return d.c.Accept(id)
+		if held, written := d.sock.Answer(a.Ask, a.Content, a.IsError); held && written {
+			return d.c.Accept(a.ID)
 		}
 	}
-	return d.c.Refuse(id, "The harness holds no ask of that id.")
+	return d.c.Refuse(a.ID, "The harness holds no ask of that id.")
 }
 
 // models answers Codex's model listing, every page of it, from an
