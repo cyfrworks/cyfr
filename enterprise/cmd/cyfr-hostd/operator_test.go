@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -360,7 +361,12 @@ func TestANodeSaysHowItStandsAndWhatCameForNoHome(t *testing.T) {
 func TestACommandOfAnotherRootThanTheHostingsIsRefused(t *testing.T) {
 	t.Parallel()
 	here := daemons(t)
-	for _, root := range []string{here, filepath.Join(here, "nowhere")} {
+	// What somebody made by hand, or a start that failed, is no hosting either.
+	emptied, zeroed := filepath.Join(here, "emptied"), filepath.Join(here, "zeroed")
+	if err := errors.Join(os.MkdirAll(filepath.Join(emptied, "homes"), 0o700), os.Mkdir(zeroed, 0o700), os.WriteFile(databaseOf(zeroed), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{here, filepath.Join(here, "nowhere"), emptied, zeroed} {
 		for _, typed := range [][]string{{"node", "stop"}, {"node", "parts", "--on-disk", "--null"}, {"node", "status"}} {
 			out, said, exit := types(t, root, typed...)
 			if exit != operator.NotDone || out != "" || !strings.Contains(said, "no cyfr-hostd has served homes at "+root+" yet: --root says where yours are") {

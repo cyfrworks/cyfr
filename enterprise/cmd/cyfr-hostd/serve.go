@@ -845,14 +845,16 @@ func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (o
 	return operator.Idle(c, database, store.Beside(database), all), nil
 }
 
-// isBare is whether the root has neither hostd.db nor homes.
+// isBare is whether nothing at the root shows that a cyfr-hostd ever served homes there: a
+// hostd.db with anything in it, or a home. One of the two is there where the other was
+// lost. What does not read is not known to be nothing.
 func isBare(root string) bool {
-	for _, path := range []string{databaseOf(root), filepath.Join(root, "homes")} {
-		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-			return false
-		}
+	database, err := os.Lstat(databaseOf(root))
+	if err == nil && database.Size() > 0 || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false
 	}
-	return true
+	all, err := os.ReadDir(filepath.Join(root, "homes"))
+	return len(all) == 0 && (err == nil || errors.Is(err, fs.ErrNotExist))
 }
 
 // alone does the command in this process, while no cyfr-hostd serves the
