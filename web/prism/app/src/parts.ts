@@ -229,6 +229,13 @@ export interface Over {
   refused?(reason: string): string | undefined;
 }
 /** A form, which its page may send as its person does. `before` is said beside what comes of that. */
+/** The forms in which something was filled in since they were opened, sent or cancelled, each by what it is called. */
+const begun = new WeakMap<Element, string>();
+/** Whether something stands filled in in `form`. */
+export const isBegun = (form: Element): boolean => begun.has(form);
+/** Why nothing takes the place of `form`, the one rule for every page: it stands open with what its person filled in, which is theirs to send or to leave first. */
+export const unleft = (form: Element | null | undefined): string | undefined => (form?.isConnected && form.hasAttribute("open") && begun.has(form) ? `${begun.get(form)} is open with what you filled in. Send or close it first.` : undefined);
+
 export type Form = HTMLElement & { send(before?: string): Promise<void>; /** Whoever put it there is told that it was cancelled, and not only folded. */ cancelled?: () => void };
 /** What a form may need beside what it asks for. */
 export interface More<Name extends Operation> {
@@ -627,6 +634,7 @@ export class Page implements View {
       if (isOver() || done === undefined) return;
       close();
       for (const { clear } of made) clear();
+      begun.delete(folded);
       then(done);
     };
     const send = button(label, () => run(), { class: "send" });
@@ -645,6 +653,7 @@ export class Page implements View {
     };
     const cancels = () => {
       close();
+      begun.delete(folded);
       itself.cancelled?.();
     };
     // No form element: a sandboxed page submits none.
@@ -668,6 +677,8 @@ export class Page implements View {
         el("div", { class: "form-actions" }, button("Cancel", cancels), send),
       ),
     );
+    // What its person fills in is theirs until it is sent or cancelled (`unleft`).
+    for (const typed of ["input", "change"]) filling.addEventListener(typed, () => void begun.set(folded, title));
     // What was shown is of the thing that was named: another name is another thing.
     for (const { field, element } of made) {
       if (!field.names) continue;
@@ -693,7 +704,7 @@ export class Page implements View {
     return itself;
   }
 
-  /** A place for what is chosen of a list. What still comes for what was chosen before is neither shown nor said. */
+  /** A place for what is chosen of a list. What still comes for what was chosen before is neither shown nor said, and nothing takes the place of a form there that stands filled in (`unleft`). */
   detail(): Detail {
     const element = el("div", { class: "setting-detail" });
     const turn = turns();
@@ -710,6 +721,9 @@ export class Page implements View {
       return {
         shows: (...what: Node[]) => {
           if (!isMine()) return;
+          // What stands filled in there stays until its person sends or closes it, whatever else they asked for.
+          const open = what.length > 0 ? [...element.children].map(unleft).find((says) => says !== undefined) : undefined;
+          if (open) return void this.say(open);
           element.replaceChildren(...what);
           shown = what.length > 0 ? of : undefined;
           for (const form of what) if ("send" in form) untilCancelled(form as Form, from, empties);

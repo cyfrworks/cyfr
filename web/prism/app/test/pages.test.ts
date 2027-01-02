@@ -381,6 +381,17 @@ test("what is open for a thing goes as that thing is ended, and what is open for
     };
     await press(first, "Change");
     assert.deepEqual(open().filter((title) => title === change(first)), [change(first)]);
+    // Untouched, it gives way to another that is asked for. Filled in, it stays until it is sent or closed, and the page says so.
+    await press(second, "Change");
+    assert.deepEqual(open(), [change(second)], `${first} gives way`);
+    const typed = form(at, change(second)).tagged("input")[0] as Page;
+    typed.types("!");
+    await press(first, "Change");
+    assert.deepEqual([open(), typed.value.endsWith("!")], [[change(second)], true], `${second} stays filled in`);
+    assert.match(at.textContent, new RegExp(`${change(second)} is open with what you filled in\\. Send or close it first\\.`));
+    form(at, change(second)).button("Cancel").click();
+    await press(first, "Change");
+    assert.deepEqual(open(), [change(first)]);
     await press(second, ends);
     await press(second, `${ends}: press again`);
     assert.ok(open().includes(change(first)), `${second} is ended, and ${first} stays open`);
@@ -1958,7 +1969,7 @@ test("what was handed back takes the place of no form that stands open: one that
   const open = await page(() => is);
   await open.types("Change weather", "Change");
   await opensAgain(open.made);
-  assert.match(handed(open.made)?.textContent ?? "", /A change is open, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
+  assert.match(handed(open.made)?.textContent ?? "", /Change weather is open with what you filled in\. Send or close it first\.$/);
   assert.deepEqual([open.kept("Change weather"), form(open.made, "Change search")], [true, undefined]);
   open.view.end?.();
   // The same where it was opened while the server was being read.
@@ -1976,7 +1987,7 @@ test("what was handed back takes the place of no form that stands open: one that
     const gone = await page(() => refusal("not_found", "You have none of this name.", "not_found"), back);
     await gone.types("Connect this server");
     await opensAgain(gone.made);
-    assert.match(handed(gone.made)?.textContent ?? "", /Connect this server is open, and what you filled in there is still there\./, back.op);
+    assert.match(handed(gone.made)?.textContent ?? "", /Connect this server is open with what you filled in\. Send or close it first\./, back.op);
     assert.deepEqual([gone.kept("Connect this server"), sentAbove(form(gone.made, "Connect this server")), gone.kernel.asked(back.op)], [true, "", []], back.op);
     gone.view.end?.();
   }
@@ -1988,9 +1999,15 @@ test("what was handed back takes the place of no form that stands open: one that
   made.tagged("button").filter(({ textContent }) => textContent === "Change").at(-1)?.click();
   for (let turn = 0; turn < 5; turn++) await settle();
   assert.equal(form(made, "Change other")?.getAttribute("open"), "");
+  (form(made, "Change other").tagged("input")[0] as Page).types(" -x");
   await opensAgain(made);
-  assert.match(handed(made)?.textContent ?? "", /Change is open for other with what you filled in\. Send or close it first\.$/);
+  assert.match(handed(made)?.textContent ?? "", /Change other is open with what you filled in\. Send or close it first\.$/);
   assert.equal(form(made, "Change shell"), undefined);
+  // Another's Change that is pressed there is held to the same.
+  made.tagged("button").filter(({ textContent }) => textContent === "Change")[0]?.click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([form(made, "Change shell"), (form(made, "Change other").tagged("input")[0] as Page).value], [undefined, "sh -x"]);
+  assert.match(made.textContent, /Change other is open with what you filled in\. Send or close it first\./);
   view.end?.();
 });
 
@@ -2016,7 +2033,7 @@ test("what is typed to try a tool is typed in a form that stands open too: what 
   typed.dispatch("input");
   await opensAgain(made);
   assert.deepEqual([typed.isConnected, typed.value, form(made, "Change search"), kernel.asked("toolserver.call")], [true, '{"query":"my draft"}', undefined, []]);
-  assert.match(handed(made)?.textContent ?? "", /“find” is open to try, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
+  assert.match(handed(made)?.textContent ?? "", /Use this tool is open with what you filled in\. Send or close it first\.$/);
   // Closed, it is in nobody's way.
   const tries = made.tagged("details").find((one) => one.tagged("textarea").includes(typed)) as Page;
   tries.removeAttribute("open");
@@ -7868,7 +7885,7 @@ test("an editor holds still while a button of its own is on its way, and closes 
   }
 });
 
-test("what is said of a draft once it was kept is not said where another editor was opened meanwhile", async () => {
+test("nothing takes the place of an editor that stands filled in: another is opened once it is sent or closed", async () => {
   const aqua = whole("aqua", 2, { text: "Mine." }, { ...CAME, text: "You are Aqua." });
   let looks = 0;
   let reads!: (one: Json) => void;
@@ -7885,12 +7902,17 @@ test("what is said of a draft once it was kept is not said where another editor 
   model.types("haiku");
   await twice(made, "Use CYFR’s default instructions");
   for (let turn = 0; turn < 3; turn++) await settle();
+  // The rules are asked for while something stands filled in for the Aqua: that stays, and the page says why nothing was opened.
   made.button("Change the rules").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.ok(form(made, "Change rules"));
+  assert.deepEqual([made.tagged("details").some((one) => one.tagged("summary")[0]?.textContent === "Change rules"), model.value], [false, "note.addhaiku"]);
+  assert.match(made.textContent, /Change your Aqua is open with what you filled in\. Send or close it first\./);
   reads({ ...aqua, revision: 3 });
   for (let turn = 0; turn < 5; turn++) await settle();
-  assert.doesNotMatch(made.textContent, /is still here, and isn’t saved/);
+  // Cancelled, it is nobody's any more, and the rules open.
+  form(made, "Change your Aqua").button("Cancel").click();
+  made.button("Change the rules").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
   assert.ok(form(made, "Change rules"));
 });
 

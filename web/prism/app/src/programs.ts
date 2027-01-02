@@ -11,7 +11,7 @@ import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
 import { aquasProgram } from "./keyed.ts";
 import { addable, isAquas, need, thereOf, titleOf } from "./known.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, inRow, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, inRow, metadata, part, row, turns, unleft, untilCancelled, when } from "./parts.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import type { Size } from "./screen.ts";
 import { type Watched, closes, watched } from "./session.ts";
@@ -546,6 +546,9 @@ export function programs(ground: Ground, page: Page): () => void {
       void list.again();
       return;
     }
+    // What was filled in for another, or for this one, while that was read stays as it is.
+    const inTheWay = unleft(changes?.form);
+    if (inTheWay) return void page.say(inTheWay);
     const { fields, sent, reaches } = asks(is);
     const form = page.form("program.update", fields, async (filled) => ({ ...(await sent(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
     form.setAttribute("open", "");
@@ -576,10 +579,7 @@ export function programs(ground: Ground, page: Page): () => void {
       may_reach: hosts ? hosts.join(", ") || "No host" : "Every public host",
     });
   /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
-  const unleft = (): string | undefined => {
-    const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? `Change is open for ${changes.program}` : adding.hasAttribute("open") ? "Run your own command is open" : undefined;
-    return open && `${open} with what you filled in. Send or close it first.`;
-  };
+  const stands = (): string | undefined => unleft(changes?.form) ?? unleft(adding);
   /**
    * Opens what was handed back, once its person asks for it. It is filled in as it was sent only where nothing moved: the
    * program at the revision it was sent for, and every credential it names still the very same. Anywhere else the form
@@ -599,8 +599,8 @@ export function programs(ground: Ground, page: Page): () => void {
     ]);
     if (!isWanted()) return undefined;
     // Whatever was opened or typed while that was read stays as it is.
-    const open = unleft();
-    if (open) return open;
+    const inTheWay = stands();
+    if (inTheWay) return inTheWay;
     if (!isMine()) return "Something else was opened in the meantime. Press Open it again.";
     const called = calls(held);
     const isHeld = names.every((entry) => held.some((one) => one.entry === entry));

@@ -9,7 +9,7 @@ import { crewed, dressed, face, wears } from "../faces.ts";
 import { aquaFace } from "../../../shared/src/aqua.ts";
 import type { Aqua, Brain, Member, Whole } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
-import { type Control, type Field, type Ground, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
+import { type Control, type Field, type Ground, type Page, type There, facts, isBegun, part, pill, row, unleft, untilCancelled, when } from "../parts.ts";
 import { Refused } from "../kernel.ts";
 import { titleOf } from "../known.ts";
 import { SERVICES } from "../../../shared/src/services.ts";
@@ -135,6 +135,8 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
   const changing = el("div", { class: "setting-detail" });
   /** Which was asked for last: one that is read later than that opens nothing. */
   let opening = 0;
+  /** The form that was opened there last. */
+  let open: HTMLElement | undefined;
   /** Everything there is to do with `name`, opened on what it is now. `again` reads what shows it. */
   const change = async (name: string, again: () => unknown) => {
     const mine = ++opening;
@@ -198,14 +200,12 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
     form.setAttribute("open", "");
     const beside = el("div", {});
     const editor = el("div", {}, form, beside);
-    /** Whether anything was filled in since it was opened: nobody but its person drops that. */
-    let isDraft = false;
-    for (const typed of ["input", "change"]) form.addEventListener(typed, () => void (isDraft = true));
     /** What every button beside the form does. The editor holds still until `run` says whether it was done. That closes it, but where something is filled in: that stays, to be saved over what is there now. */
     const does = async (run: () => Promise<boolean>) => {
       editor.inert = true;
       const isDone = await run();
-      if (isDone && !(isDraft && editor.isConnected)) return done();
+      // What is filled in there is dropped by nobody but its person.
+      if (isDone && !(isBegun(form) && editor.isConnected)) return done();
       if (isDone) {
         again();
         // Another may be open in its place by then.
@@ -242,6 +242,10 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, to?: "keys" 
       return now !== undefined;
     };
     beside.replaceChildren(...ships(one));
+    // What was filled in for another, or for this one, while that was read stays as it is.
+    const filled = unleft(open);
+    if (filled) return void page.say(filled);
+    open = form;
     changing.replaceChildren(editor);
     untilCancelled(form, from, () => {
       for (const one of choosers) one.end();

@@ -7,7 +7,7 @@
 import { button, el, focuses } from "./dom.ts";
 import type { At, FailingFor, Patterns, Server, ServerState } from "./gen/toolserver.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns, unleft } from "./parts.ts";
 import { nothingYet } from "./nothing.ts";
 import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
@@ -100,11 +100,11 @@ export function servers(ground: Ground, page: Page): () => void {
     about = server;
     return detail.chooses();
   };
-  /** The form that stands in the detail, and what it is there for. */
-  let editing: { form: HTMLElement; says: string } | undefined;
+  /** The form that stands in the detail. */
+  let editing: HTMLElement | undefined;
   /** `form` was to be shown: one that another took the place of meanwhile stands nowhere. */
-  const edits = (form: HTMLElement, says = "A change is open"): void => {
-    if (form.isConnected) editing = { form, says };
+  const edits = (form: HTMLElement): void => {
+    if (form.isConnected) editing = form;
   };
   /** How each server stands, as the reading that began last says it: a reading is numbered as it begins, and what an earlier one says after that is old. */
   const known = new Map<string, { at: number; stands: Stands }>();
@@ -235,7 +235,7 @@ export function servers(ground: Ground, page: Page): () => void {
     });
     form.setAttribute("open", "");
     shows(part(title, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses(server).shows(offered(server)))));
-    edits(form, `${quoted(title)} is open to try`);
+    edits(form);
   }
   /** The form that connects a server, begun empty or `filled` in with what was handed back, for a server of that name. */
   const connects = (filled?: { server: string; at: At; tools?: Patterns }) =>
@@ -257,10 +257,7 @@ export function servers(ground: Ground, page: Page): () => void {
       tools: tools ? tools.join(", ") || "None" : "All it offers",
     });
   /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
-  const unleft = (): string | undefined => {
-    const open = editing?.form.isConnected && editing.form.hasAttribute("open") ? editing.says : connect.hasAttribute("open") ? "Connect this server is open" : undefined;
-    return open && `${open}, and what you filled in there is still there. Send or close it, and then open this again.`;
-  };
+  const stands = (): string | undefined => unleft(editing) ?? unleft(connect);
   /**
    * Opens what was handed back, once its person asks for it. It is filled in as it was sent only where nothing moved: the
    * server at the revision it was sent for, and the credential it names still the very same. Anywhere else the form opens
@@ -278,8 +275,8 @@ export function servers(ground: Ground, page: Page): () => void {
     if (!isWanted()) return undefined;
     if (entry !== undefined && has.credentials.state !== "whole") return "Your credentials couldn’t be read just now.";
     // Whatever was opened or typed while that was read stays as it is.
-    const open = unleft();
-    if (open) return open;
+    const inTheWay = stands();
+    if (inTheWay) return inTheWay;
     const called = (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that is no longer there";
     const isHeld = entry === undefined || all.some((one) => one.entry === entry);
     const is = inspected && "server" in inspected ? inspected.server : undefined;
