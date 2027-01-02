@@ -636,10 +636,8 @@ func (t *table) crashLocked(s *session, why string) {
 	window := now.Add(-ms(lb.CrashWindowMs))
 	crashes, known := own.crashes[s.gate]
 	if !known && len(own.crashes) >= maxCrashKeys {
-		maps.DeleteFunc(own.crashes, func(_ gateKey, at []time.Time) bool { return !at[len(at)-1].After(window) })
-		if len(own.crashes) >= maxCrashKeys {
-			clear(own.crashes)
-		}
+		last := func(k gateKey) time.Time { at := own.crashes[k]; return at[len(at)-1] }
+		delete(own.crashes, slices.MinFunc(slices.Collect(maps.Keys(own.crashes)), func(a, b gateKey) int { return last(a).Compare(last(b)) }))
 	}
 	crashes = slices.DeleteFunc(crashes, func(at time.Time) bool { return !at.After(window) })
 	own.crashes[s.gate] = append(crashes, now)
