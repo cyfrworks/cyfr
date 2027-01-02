@@ -52,6 +52,7 @@ static class Hand
     {
         [ControlType.Button] = "button", [ControlType.Edit] = "entry", [ControlType.Image] = "image", [ControlType.Hyperlink] = "link",
         [ControlType.Text] = "text", [ControlType.Window] = "frame", [ControlType.Document] = "document web",
+        [ControlType.StatusBar] = "status bar",
     };
 
     static string RoleOf(AutomationElement of)
@@ -99,7 +100,8 @@ static class Hand
             // What stands in a window's bar of menus is a menu, closed or open.
             if (within is "menu bar" && role is "menu item") role = "menu";
             var box = at.Cached.BoundingRectangle;
-            if (!box.IsEmpty && box.Width > 0 && box.Height > 0 && !at.Cached.IsOffscreen)
+            // What a page says to whoever does not see it stands in a status, and may be out of sight.
+            if (!box.IsEmpty && box.Width > 0 && box.Height > 0 && (within is "status bar" || !at.Cached.IsOffscreen))
             {
                 found.Add(new(role, Said(at, role), (int)(box.X + box.Width / 2), (int)(box.Y + box.Height / 2), (int)box.Width, (int)box.Height));
             }
