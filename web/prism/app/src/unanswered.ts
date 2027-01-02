@@ -25,7 +25,7 @@ interface Told {
 /** That nothing was lost and nothing failed, where an Aqua has no key that fits its model: none yet, or none any more since one was removed or a share of one ended. */
 const KEPT = (who: string) => `Your message is in the thread. ${who} doesn’t have a key for this model.`;
 
-const named = (program = "The program it uses") => program;
+const named = (program = "The program") => program;
 
 const THE_CREW: Way = ["Open Your Aqua", { page: "settings", section: "aqua" }];
 const PROGRAMS: Way = ["Open Programs", { page: "settings", section: "programs" }];
@@ -38,30 +38,30 @@ const UNANSWERED: Record<Unanswered, Told> = {
   key_missing: { says: (who) => `${KEPT(who)} Connect a program or a key, then ask again.`, guest: (who) => `${KEPT(who)} Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: SET_UP },
   key_elsewhere: { says: "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider didn’t accept the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
-  model_unknown: { says: "Its model doesn’t exist at the provider. Choose another.", way: THE_CREW },
-  not_taken: { says: "Its model didn’t accept the request. Ask in fewer words or without a file, or choose another model.", way: THE_CREW },
-  too_much: { says: "Your request, with everything it has looked at, is more than its model takes at once. Ask for less at once." },
-  model_unsure: { says: "It isn’t known whether the request reached its model. Look at the run under Automation before you ask again.", way: ["Open Automation", { page: "automation" }] },
+  model_unknown: { says: "The model doesn’t exist at the provider. Choose another.", way: THE_CREW },
+  not_taken: { says: "The model didn’t accept the request. Ask in fewer words or without a file, or choose another model.", way: THE_CREW },
+  too_much: { says: "Your request, with everything that was read for it, is more than the model takes at once. Ask for less at once." },
+  model_unsure: { says: "It isn’t known whether the request reached the model. Look at the run under Automation before you ask again.", way: ["Open Automation", { page: "automation" }] },
   told_to_wait: { says: "The model’s provider says to wait: it was asked too much, or a plan is used up. Ask again later." },
   provider_silent: { says: "The model’s provider didn’t answer. Ask again in a few minutes." },
-  nothing_said: { says: "Its model gave no answer that could be read. Ask again, or choose another model.", way: THE_CREW },
-  reagent_missing: { says: "The reagent that asks its model isn’t on this CYFR. Get it under Entries, or choose another.", way: ["Open Entries", { page: "entries" }] },
-  reagent_off: { says: "The reagent that asks its model is switched off. Choose a version of it under Entries, then ask again.", way: ["Open Entries", { page: "entries" }] },
-  program_missing: { says: "There is no program with the chosen name that it can use. Add that program, or choose another.", way: PROGRAMS },
-  program_not_ready: { says: "The program it uses isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then.", way: PROGRAMS, ofProgram: true },
+  nothing_said: { says: "The model gave no answer that could be read. Ask again, or choose another model.", way: THE_CREW },
+  reagent_missing: { says: "The reagent that asks the model isn’t on this CYFR. Get it under Entries, or choose another.", way: ["Open Entries", { page: "entries" }] },
+  reagent_off: { says: "The reagent that asks the model is switched off. Choose a version of it under Entries, then ask again.", way: ["Open Entries", { page: "entries" }] },
+  program_missing: { says: "There is no program with the chosen name. Add that program, or choose another.", way: PROGRAMS },
+  program_not_ready: { says: "The program isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then.", way: PROGRAMS, ofProgram: true },
   program_installing: { says: (_who, program) => `Your message is in the thread. ${named(program)} is being installed or updated. Write again once that’s done.`, way: PROGRAMS, ofProgram: true },
-  program_signed_out: { says: "The program it uses isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program.", way: PROGRAMS, ofProgram: true },
-  program_denied: { says: "The program it uses asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program.", way: THE_CREW },
-  folder_full: { says: "The folder of the program it uses is full. Give it more room under Programs, then ask again.", way: PROGRAMS },
-  program_failed: { says: "The program it uses couldn’t continue. Ask again. If that doesn’t help, check it under Programs.", way: PROGRAMS, ofProgram: true },
-  program_unsure: { says: "It isn’t known whether the request reached the program it uses: it may have done it already. Look at what it changed before you ask again." },
-  nobody_allowed: { says: "It needed your answer to a card and didn’t get one. Ask again, and answer the card." },
-  said_no: { says: "You said no to what it needed to ask its model. Ask again, and allow it this time." },
-  run_stopped: { says: "The run that asked its model was stopped. Ask again if you like." },
+  program_signed_out: { says: "The program isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program.", way: PROGRAMS, ofProgram: true },
+  program_denied: { says: "The program asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program.", way: THE_CREW },
+  folder_full: { says: "The program’s folder is full. Give it more room under Programs, then ask again.", way: PROGRAMS },
+  program_failed: { says: "The program couldn’t continue. Ask again. If that doesn’t help, check it under Programs.", way: PROGRAMS, ofProgram: true },
+  program_unsure: { says: "It isn’t known whether the request reached the program, which may have done it already. Look at what changed before you ask again." },
+  nobody_allowed: { says: "A card needed your answer and didn’t get one. Ask again, and answer the card." },
+  said_no: { says: "You said no to what was needed to ask the model. Ask again, and allow it this time." },
+  run_stopped: { says: "The run that asked the model was stopped. Ask again if you like." },
   no_room: { says: "This CYFR’s disk is nearly full. Delete files you don’t need, then ask again.", way: ["Open Files", { page: "files" }] },
   nothing_runs: { says: "This CYFR can’t run anything right now. Ask again in a few minutes. If that doesn’t help, tell an administrator." },
-  spent: { says: "It took as many steps as one answer allows. Ask it to continue." },
-  too_long: { says: "It took longer than one answer allows. Ask it to continue, or ask for less at once." },
+  spent: { says: "This answer used all the steps one answer allows. Ask to continue." },
+  too_long: { says: "This answer took longer than one answer allows. Ask to continue, or ask for less at once." },
   fault: { says: "Something went wrong in this CYFR. Ask again. If that doesn’t help, tell an administrator." },
 };
 
@@ -75,7 +75,7 @@ export function lent(asked: string, shares: readonly Offered[], called: (person:
   const by = called(one.owner);
   const hosts = [...new Set(shares.flatMap(({ hosts }) => hosts))].join(", ");
   const theirs = more.length > 0 ? `What is shared with you (${shares.map(({ name }) => quoted(name)).join(", ")}) is for ${hosts}.` : `${quoted(one.name)}, which ${by === undefined ? "is shared" : `${by} shares`} with you, is for ${hosts}.`;
-  return { says: `It has no key for ${asked}, the address of its model. ${theirs} Choose a model at that address under Your Aqua, or get a key for ${asked}.`, way: THE_CREW };
+  return { says: `There is no key for ${asked}, the address of the model. ${theirs} Choose a model at that address under Your Aqua, or get a key for ${asked}.`, way: THE_CREW };
 }
 
 /** Whether a turn that failed for `why` says that its program stands in another way than it may have said before. */

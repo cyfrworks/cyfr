@@ -2879,7 +2879,7 @@ test("the programs that CYFR knows are those of the drivers Locus ships, and the
   // What a driver says of its program. What CYFR says of its sign-in is its own, and of the one whose sign-in begins with a choice.
   assert.deepEqual(KNOWN.map(({ signIn: _, ...known }) => known), DRIVERS.map(({ driver, name, title, program, sign_in, keys }) => ({ driver, name, title, command: `${driver} ${program}`, isFree: sign_in === "optional", asks: keys.providers })));
   assert.deepEqual(KNOWN.filter(({ signIn }) => signIn !== undefined).map(({ title, signIn }) => [title, signIn]), [
-    ["Antigravity", "Sign in, then answer its first questions: its colours, its terms, and whether it trusts its folder. You are finished once it waits for a message."],
+    ["Antigravity", "Sign in, then answer its first questions: its colours, its terms, and whether it trusts its folder. You’re finished once it waits for a message."],
     ["Grok Build", "Choose “Sign in with Grok” for a plan at Grok. “Sign in with Grok Build” signs in through cursor.com."],
   ]);
   for (const { reagent, host, model } of SERVICES) {
@@ -5984,9 +5984,9 @@ test("whoever was lent a key that is for another address is told which, and wher
   const NONE = "Your message is in the thread. Your Aqua doesn’t have a key for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
-    [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
+    [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua couldn’t answer. There is no key for api.openai.com, the address of the model. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
     // Several are named together.
-    [[lent("Studio", "models.studio.test"), lent("GitHub", "api.github.com", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. What is shared with you (“Studio”, “GitHub”) is for models.studio.test, api.github.com.${ELSE}`, "Open Your Aqua"],
+    [[lent("Studio", "models.studio.test"), lent("GitHub", "api.github.com", "models.studio.test")], undefined, `Your Aqua couldn’t answer. There is no key for api.openai.com, the address of the model. What is shared with you (“Studio”, “GitHub”) is for models.studio.test, api.github.com.${ELSE}`, "Open Your Aqua"],
     // One that goes where the model is asked was not what was missing there: nothing is said of it.
     [[lent("Studio", "models.studio.test")], { base_url: "https://models.studio.test" }, NONE, "Set up your Aqua"],
     [[], undefined, NONE, "Set up your Aqua"],

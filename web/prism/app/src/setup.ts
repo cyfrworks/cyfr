@@ -289,7 +289,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     const isAtTerminal = at !== undefined;
     name.textContent = at?.isToSignIn ? `Sign in to ${title}` : isAtTerminal ? `${title}’s own terminal` : `Set up ${title}`;
     // What its sign-in asks first is said where nothing there says which answer is whose.
-    about.textContent = at?.isToSignIn ? ["Sign in here. Close this when you are finished.", known?.signIn].filter(Boolean).join(" ") : isAtTerminal ? "It keeps running when you close this. You find it under Programs." : "You can close this and come back.";
+    about.textContent = at?.isToSignIn ? ["Sign in here. Close this when you’re finished.", known?.signIn].filter(Boolean).join(" ") : isAtTerminal ? "It keeps running when you close this. You find it under Programs." : "You can close this and come back.";
     steps.hidden = isAtTerminal;
     terminal.hidden = !isAtTerminal;
     others.hidden = isAtTerminal;

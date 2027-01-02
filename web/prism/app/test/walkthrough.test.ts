@@ -483,10 +483,10 @@ test("somebody with a key that is shared with them and goes to a service is told
   assert.deepEqual([on.title(), on.words(), on.count()], ["This is your Aqua", SHARED, "1 of 6"]);
   for (let step = 1; step < 6; step++) await on.press("Next");
   assert.deepEqual([on.title(), on.words(), on.went, on.ring.style.left], ["Set up your Aqua", SHARED, [{ page: "settings", section: "devices" }, { page: "settings", section: "aqua" }], "475px"]);
-  // A key that goes to another address is none that one press uses: they are told that it takes a step more, and end at the set-up, which says how. Nobody is sent to ask for a key by who shares one.
+  // A key that goes to another address is none that one press uses: they are told where one for a model is set up, and end there. Nobody is sent to ask for a key by who shares one.
   const elsewhere = shown({ unset: true, shared: "models.studio.test", me: { administrator: false, invited_by: "usr_mira" } });
   await elsewhere.reads();
-  const MORE = "Mira shares a key with you that needs one more step.";
+  const MORE = "Mira shares a key with you. If it’s for a model, set it up under Your Aqua.";
   assert.deepEqual([elsewhere.words(), elsewhere.count()], [MORE, "1 of 6"]);
   for (let step = 1; step < 6; step++) await elsewhere.press("Next");
   assert.deepEqual([elsewhere.title(), elsewhere.words(), elsewhere.went.at(-1)], ["Set up your Aqua", MORE, { page: "settings", section: "aqua" }]);

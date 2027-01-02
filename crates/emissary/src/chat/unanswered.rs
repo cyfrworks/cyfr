@@ -17,7 +17,7 @@ pub(super) fn told(why: Option<&str>, program: Option<&str>) -> String {
     let failed = "Your Aqua couldn’t answer.";
     let says = why.and_then(says).map(|says| {
         let program = program.map(quoted);
-        says.replace(PROGRAM, program.as_deref().unwrap_or("The program it uses"))
+        says.replace(PROGRAM, program.as_deref().unwrap_or("The program"))
     });
     match says {
         None => failed.to_owned(),
@@ -36,7 +36,7 @@ const PROGRAM: &str = "{program}";
 fn says(why: &str) -> Option<&'static str> {
     Some(match why {
         "key_missing" => {
-            "Your message is kept. Your Aqua doesn’t have a key it can use for this model. Add one in CYFR, or ask someone there with a key for this model to share it with you. One that is shared with you works once the model’s address is the one it is for. Then ask again."
+            "Your message is kept. Your Aqua doesn’t have a key for this model. Add one in CYFR, or ask someone there with a key for this model to share it with you. One that is shared with you works once the model’s address is the one it is for. Then ask again."
         }
         "key_elsewhere" => {
             "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries."
@@ -44,69 +44,69 @@ fn says(why: &str) -> Option<&'static str> {
         "key_refused" => {
             "The model’s provider didn’t accept the key. Replace it with one that works, then ask again."
         }
-        "model_unknown" => "Its model doesn’t exist at the provider. Choose another.",
+        "model_unknown" => "The model doesn’t exist at the provider. Choose another.",
         "not_taken" => {
-            "Its model didn’t accept the request. Ask in fewer words or without a file, or choose another model."
+            "The model didn’t accept the request. Ask in fewer words or without a file, or choose another model."
         }
         "too_much" => {
-            "Your request, with everything it has looked at, is more than its model takes at once. Ask for less at once."
+            "Your request, with everything that was read for it, is more than the model takes at once. Ask for less at once."
         }
         "model_unsure" => {
-            "It isn’t known whether the request reached its model. Look at the run under Automation before you ask again."
+            "It isn’t known whether the request reached the model. Look at the run under Automation before you ask again."
         }
         "told_to_wait" => {
             "The model’s provider says to wait: it was asked too much, or a plan is used up. Ask again later."
         }
         "provider_silent" => "The model’s provider didn’t answer. Ask again in a few minutes.",
         "nothing_said" => {
-            "Its model gave no answer that could be read. Ask again, or choose another model."
+            "The model gave no answer that could be read. Ask again, or choose another model."
         }
         "reagent_missing" => {
-            "The reagent that asks its model isn’t on this CYFR. Get it under Entries, or choose another."
+            "The reagent that asks the model isn’t on this CYFR. Get it under Entries, or choose another."
         }
         "reagent_off" => {
-            "The reagent that asks its model is switched off. Choose a version of it under Entries, then ask again."
+            "The reagent that asks the model is switched off. Choose a version of it under Entries, then ask again."
         }
         "program_missing" => {
-            "There is no program with the chosen name that it can use. Add that program, or choose another."
+            "There is no program with the chosen name. Add that program, or choose another."
         }
         "program_not_ready" => {
-            "The program it uses isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then."
+            "The program isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then."
         }
         "program_installing" => {
             "Your message is kept. {program} is being installed or updated. Write again once that’s done."
         }
         "program_signed_out" => {
-            "The program it uses isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program."
+            "The program isn’t signed in. Sign in to it under Settings → Programs, or choose a model or another program."
         }
         "program_denied" => {
-            "The program it uses asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program."
+            "The program asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program."
         }
         "folder_full" => {
-            "The folder of the program it uses is full. Give it more room under Programs, then ask again."
+            "The program’s folder is full. Give it more room under Programs, then ask again."
         }
         "program_failed" => {
-            "The program it uses couldn’t continue. Ask again. If that doesn’t help, check it under Programs."
+            "The program couldn’t continue. Ask again. If that doesn’t help, check it under Programs."
         }
         "program_unsure" => {
-            "It isn’t known whether the request reached the program it uses: it may have done it already. Look at what it changed before you ask again."
+            "It isn’t known whether the request reached the program, which may have done it already. Look at what changed before you ask again."
         }
         "nobody_allowed" => {
-            "It needed your answer to a card and didn’t get one. Ask again, and answer the card."
+            "A card needed your answer and didn’t get one. Ask again, and answer the card."
         }
         "said_no" => {
-            "You said no to what it needed to ask its model. Ask again, and allow it this time."
+            "You said no to what was needed to ask the model. Ask again, and allow it this time."
         }
-        "run_stopped" => "The run that asked its model was stopped. Ask again if you like.",
+        "run_stopped" => "The run that asked the model was stopped. Ask again if you like.",
         "no_room" => {
             "This CYFR’s disk is nearly full. Delete files you don’t need, then ask again."
         }
         "nothing_runs" => {
             "This CYFR can’t run anything right now. Ask again in a few minutes. If that doesn’t help, tell an administrator."
         }
-        "spent" => "It took as many steps as one answer allows. Ask it to continue.",
+        "spent" => "This answer used all the steps one answer allows. Ask to continue.",
         "too_long" => {
-            "It took longer than one answer allows. Ask it to continue, or ask for less at once."
+            "This answer took longer than one answer allows. Ask to continue, or ask for less at once."
         }
         "fault" => {
             "Something went wrong in this CYFR. Ask again. If that doesn’t help, tell an administrator."
@@ -137,7 +137,7 @@ mod tests {
         let is = " is being installed or updated. Write again once that’s done.";
         for (program, named) in [
             (Some("claude-code"), "“claude-code”"),
-            (None, "The program it uses"),
+            (None, "The program"),
         ] {
             let said = told(Some("program_installing"), program);
             assert_eq!(said, format!("Your message is kept. {named}{is}"));
@@ -184,7 +184,7 @@ mod tests {
             assert!(!entry.contains(says), "{why}: {says}");
             own.push((why, says));
         }
-        let key = "Your message is kept. Your Aqua doesn’t have a key it can use for this model. Add one in CYFR, or ask someone there with a key for this model to share it with you. One that is shared with you works once the model’s address is the one it is for. Then ask again.";
+        let key = "Your message is kept. Your Aqua doesn’t have a key for this model. Add one in CYFR, or ask someone there with a key for this model to share it with you. One that is shared with you works once the model’s address is the one it is for. Then ask again.";
         let installing = "Your message is kept. {program} is being installed or updated. Write again once that’s done.";
         assert_eq!(
             own,

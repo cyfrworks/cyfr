@@ -282,7 +282,7 @@ await proof(async (keep) => {
   await page.type("Are you there?");
   await page.key("Enter");
   // Who could not answer is said by their own name.
-  await page.waitFor(APP, "why it could not answer", () => /^Claude Code couldn’t answer\. The program it uses isn’t signed in\./.test(document.querySelector(".turn")?.textContent ?? ""));
+  await page.waitFor(APP, "why it could not answer", () => /^Claude Code couldn’t answer\. The program isn’t signed in\./.test(document.querySelector(".turn")?.textContent ?? ""));
   await press(".turn button", "Open Programs");
   // The page the thread leads to says what the thread said, and has the way to put it right.
   await page.waitFor(APP, "what the thread said, on the page of the programs", (row) => JSON.stringify((0, eval)(`(${row})`)("Claude Code")) === '["Needs sign-in","Sign in"]', String(inRow));
