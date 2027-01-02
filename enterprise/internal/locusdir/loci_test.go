@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -310,4 +311,28 @@ func TestTheFileIsWholeAtEveryMoment(t *testing.T) {
 	close(stop)
 	reads.Wait()
 	saysThat(t, "in the end", folder, own)
+}
+
+// A home is given each of its Locus's roles at the port the role has.
+func TestEachRoleIsAtItsPort(t *testing.T) {
+	text, err := os.ReadFile("../../../contracts/vectors/locus_roles.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		Roles []struct {
+			Name string
+			Port int
+		}
+	}
+	if err := json.Unmarshal(text, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	ports := map[string]int{}
+	for _, role := range vectors.Roles {
+		ports[role.Name] = role.Port
+	}
+	if want := map[string]int{"runtime": runtimePort, "builds": buildsPort, "backends": backendsPort}; !maps.Equal(ports, want) {
+		t.Errorf("a home is given %v; the roles are at %v", want, ports)
+	}
 }

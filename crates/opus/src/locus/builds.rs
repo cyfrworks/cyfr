@@ -1129,7 +1129,7 @@ pub(crate) mod tests {
         classes.dedup();
         assert_eq!(classes.len(), 9);
         // A build that went well and made nothing did not exit wrongly.
-        let nothing = r#"{"class":"failed","reason":{"status":0},"type":"refusal","version":4}"#;
+        let nothing = r#"{"class":"failed","reason":{"status":0},"type":"refusal","version":5}"#;
         let Ok(Line::Refused(_, Some(ended))) = line(nothing.as_bytes()) else {
             panic!("a refusal")
         };
@@ -1228,7 +1228,7 @@ pub(crate) mod tests {
                 ("unknown_home", true)
             ]
         );
-        let other = r#"{"class":"unauthorized","reason":"no_home","type":"refusal","version":4}"#;
+        let other = r#"{"class":"unauthorized","reason":"no_home","type":"refusal","version":5}"#;
         assert_eq!(line(other.as_bytes()).map(drop), Err(Unread::InvalidField));
     }
 
