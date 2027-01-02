@@ -210,16 +210,17 @@ export function making<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       void form.ask("The terms changed", `Accept them to get @${page.name}.`, [drawn(page.terms)], () => sends(mine, does({ accept: { terms: page.terms.version } })), { face: FACE, sends: "Accept", closes: "Cancel", callsOff: true, above });
       return true;
     case "finish": {
-      // Whoever leaves it keeps what was begun, and comes back to it.
+      // Whoever leaves it keeps what was begun, and comes back to it: by a quiet key under the others, too.
       mine.no = { t: "submit", submit: does({ cancel: {} }) };
+      const back = quiet(key("Back", { cancel: {} }, "plain"));
       if (page.why === "no_passkey") {
-        void form.ask(`Finish getting @${page.name}`, GONE(page.name), [], () => sends(mine, does({ another: {} })), { face: FACE, sends: "Start again", closes: "Close", onward: true, above });
+        void form.ask(`Finish getting @${page.name}`, GONE(page.name), [], () => sends(mine, does({ another: {} })), { face: FACE, sends: "Start again", closes: "Close", onward: true, above, below: [back] });
         return true;
       }
       if (!(page.touches in TOUCHES) || (page.why !== undefined && !(page.why in NOT_FINISHED))) return false;
       const why = page.why === undefined ? "" : `${NOT_FINISHED[page.why](page.accounts)} `;
       // Where the system's window went wrong they have read what is left, and read only that it did.
-      void form.ask(`Finish getting @${page.name}`, page.why === "window_failed" ? why.trimEnd() : `${why}${TOUCHES[page.touches]}`, [], () => sends(mine, does({ go_on: {} })), { face: FACE, sends: "Continue", closes: "Close", onward: true, above, below: [quiet("Not you? ", key("Get a different @name", { another: {} }, "plain"))] });
+      void form.ask(`Finish getting @${page.name}`, page.why === "window_failed" ? why.trimEnd() : `${why}${TOUCHES[page.touches]}`, [], () => sends(mine, does({ go_on: {} })), { face: FACE, sends: "Continue", closes: "Close", onward: true, above, below: [quiet("Not you? ", key("Get a different @name", { another: {} }, "plain")), back] });
       return true;
     }
     case "failed": {

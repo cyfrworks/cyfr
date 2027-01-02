@@ -561,10 +561,8 @@ test("where the system asks for the passkey itself, each page says what it is fo
     // Whoever made their account here is offered no other name.
     "failed no_key yours": [new RegExp(`^You aren’t signed inThis computer has no keyring.*Try again@ada is yours\\. Sign in with your passkey\\.${offers}$`), ["Try again", other]],
   };
-  // The host says that of its window on a Mac alone.
-  const failed = { page: "sign_in", step: "failed", why: "window_failed", passkey: true };
   const seen = new Set<string>();
-  for (const page of [...pages, failed]) {
+  for (const page of pages) {
     const [says, keys] = drawn[kind(page)] ?? [];
     assert.ok(says && keys, kind(page));
     seen.add(kind(page));
@@ -1125,7 +1123,7 @@ test("every step of an account that is made here is a page of the frame, by what
     working: /^Getting @ada…/,
     another: /^(@ada was just takenSomeone else got it a moment ago\.|Nobody gets @adminThat name is kept back\.) Your passkey and your recovery code still work\.@CancelUse this name$/,
     terms: /^The terms changedAccept them to get @ada\.Terms, version 2026-12-22-51d2361fOne account for each person\.CancelAccept$/,
-    finish: /^Finish getting @ada(.*(Two touches of your passkey finish it: one for the terms, one for your name\.|One touch of your passkey finishes it\.)ContinueNot you\? Get a different @name|Your Mac’s window didn’t open\. Your passkey may well be there; try again\.ContinueNot you\? Get a different @name|Its passkey isn’t on this computer any more\. Start again with a new one; @ada is still free\.Start again)$/,
+    finish: /^Finish getting @ada(.*(Two touches of your passkey finish it: one for the terms, one for your name\.|One touch of your passkey finishes it\.)ContinueNot you\? Get a different @name|Your Mac’s window didn’t open\. Your passkey may well be there; try again\.ContinueNot you\? Get a different @name|Its passkey isn’t on this computer any more\. Start again with a new one; @ada is still free\.Start again)Back$/,
     failed: /^@ada isn’t yours yet.*CancelTry again(Make it in your browser)?$/,
   };
   for (const { why, page, taken } of steps) {
@@ -1269,20 +1267,32 @@ test("whoever stopped halfway is told how often their passkey is asked, and may 
     [begun("one that was begun here and not finished"), "Two touches of your passkey finish it: one for the terms, one for your name."],
     [begun("the same where the terms are accepted already"), "One touch of your passkey finishes it."],
     // Where the system's window went wrong they read that, and not that their passkey is gone: the ways on are the same, and nothing of theirs is let go of.
-    [{ ...begun("one that was begun here and not finished"), why: "window_failed" }, "Your Mac’s window didn’t open. Your passkey may well be there; try again."],
+    [begun("the same where its window went wrong, which says nothing of that one"), "Your Mac’s window didn’t open. Your passkey may well be there; try again."],
   ] as const) {
-    // Whoever leaves it keeps what was begun, and comes back to it.
-    for (const [label, act] of [["Continue", { go_on: {} }], ["Get a different @name", { another: {} }], ["Escape", { cancel: {} }]] as const) {
+    // Whoever leaves it keeps what was begun, and comes back to it: by a quiet key, and by leaving the page.
+    for (const [label, act] of [["Continue", { go_on: {} }], ["Get a different @name", { another: {} }], ["Back", { cancel: {} }], ["Escape", { cancel: {} }]] as const) {
       const { shows, button, form, answered, labels, wait } = surfaced();
       const token = shows({ t: "page", page }, null);
-      assert.equal(form().textContent, `Finish getting @ada${says}ContinueNot you? Get a different @name`);
-      assert.deepEqual(labels(), ["Continue", "Get a different @name"]);
+      assert.equal(form().textContent, `Finish getting @ada${says}ContinueNot you? Get a different @nameBack`);
+      assert.deepEqual(labels(), ["Continue", "Get a different @name", "Back"]);
       wait(GUARD_MS);
       if (label === "Escape") form().dispatch("cancel");
       else button(label).click();
       await settle();
       assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "making", act }, token }, label);
     }
+  }
+  // Where the passkey that began it is gone no touch finishes it, so nothing goes on: the one way on begins anew, and the quiet key leaves it as it is.
+  for (const [label, act] of [["Start again", { another: {} }], ["Back", { cancel: {} }], ["Escape", { cancel: {} }]] as const) {
+    const { shows, button, form, answered, labels, wait } = surfaced();
+    const token = shows({ t: "page", page: begun("the same where the system has that one no more") }, null);
+    assert.equal(form().textContent, "Finish getting @adaIts passkey isn’t on this computer any more. Start again with a new one; @ada is still free.Start againBack");
+    assert.deepEqual(labels(), ["Start again", "Back"]);
+    wait(GUARD_MS);
+    if (label === "Escape") form().dispatch("cancel");
+    else button(label).click();
+    await settle();
+    assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "making", act }, token }, label);
   }
 });
 
@@ -1354,8 +1364,10 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
     ["one that was told nothing of what they signed, since no passkey that their account lists did that", /passkeyYour account doesn’t list that passkey\. Try another\.CE.*55d8Let this computer inBackSigned in/],
     ["the same where their account's record could not be trusted", /passkeyYour account’s record couldn’t be verified, so nothing was sent\.CE.*55d8Let this computer inBackSigned in/],
     ["the same where that record is of a later release than this app", /passkeyUpdate this app to use this account here\.CE.*55d8Let this computer inBackSigned in/],
-    // Only whoever is not signed in is told so: the first page has the key for it.
-    ["the same where there is no such account", /passkeyThat account doesn’t exist\. Go back and press Get your @name\.CE.*55d8Let this computer inBackSigned in/],
+    // Whoever is signed in has an account, and is offered no other.
+    ["the same where there is no such account", /passkeyThat account doesn’t exist\. Try another passkey\.CE.*55d8Let this computer inBackSigned in/],
+    // The system's window went wrong, which says nothing of whether their passkey is there: they read that, and the key asks again.
+    ["the same where the system's window went wrong", /passkeyYour Mac’s window didn’t open\. Your passkey may well be there; try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one that no browser was opened for", /passkeyNo browser opened\. Set a default browser, then try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one whose clock is too far from this device's", /passkeyThis computer’s clock may be wrong\. Set it, then try again\.CE.*55d8Let this computer inBackSigned in/],
     ["one whose person took too long", /passkeyThat took too long\. Try again\.CE.*55d8Let this computer inBackSigned in/],
@@ -1365,11 +1377,19 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
     shows({ t: "page", page: vectors.pages.find((it: Json) => it.why === why).page }, null);
     assert.match(form().textContent, says, why);
   }
-  // The system's window went wrong, which says nothing of whether their passkey is there: they read that, and the key asks again.
-  const wrong = structuredClone(vectors.pages.find((it: Json) => it.why === "the same where there is no such account").page);
-  for (const it of [wrong.adding, ...wrong.homes]) if (it.note?.waits?.passkey) it.note.waits.passkey = { failed: { why: "window_failed" } };
-  shows({ t: "page", page: wrong }, null);
-  assert.match(form().textContent, /passkeyYour Mac’s window didn’t open\. Your passkey may well be there; try again\.CE.*55d8Let this computer inBackSigned in/);
+  // Whoever is not signed in and used a passkey of no account has none: the page says the ways it has, and the key for a new one stands under the one that asks again. The host goes on to this CYFR once they have their name.
+  const none = vectors.pages.find((it: Json) => it.why === "the same where the passkey that they used is of no account, as of one that was not finished").page;
+  for (const [label, act] of [["Let this computer in", { confirm: { home: "https://carol.example" } }], ["Get your @name", { new: {} }], ["Sign in there", { confirm: { home: "https://carol.example", in_browser: true } }], ["Back", { stop: {} }]] as const) {
+    token = shows({ t: "page", page: none }, null);
+    assert.match(form().textContent, /^carol\.example asks for your passkeyThat account doesn’t exist\. Try another passkey, or get your @name\.CE.*55d8Let this computer inGet your @nameIs your passkey in your browser\? Sign in there, then you come back here\.Back$/);
+    assert.deepEqual(labels(), ["Let this computer in", "Get your @name", "Sign in there", "Back"]);
+    wait(GUARD_MS);
+    button(label).click();
+    await settle();
+    assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act }, token }, label);
+    // One thing is begun at a time: another page stands between two presses.
+    shows({ t: "page", page: waits.page }, null);
+  }
   // With CYFRs in the list, a page that goes to one leads back to them.
   const { page: list } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: Extract<HostPage, { page: "homes" }> };
   token = shows({ t: "page", page: { ...list, adding: { home: "https://carol.example", name: "carol.example", note: { no_home: {} } } } }, null);
