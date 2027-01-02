@@ -23,8 +23,6 @@ export interface Home {
   holds(card: string): boolean;
   /** Takes its person to `url`, a provider's page that the last answer named, or says on the page that is open why it could not. */
   visit(url: string): void;
-  /** Opens the page of its person's devices at their account beside this one, or says on the page that is open why it could not. Nothing comes back from there. */
-  devices(): void;
 }
 
 /** How others reach a home, as it says it: by the CYFR app with its private link, and at the address that a browser opens, from anywhere or inside its operator's own network alone. */
