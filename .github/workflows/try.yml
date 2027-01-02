@@ -5,37 +5,8 @@ concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 env: { RUN: "53303679593" }
 jobs:
-  documents:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund && npm run build --prefix web/prism
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
-  traced:
-    needs: documents
-    strategy: { fail-fast: false, matrix: { include: [{ architecture: arm64, on: windows-11-arm }, { architecture: x64, on: windows-2025 }] } }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 40
-    steps:
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/rust
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: native-documents, path: web/prism }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26, package-manager-cache: false }
-      - run: |
-          npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
-          set +e; set +o pipefail
-          apps/prism/package/tauri.sh build --no-bundle -- --locked 2>&1 | tee out | grep -E '^(error|warning: unused)' -A9 | sed 's/^/== b: /' | head -80; tail -3 out; ls -la apps/prism/target/release/prism.exe
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "traced-${{ matrix.architecture }}", path: apps/prism/target/release/prism.exe, if-no-files-found: error, retention-days: 1 }
   proof:
-    needs: traced
-    strategy: { fail-fast: false, matrix: { architecture: [arm64, x64], kind: [first, first2, sign] } }
+    strategy: { fail-fast: false, matrix: { architecture: [arm64, x64], kind: [first, sign, whole1, whole2] } }
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
@@ -49,11 +20,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with: { name: homes-arm64, path: homes, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: "traced-${{ matrix.architecture }}", path: traced }
+        with: { name: "traced-${{ matrix.architecture }}", path: traced, run-id: "53310972682", github-token: "${{ github.token }}" }
       - run: |
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
           tests/prism-app-proof/machine/emulator.sh
-      - env: { PROOF_MACHINE: homes/machine, TRACED: "${{ github.workspace }}\\traced\\prism.exe", KIND: "${{ startsWith(matrix.kind, 'first') && 'first' || 'sign' }}" }
+      - env: { PROOF_MACHINE: homes/machine, TRACED: "${{ github.workspace }}\\traced\\prism.exe", KIND: "${{ startsWith(matrix.kind, 'whole') && 'whole' || matrix.kind }}" }
         run: |
           set +e; set +o pipefail
           node tests/prism-app-proof/proof.mjs package/*.exe beside pictures >out 2>&1; c=$?
