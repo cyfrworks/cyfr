@@ -140,7 +140,7 @@ const (
 `
 	linkRotateHow = `  rotate  gives CYFR a new link, and the old one stops working. Use it if someone else may have a backup or the .env of this CYFR. Every computer that is let in stays let in. The ones that are connected are told the new link. One that is off or locked is not: it says how many need the link by hand. CYFR's addresses for a browser stay, and so do the sign-ins there
 `
-	linkExpectHow = `  expect [name]  prints the link for a new computer of a member who has no other computer to let it in with. For ten minutes that computer can ask to be let in. Only the member can let it in, on that computer, with their passkey. Leave the name out if there is only one member
+	linkExpectHow = `  expect [name]  prints the link for a new computer of a member who cannot open this CYFR anywhere to add it themselves. For ten minutes that computer can ask to be let in. Only the member can let it in, on that computer, with their passkey. Leave the name out if there is only one member
 `
 	linkRelayHow = `  relay <relay>  sends the link through your own relay, such as relay.example.com, which runs Tailscale's derper with a certificate that computers trust. If it is in your own network, the CYFR app reaches CYFR only from there, and the link also gives its address, as in derp.lan@10.0.0.5. 'cyfr access link relay tailscale' goes back to Tailscale's. This changes the link, and computers are told of it as with rotate
 `

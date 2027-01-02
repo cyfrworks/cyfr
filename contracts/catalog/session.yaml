@@ -172,13 +172,13 @@ operations:
     words:
       title: Lock
 
-  # A device unlocks the browser beside it, in two calls. Without a proof it
+  # A device unlocks a session of its person's, in two calls. Without a proof it
   # is given a challenge, which names the session to be. With the proof of
-  # that challenge it is given a ticket, which its browser posts once for the
+  # that challenge it is given a ticket, which its app posts once for the
   # session's cookie. Both are `cyfr-device-proof/v1`'s
   # (contracts/vectors/device_unlock.json).
   session.unlock:
-    summary: Open a session in the browser beside a device of yours.
+    summary: Open a session by a device of yours.
     effect: write
     planes: [external]
     caller: person
@@ -267,6 +267,9 @@ $defs:
     properties:
       # Where the browser reached this CYFR.
       address: { type: string, minLength: 1, maxLength: 300 }
+      # Of one on a computer that its person said isn't theirs: when it ends though
+      # a page of it is open. It ends a few minutes after its last page is closed.
+      at_latest: { $ref: "#/$defs/Time" }
       # The device that unlocked it.
       device: { $ref: "#/$defs/DeviceKey" }
       expires_at: { $ref: "#/$defs/Time" }

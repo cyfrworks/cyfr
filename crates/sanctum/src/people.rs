@@ -65,6 +65,13 @@ pub(crate) const SESSIONS: Head = Head::new("sanctum.session.changed");
 
 /// How long a session lasts.
 const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
+/// The same on a computer that isn't its person's, and how long it goes on there
+/// after the last word of a page of it. That leaves time to sign something on the
+/// account's pages, which takes the place of the home's own.
+const BORROWED_MS: u64 = 4 * 60 * 60 * 1_000;
+const AWAY_MS: u64 = 10 * 60 * 1_000;
+/// How much of that is over before it is written anew.
+const SEEN_MS: u64 = 60 * 1_000;
 /// Where on a home what an account signed comes back to: the kernel's own
 /// page, which hands a sign-in or a confirmation on.
 pub(crate) const RETURN_PATH: &str = "/login";
@@ -278,7 +285,7 @@ pub(crate) fn known_by(token: &Secret<String>) -> Digest {
     Digest::of(token.expose_secret().as_bytes())
 }
 
-/// The same of a ticket a device's browser posts (`prima::device::unlock`), or none
+/// The same of a ticket a device's app posts (`prima::device::unlock`), or none
 /// for what is no ticket.
 pub(crate) fn ticket_known_by(ticket: &Secret<String>) -> Option<Digest> {
     Ticket::digest_of(ticket.expose_secret())
@@ -454,6 +461,9 @@ pub type SessionToken = Secret<String>;
 pub struct NewSession {
     pub token: SessionToken,
     pub expires_at: WallTime,
+    /// Its end moves: it goes on with a page or a device that is there. So a browser
+    /// keeps it for no longer than it is open itself.
+    pub is_passing: bool,
 }
 
 /// Why an account is not read.
@@ -838,6 +848,29 @@ async fn closed(core: &Arc<Core>, account: &str) -> Result<(), Refusal> {
     ended.await
 }
 
+/// When a session ends whose page was last heard of at `now`, and that is over
+/// `at_latest`.
+fn seen_at(now: u64, at_latest: u64) -> u64 {
+    at_latest.min(now + AWAY_MS)
+}
+
+/// Has `session`, which goes on, go on until `until` in `tx`, where that is later.
+pub(crate) fn goes_on(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    mut session: SessionRow,
+    until: u64,
+) -> Result<(), Refusal> {
+    let ends = session.expires_at;
+    if !session.ended && tx.now().0 < ends && ends < until {
+        session.expires_at = until;
+        core.rows_mut(tx).set_session(&session)?;
+        let (ends, until) = (WallTime(ends), WallTime(until));
+        core.sessions.extend(tx, session.id, ends, until);
+    }
+    Ok(())
+}
+
 /// Ends `session` in `tx`. Its row refuses whatever is asked in it from here
 /// on, and whoever holds it is told once that has committed.
 pub(crate) fn end_session(
@@ -1148,6 +1181,7 @@ pub(crate) fn draw() -> Result<Drawn, Refusal> {
 pub struct People {
     core: Arc<Core>,
     client: Client,
+    borrowed: bool,
 }
 
 /// What whoever comes brought to be let in by, as its digest.
@@ -1499,6 +1533,8 @@ impl Admission {
         let signer = self.arrival.signer;
         let (person, _) = self.arrival.lets_in(core, tx)?;
         let now = tx.now().0;
+        let borrowed = self.arrival.question.borrowed;
+        let at_latest = borrowed.then(|| now + BORROWED_MS);
         let row = SessionRow {
             id: SessionId::mint(now, self.id),
             token: self.token,
@@ -1508,7 +1544,8 @@ impl Admission {
             ingress: self.ingress,
             device: None,
             opened_at: now,
-            expires_at: now + SESSION_MS,
+            expires_at: at_latest.map_or(now + SESSION_MS, |at| seen_at(now, at)),
+            at_latest,
             ended: false,
         };
         let rows = core.rows_mut(tx);
@@ -1532,14 +1569,23 @@ pub(crate) fn sign_in_at(core: &Core, origin: &str) -> Result<Request, Refusal> 
 
 impl People {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        let client = Client::default();
-        Self { core, client }
+        Self {
+            core,
+            client: Client::default(),
+            borrowed: false,
+        }
     }
 
     /// The same for whoever reaches the home from `client`: their tries at
     /// signing in are counted by it.
     pub fn at(self, client: Client) -> Self {
         Self { client, ..self }
+    }
+
+    /// The same for whoever says that the computer they are at is `borrowed`: the
+    /// session that what they are asked opens ends with its last page.
+    pub fn borrowing(self, borrowed: bool) -> Self {
+        Self { borrowed, ..self }
     }
 
     /// Asks whoever is at `origin` to sign in. The request is kept here
@@ -1553,7 +1599,7 @@ impl People {
             expires_at: WallTime(request.expires_at),
         };
         let now = self.core.store.now().0;
-        self.core.questions.asks(request, now);
+        self.core.questions.asks(request, self.borrowed, now);
         Ok(challenge)
     }
 
@@ -1615,6 +1661,7 @@ impl People {
         Ok(NewSession {
             token: Secret::new(said),
             expires_at: WallTime(session.expires_at),
+            is_passing: session.at_latest.is_some(),
         })
     }
 
@@ -1646,9 +1693,31 @@ impl People {
             session: Some(Session {
                 id: row.id,
                 going: going.ok_or(NOBODY)?,
+                at_latest: row.at_latest.map(WallTime),
             }),
             device: None,
         })
+    }
+
+    /// Hears that a page of `session` is open. One on a computer that isn't its
+    /// person's goes on by that, and any other has its time already.
+    pub async fn is_open(&self, session: &Session) -> Result<(), Refusal> {
+        let Some(at_latest) = session.at_latest else {
+            return Ok(());
+        };
+        let until = move |now| seen_at(now, at_latest.0);
+        let now = self.core.store.now().0;
+        if until(now) < session.expires_at().0 + SEEN_MS {
+            return Ok(());
+        }
+        let (core, id) = (self.core.clone(), session.id);
+        let goes_on = self.core.store.write(Lane::Control, move |tx| {
+            match core.rows(tx).session(id)? {
+                Some(row) => goes_on(&core, tx, row, until(tx.now().0)),
+                None => Ok(()),
+            }
+        });
+        goes_on.await
     }
 
     /// Ends the session `token` is of. What was admitted in it enters no

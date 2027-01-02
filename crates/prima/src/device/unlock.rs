@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A device's unlock of the browser beside it, and the lock that ends what
-//! it unlocked.
+//! A device's unlock of a session, and the lock that ends it.
 //!
 //! The device asks for a challenge that names the session to be, proves it,
-//! and is handed a ticket. Its browser brings the ticket in a fragment to
-//! this home's own page, which posts it once for the session's cookie. The
-//! home keeps the ticket's digest and never the ticket.
+//! and is handed a ticket, which its app posts once for the session's cookie.
+//! The home keeps the ticket's digest and never the ticket.
 
 use crate::b64;
 use crate::digest::Digest;
@@ -22,12 +20,11 @@ use super::proof::{Challenge, Proof};
 pub const UNLOCK: &str = "session.unlock";
 pub const LOCK: &str = "session.lock";
 
-/// Where the browser brings the ticket, in the address's fragment, and
-/// where the page there posts it.
+/// Where the app posts the ticket.
 pub const COMPLETE_PATH: &str = "/auth/device/complete";
 
-/// What the page posts, the ticket under the second name.
-pub const COMPLETE_FORM: [&str; 2] = ["_csrf_token", "ticket"];
+/// The one field of the form that it posts.
+pub const COMPLETE_FIELD: &str = "ticket";
 
 pub const TICKET_BYTES: usize = 32;
 

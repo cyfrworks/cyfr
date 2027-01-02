@@ -130,6 +130,7 @@
                           300
                         ]
                       },
+                      "at_latest": 9007199254740991,
                       "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "expires_at": 9007199254740991,
                       "here": true,

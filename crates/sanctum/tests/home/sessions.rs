@@ -1044,6 +1044,69 @@ async fn an_unlocked_session_goes_on_only_while_its_device_is_there() {
     not_let_in(&why_not(devices.refresh(&person).await));
 }
 
+/// On a computer that whoever signs in says isn't theirs, a session goes on while a
+/// page of it is heard of, for ten minutes after that, and for four hours in all.
+/// *Security* says that of it, and of no other.
+#[tokio::test]
+async fn a_session_on_a_borrowed_computer_ends_with_its_last_page() {
+    let home = home();
+    let me = home.alice().await;
+    let people = || home.sanctum.people();
+    let borrows = async || {
+        let asked = people().borrowing(true).challenge(ORIGIN).await.unwrap();
+        let signed = SignInAnswer {
+            signed: alice().passkey_signs(&asked.request),
+            origin: ORIGIN.to_owned(),
+            ingress: Ingress::Loopback,
+        };
+        let token = people().sign_in(signed).await.unwrap().token;
+        let caller = home.finds(&token).await.unwrap();
+        (caller.session().unwrap().clone(), token)
+    };
+    let is_open = async |session: &Session| people().is_open(session).await.unwrap();
+    let (away, whole) = (10 * MINUTE_MS, 4 * HOUR_MS);
+
+    // Nobody hears of a page of it.
+    let (session, token) = borrows().await;
+    let start = home.clock.now().0;
+    assert_eq!(session.expires_at().0, start + away);
+    let listed = home.listed(&me).await["sessions"].clone();
+    for of in listed.as_array().unwrap() {
+        let is_it = of["session"] == json!(session.id());
+        let at_latest = is_it.then(|| json!(start + whole));
+        assert_eq!(of.get("at_latest"), at_latest.as_ref());
+    }
+    home.clock.advance_ms(away - 1);
+    assert!(home.finds(&token).await.is_ok());
+    home.clock.advance_ms(1);
+    assert!(home.finds(&token).await.is_err());
+    is_open(&session).await;
+    assert!(home.finds(&token).await.is_err(), "it is over for good");
+
+    // While one is open it goes on, which is written once a minute at the most.
+    let (session, token) = borrows().await;
+    let start = home.clock.now().0;
+    home.clock.advance_ms(MINUTE_MS - 1);
+    is_open(&session).await;
+    assert_eq!(session.expires_at().0, start + away);
+    while home.clock.now().0 < start + whole - 2 * MINUTE_MS {
+        home.clock.advance_ms(MINUTE_MS);
+        is_open(&session).await;
+        assert!(home.finds(&token).await.is_ok());
+        let ends = session.expires_at().0 - start;
+        assert!(ends <= whole, "{ends}");
+    }
+    home.clock.advance_ms(2 * MINUTE_MS);
+    is_open(&session).await;
+    assert!(home.finds(&token).await.is_err());
+
+    // Any other has its own time from the beginning.
+    let own = me.session().unwrap();
+    let until = own.expires_at();
+    is_open(own).await;
+    assert_eq!(own.expires_at(), until);
+}
+
 #[tokio::test]
 async fn a_lock_ends_the_one_session_it_was_signed_for() {
     let home = home();

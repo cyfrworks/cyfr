@@ -63,7 +63,7 @@ pub enum Purpose {
     Connect(Came),
     /// A new certificate.
     Renew(Came),
-    /// A session in the browser beside it, by the name it will have.
+    /// A session of its person's, by the name it will have.
     Unlock { session: Id },
 }
 
