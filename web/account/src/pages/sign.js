@@ -41,7 +41,7 @@ function current(request, now) {
   return request
 }
 
-/** The request a fragment carries whose answer goes back to the CYFR that asks, refused when malformed (`bad_link`), where it lets a computer in, which only this page asks, or past its expiry at `now`. */
+/** The request a fragment carries whose answer goes back to the CYFR that asks, refused when malformed, where it lets a computer in (`bad_link`), whose answer goes to the app, or past its expiry at `now`. */
 export function readSigned(text, now) {
   const request = readRequest(parseFragment(text))
   if (request.purpose === "let_in") refuse("bad_link")
@@ -78,8 +78,10 @@ export async function sign(request, env, made = null) {
 export async function run(doc, env) {
   let request
   try {
-    request = readRequest(parseFragment(env.location.hash.slice(1)))
-    if (request.purpose === "let_in") return await letsIn(doc, env, request)
+    const text = env.location.hash.slice(1)
+    request = readRequest(parseFragment(text))
+    for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#request=${text}`)
+    if (request.purpose === "let_in") return letsIn(doc, env, request)
     current(request, env.now())
     // Nothing to press is shown before the change is: a record is drawn, or
     // refuses the request, once it is found to be the one it signs or not.
@@ -89,8 +91,6 @@ export async function run(doc, env) {
     only(doc, "refused")
     return
   }
-  $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
-  $(doc, "new-link").setAttribute("href", `new#request=${env.location.hash.slice(1)}`)
   // A change is signed by somebody who has an @name.
   showWays(doc, request.purpose === "sign_in")
   only(doc, "ask")

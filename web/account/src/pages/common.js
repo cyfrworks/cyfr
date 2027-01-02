@@ -70,7 +70,7 @@ export async function namedByPasskey(env, dir, own = null, asked = env.random(32
   const {state, entries} = await dir.read(picked.identifier).catch((error) => {
     throw error.reason === "not_found" && !own ? new Refusal("no_such_account") : error
   })
-  const passkey = state.keys.find((key) => key.kind === "passkey" && key.credential_id === b64(picked.credentialId))
+  const passkey = state.keys.find(({credential_id}) => credential_id === b64(picked.credentialId))
   if (!passkey) refuse("unknown_passkey")
   const {origin, host} = directoryOrigin(dir.url)
   if ((await verifyAssertion(proofOf(picked), unb64(passkey.pub, 65), asked, origin, host)) !== "ok") refuse("not_proven")
@@ -101,14 +101,14 @@ export function untilOver(doc, env, expiresAt, ends) {
  * The end of a page that signs what the app asked. It shows `signed` once
  * `hands` was given the link that hands the app what was signed, which the app
  * takes until `expiresAt`. From then on a prompt that is still open gives
- * nothing any more, and the page shows `over` where it handed nothing over, and
+ * nothing any more, and the page shows `over` (or the section named so) where it handed nothing over, and
  * `handed` where it did: only the app knows whether it took that, so the words
  * there are true either way. Return leads back to the app, by that link or by
  * `none`, and is a button, over which no browser shows where it leads. The
  * page's address, `own`, holds the request no more: loaded again, or found in
  * the browser's history, it asks nobody anything.
  */
-export function endsForApp(doc, env, own, {expiresAt, none}) {
+export function endsForApp(doc, env, own, {expiresAt, none, over = "over"}) {
   const back = $(doc, "return")
   let link
   const ends = (section, leads) => {
@@ -120,7 +120,7 @@ export function endsForApp(doc, env, own, {expiresAt, none}) {
     back.disabled = false
     only(doc, section)
   }
-  const isOver = untilOver(doc, env, expiresAt, () => ends(link === undefined ? "over" : "handed", none))
+  const isOver = untilOver(doc, env, expiresAt, () => ends(link === undefined ? over : "handed", none))
   back.addEventListener("click", () => {
     isOver()
     env.navigate(link)
@@ -160,10 +160,6 @@ export async function requestByPasskey(env, registry, session, operation, body) 
   return sent({...request, sig: Object.fromEntries(Object.entries(proofOf(made)).map(([part, bytes]) => [part, b64(bytes)]))})
 }
 
-/** The entry that adds the device key `device` to the session's account, signed by its passkey. */
-export const deviceAdded = (env, session, device) =>
-  signedByPasskey(env, session, next(session.state, "add_key", {key: device}, {at: env.now(), signer: session.passkey.kid}))
-
 /** What a person calls the account `identifier`: its name as the registry answers it, or the identifier of one with none. */
 export async function shownName(place, identifier) {
   const found = await place.registry.nameOf(identifier)
@@ -198,7 +194,7 @@ export async function newPasskey(env, identifier, name, exclude = []) {
 }
 
 /** The passkeys that `state` lists, by their raw credential ids: none that an authenticator is to replace with a new one. */
-export const listedPasskeys = ({keys}) => keys.filter(({kind}) => kind === "passkey").map(({credential_id}) => unb64(credential_id, 1, 1023))
+export const listedPasskeys = ({keys}) => keys.map(({credential_id}) => unb64(credential_id, 1, 1023))
 
 /**
  * Append `entry` and answer the log read after it. A `retry` of an entry
@@ -259,7 +255,7 @@ export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length +
 export const toldApart = (items, text, code) =>
   items.map((item) => (items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item)))
 
-/** When each listed key was added, the `at` of the entry that listed it last, and a passkey's maker where that entry named one this page knows. */
+/** When each listed passkey was added, the `at` of the entry that listed it last, and its maker where that entry named one this page knows. */
 function addedAt(entries) {
   const added = new Map()
   for (const entry of entries) {
@@ -270,14 +266,14 @@ function addedAt(entries) {
 }
 
 /**
- * The keys an account's log lists, each with the `label` the pages list it
- * by (`keyLabel`); `current` is the kid of the passkey in use, where one is.
- * Keys whose labels read alike end them with their short codes.
+ * The passkeys an account's log lists, each with the `label` the pages list it
+ * by (`keyLabel`); `current` is the kid of the one in use, where one is.
+ * Those whose labels read alike end them with their short codes.
  */
 export function listing({state, entries}, current = null) {
   const added = addedAt(entries)
-  const keys = state.keys.map(({kid, kind}) => {
-    const key = {kid, kind, ...added.get(kid), current: kid === current}
+  const keys = state.keys.map(({kid}) => {
+    const key = {kid, ...added.get(kid), current: kid === current}
     return {...key, label: keyLabel(key)}
   })
   const labels = toldApart(keys, ({label}) => label, ({kid}) => shortCode(kid))
@@ -285,11 +281,9 @@ export function listing({state, entries}, current = null) {
 }
 
 /**
- * How the pages list one key: a passkey by its maker, a device by its short
- * code, and when it was added, in the one form a person reads a time
- * (`shownTime/2`).
+ * How the pages list one passkey: by its maker and when it was added, in the one
+ * form a person reads a time (`shownTime/2`).
  */
-export function keyLabel({kid, kind, maker, at, current}, locale = undefined) {
-  const what = kind === "device" ? `Device ${shortCode(kid)}` : maker ? `${maker} passkey` : "Passkey"
-  return `${what}${current ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`
+export function keyLabel({maker, at, current}, locale = undefined) {
+  return `${maker ? `${maker} passkey` : "Passkey"}${current ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`
 }

@@ -7,7 +7,7 @@
 
 use crate::digest::{Digest, encode_hex};
 use crate::identity::grammar::{Fields, Home, encoded, some_bytes};
-use crate::identity::{MAX_CREDENTIAL_ID_BYTES, Verifier};
+use crate::identity::{Key, MAX_CREDENTIAL_ID_BYTES, Verifier};
 use crate::json::{self, Value, object};
 use crate::secret::eq_ct;
 
@@ -207,21 +207,14 @@ impl std::fmt::Debug for Registration {
     }
 }
 
-/// The key of a passkey that was just made.
-#[derive(Clone, PartialEq, Eq)]
+/// A passkey that was just made, as an account lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registered {
-    /// Its uncompressed point. That it is one of the curve is the caller's to
-    /// ask, with its own curves.
-    pub point: [u8; 65],
-    pub credential_id: Vec<u8>,
+    /// That its point is one of the curve is the caller's to ask, with its own
+    /// curves.
+    pub key: Key,
     /// Which maker's authenticator it is in, where that says so.
     pub aaguid: Option<String>,
-}
-
-impl std::fmt::Debug for Registered {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "passkey {}", Digest::of(&self.point))
-    }
 }
 
 /// Why a registration is none of its challenge, by the first check that fails.
@@ -369,8 +362,10 @@ impl Registration {
             return Err(Unasserted::Malformed.into());
         }
         Ok(Registered {
-            point,
-            credential_id: id.to_vec(),
+            key: Key {
+                point,
+                credential_id: id.to_vec(),
+            },
             aaguid: maker(aaguid),
         })
     }
@@ -420,8 +415,8 @@ mod tests {
             let made = registration(case).verify(&challenge, &origin);
             let made = made.unwrap_or_else(|why| panic!("{}: {why:?}", case["name"]));
             let result = &case["result"];
-            assert_eq!(made.point.to_vec(), bytes(&result["pub"]));
-            assert_eq!(made.credential_id, bytes(&result["credential_id"]));
+            assert_eq!(made.key.point.to_vec(), bytes(&result["pub"]));
+            assert_eq!(made.key.credential_id, bytes(&result["credential_id"]));
             assert_eq!(made.aaguid.as_deref(), result["aaguid"].as_str());
         }
         let refused = vectors.cases("refused");
@@ -461,10 +456,10 @@ mod tests {
                 let Ok(other) = changed.verify(&challenge, &origin) else {
                     continue;
                 };
-                assert_eq!(other.credential_id, made.credential_id, "{at}");
+                assert_eq!(other.key.credential_id, made.key.credential_id, "{at}");
                 // The point is the host's to ask, and the last 64 bytes but three.
                 let ends = whole.attestation.len() - 67;
-                assert!(other.point == made.point || at >= ends, "{at}");
+                assert!(other.key.point == made.key.point || at >= ends, "{at}");
             }
         }
     }

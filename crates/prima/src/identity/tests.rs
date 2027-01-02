@@ -16,7 +16,8 @@ use crate::testkit::{Vectors, integer, text, vectors};
 
 type Json = serde_json::Value;
 
-pub(super) struct Curves;
+/// Both curves, as whoever holds a signature checks it.
+pub(crate) struct Curves;
 
 impl Verifier for Curves {
     fn ed25519(&self, key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
@@ -151,7 +152,6 @@ fn identity_chains() {
             | Unfollowed::UnexpectedGenesis
             | Unfollowed::BrokenLink
             | Unfollowed::WrongSigner
-            | Unfollowed::DeviceSigned
             | Unfollowed::DuplicateKey => (None, None),
         };
         let said = |member: &str| error.get(member).and_then(Json::as_str);
@@ -248,6 +248,7 @@ fn sign_in_requests() {
             "answer_refusals",
             "fragments",
             "verify",
+            "apart",
         ],
         &[],
     );
@@ -266,7 +267,6 @@ fn sign_in_requests() {
         "let_in",
         "let_in_back",
         "let_in_by_link",
-        "let_in_unlisted",
         "sign_in",
     ];
     assert_eq!(names, all);
@@ -388,6 +388,33 @@ fn sign_in_answers() {
     }
 }
 
+/// What a passkey signed for one thing is good for no other, whoever brings it where.
+#[test]
+fn each_thing_that_a_passkey_signs_is_apart() {
+    let vectors = vectors("sign_in");
+    let public = &vectors.section("keys")["passkey_1"]["public"];
+    let point = crate::b64::decode_url(text(public)).unwrap();
+    let point: [u8; 65] = point.try_into().unwrap();
+    let directory = Address::parse(text(vectors.section("directory"))).unwrap();
+    let all = vectors.cases("apart");
+    assert_eq!(all.len(), 6);
+    for made in all {
+        let assertion = web_authn::Assertion::read(&value(&made["assertion"])).unwrap();
+        for asked in all {
+            let digest = Digest::of(text(&asked["text"]).as_bytes());
+            assert_eq!(digest, bare(text(&asked["digest"])), "{}", asked["name"]);
+            let came = assertion.verify(&point, &digest, &directory.home(), &Curves);
+            let came = came.map_err(|why| why.name());
+            let wanted = if made["name"] == asked["name"] {
+                Ok(())
+            } else {
+                Err("wrong_challenge")
+            };
+            assert_eq!(came, wanted, "{} for {}", made["name"], asked["name"]);
+        }
+    }
+}
+
 #[test]
 fn sign_in_verify() {
     let vectors = vectors("sign_in");
@@ -412,14 +439,16 @@ fn sign_in_verify() {
         let given = &vectors.section("answers")[text(&case["answer"])];
         let checked =
             match answer(&given["kind"], &given["answer"]).unwrap() {
-                Answer::Device(answer) => answer
-                    .verify(request, &account, &home, now, &Curves)
-                    .map(|key| assert_eq!(key.kid(), answer.kid)),
+                Answer::Device(answer) => {
+                    let key = &vectors.section("keys")[text(&case["key"])]["public"];
+                    let key = bytes(&value(key)).unwrap();
+                    answer.verify(request, &key, &home, now, &Curves)
+                }
                 Answer::Passkey(answer) => answer
                     .verify(request, &account, &home, now, &Curves)
                     .map(|key| {
                         let listed = account.passkey(&answer.credential_id).unwrap();
-                        assert_eq!(key, listed.0);
+                        assert_eq!(key, listed);
                     }),
             };
         let expected = match case.get("error") {

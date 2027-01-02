@@ -6,12 +6,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="build" content="b51feb155a4318fd">
-<title>Your devices</title>
+<meta name="build" content="@build">
+<title>Your passkeys</title>
 <link rel="stylesheet" href="account.css">
 <script src="account.js" defer></script>
 </head>
-<body data-page="devices">
+<body data-page="passkeys">
 <header><span class="mark">CYFR</span></header>
 <main>
 <section id="opening">
@@ -22,15 +22,15 @@
 <p id="refused-text"></p>
 </section>
 <section id="ask" hidden>
-<h1>Your devices</h1>
-<p>See, add or remove your passkeys and devices.</p>
+<h1>Your passkeys</h1>
+<p>See, add or remove the passkeys that open your account.</p>
 <div class="actions"><button type="button" class="primary" id="open">Use your passkey</button></div>
 <p class="error" id="ask-error" role="alert" hidden></p>
 <p>Is your passkey on your phone or tablet? Press <strong>Use your passkey</strong> and choose it, if your browser offers that. Scan the QR code; both devices need Bluetooth on.</p>
 <p>No passkey you can use here? <a href="recover">Use your recovery code</a>, only on your own computer or phone — never type it on someone else's.</p>
 </section>
 <section id="list" hidden>
-<h1>Your devices</h1>
+<h1>Your passkeys</h1>
 <p class="account" id="whose" hidden></p>
 <ul class="keys" id="keys"></ul>
 <p id="removed-note" role="status" hidden></p>
@@ -61,6 +61,10 @@
 <div class="actions"><button type="button" class="primary" id="add-passkey">Add a passkey</button></div>
 <p class="hint" id="add-note" role="status" hidden></p>
 <p class="error" id="list-error" role="alert" hidden></p>
+<h2>Recovery code</h2>
+<p class="hint">It opens your account without a passkey. To end it, <a href="recover">use it</a> and press Replace everything: you get a new one.</p>
+<h2>Computers</h2>
+<p class="hint">They are not on your account. Each CYFR shows those it let in under Settings, Security. Remove a lost one there.</p>
 <h2>Publishing keys</h2>
 <p class="hint">What your CYFRs publish with. <a href="publishing">See your publishing keys</a>.</p>
 </section>

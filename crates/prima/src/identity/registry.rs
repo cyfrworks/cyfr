@@ -376,7 +376,7 @@ mod tests {
     use crate::identity::recovery::{self, Recovery};
     use crate::identity::tests::Curves;
     use crate::identity::web_authn::{Assertion, Registration};
-    use crate::identity::{Change, Entry, Key, State};
+    use crate::identity::{Change, Entry, State};
     use crate::testkit::{integer, own_vectors, text, vectors};
 
     type Json = serde_json::Value;
@@ -469,17 +469,14 @@ mod tests {
             client_data: part(&asked["client_data"]),
         };
         let made = made.verify(&bytes(&asked["challenge"]), &home).unwrap();
-        let point = made.point;
+        let point = made.key.point;
         let mut second = Entry {
             prev: Some(first.hash()),
             seq: 1,
             at: integer(&times["passkey"]),
             signer,
             change: Change::AddKey {
-                key: Key::Passkey {
-                    point,
-                    credential_id: made.credential_id,
-                },
+                key: made.key,
                 aaguid: made.aaguid,
             },
             signature: None,

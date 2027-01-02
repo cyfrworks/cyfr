@@ -7,7 +7,7 @@
 //   node proof.mjs OUT_DIR PAGES POLL_MS FRESHNESS_MS
 //
 // The person has three browsers, each with passkeys of its own: the laptop's,
-// the phone's and a new device's. The account's pages are driven as a person
+// the phone's and a new computer's. The account's pages are driven as a person
 // drives them (../browser/account.mjs), and the home is asked what it holds by
 // the session each browser was given (../lib/home.mjs). That a session ended is
 // heard on a socket it has open, so nothing asks again and again.
@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 
 import { Home } from "../lib/home.mjs";
-import { closeAccount, createAccount, devicesPage, passkeys, readLog, recoveryPage, refusedPasskey, sessionCookie, setUp, signIn, usePasskey, whileUnreachable } from "../browser/account.mjs";
+import { closeAccount, createAccount, passkeys, passkeysPage, readLog, recoveryPage, refusedPasskey, saysWho, sessionCookie, setUp, signIn, usePasskey, whileUnreachable } from "../browser/account.mjs";
 import { ask as asks, askHome, homeOf, launchBrowser, readHomes, redact, routedNamed, sleep, startProxy } from "../browser/lib.mjs";
 
 const [outDir, pages, ...times] = process.argv.slice(2);
@@ -133,6 +133,12 @@ async function main(browser, proxy) {
   assert.deepEqual([again.landed, again.reason], [false, "setup_closed"]);
   step("sign_in: they set the home up by signing in with it, administer it, and the setup link is good once");
 
+  // app
+  const said = await saysWho(laptop, laptopKeys, { directory: DIR });
+  assert.deepEqual([said.section, said.error, said.answer?.challenge, said.answer?.identifier], ["signed", null, said.attempt, identifier]);
+  assert.equal((await readLog(DIR, identifier)).head, log.head);
+  step("app: one signature over the app's number tells it who they are, and changes nothing of their account");
+
   // refused_passkey
   const refused = await refusedPasskey(await opens(), passkeys(), A);
   assert.deepEqual(refused, { error: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.", atOnce: true, stays: true, carries: true, recover: "enter" });
@@ -157,8 +163,8 @@ async function main(browser, proxy) {
   assert.equal((await onPhone.call("athanor.get", {})).athanor.person, me.person);
   assert.equal((await listed(onLaptop)).length, 2);
   const [phoneSync, laptopSync] = [await onPhone.sync(), await onLaptop.sync()];
-  const devices = await devicesPage(laptop, laptopKeys, { directory: DIR, identifier });
-  assert.equal((await devices.removeKey(phoneKid)).done, true);
+  const own = await passkeysPage(laptop, laptopKeys, { directory: DIR, identifier });
+  assert.equal((await own.removeKey(phoneKid)).done, true);
   const gone = await endsWithin(phoneSync, Date.now(), POLL_MS + READ_MS, "the phone's session");
   assert.equal(await why(onPhone), "not_signed_in");
   assert.deepEqual((await listed(onLaptop)).map((one) => one.here), [true]);

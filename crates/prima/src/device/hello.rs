@@ -8,9 +8,12 @@
 //! (`Came`), so that its answer is good on the connection it was given on and on
 //! no other. It signs none whose audience is another address than the one it
 //! went to.
+//!
+//! That proves which key is at the other end, and nothing of whose it is: a
+//! passkey says that (`sign_in::Purpose::LetIn`).
 
+use crate::identity::Verifier;
 use crate::identity::sign_in::{DeviceAnswer, Request, Unanswered};
-use crate::identity::{Key, State, Verifier};
 use crate::json::{Members, Value};
 
 use super::came::Came;
@@ -30,16 +33,16 @@ pub fn signing_bytes(request: &Request, came: &Came) -> String {
     written(&Value::Object(members))
 }
 
-/// The device of `account` that signed `request`, which this home minted for
-/// the connection and holds, and came as the home sees it.
-pub fn verify<'a>(
+/// Whether the device whose hello said `key` signed `request`, which this home
+/// minted for the connection and holds, and came as the home sees it.
+pub fn verify(
     answer: &DeviceAnswer,
     (request, came): (&Request, &Came),
-    account: &'a State,
+    key: &[u8; 32],
     now: u64,
     verifier: &dyn Verifier,
-) -> Result<&'a Key, Unanswered> {
+) -> Result<(), Unanswered> {
     let signed = signing_bytes(request, came);
     let home = &request.audience;
-    answer.verify_over(signed.as_bytes(), request, (account, home), now, verifier)
+    answer.verify_over(signed.as_bytes(), request, (key, home), now, verifier)
 }

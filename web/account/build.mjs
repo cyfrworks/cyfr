@@ -48,7 +48,7 @@ const built = async () => {
       { in: "main.js", out: "account" },
       { in: "sw.js", out: "sw" },
       { in: "open.js", out: "open" },
-      ...["new", "sign", "device", "recover", "devices", "publishing", "open"].map((page) => `${page}.html`),
+      ...["new", "sign", "app", "recover", "passkeys", "publishing", "open"].map((page) => `${page}.html`),
       "account.css",
     ],
     bundle: true,
