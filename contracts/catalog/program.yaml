@@ -820,7 +820,8 @@ $defs:
       columns: { $ref: "#/$defs/Columns" }
       rows: { $ref: "#/$defs/Rows" }
       # Its maker's own sign-in in its place, for one that your Aqua thinks
-      # with and that keeps a folder, as it was at this revision.
+      # with and that keeps a folder, as it was at this revision. Another one of
+      # this program that is still open ends by it.
       sign_in: { $ref: "#/$defs/Revision" }
   Close:
     type: object

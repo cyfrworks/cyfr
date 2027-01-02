@@ -121,6 +121,83 @@ func TestSwitchFenceRefusesAStalePreview(t *testing.T) {
 	}
 }
 
+// A change that failed may have started CYFR without the address it drops, and
+// signed out whoever signed in there: its sentence says so, also where a kill
+// interrupted the rollback, and of no change that keeps the address, as one of
+// the private link, whether or not the old head is served again.
+func TestARollbackSaysWhoMayHaveToSignInAgain(t *testing.T) {
+	const again = "CYFR is back on its previous address"
+	const signIn = "Browsers that signed in at the old address may have to sign in again."
+	for name, c := range map[string]struct {
+		to   Target
+		kill string
+		says bool
+	}{
+		"dropped":             {Target{Browser: BrowserNone}, "", true},
+		"dropped and resumed": {Target{Browser: BrowserNone}, "env:rollback", true},
+		"kept":                {Target{Browser: BrowserDomain, Domain: "home.example.com", ACMEEmail: "ops@example.com"}, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			h.fake.startStack(t, h.head())
+			if _, err := h.e.Switch(bg, h.request(id(1), domainTarget, "")); err != nil {
+				t.Fatal(err)
+			}
+			r := h.request(id(2), c.to, "")
+			fails := map[bool]string{true: "CYFR_BROWSER=none", false: "CADDY_ACME_EMAIL=ops@example.com"}[c.says]
+			unhealthyWhen(h, fails)
+			var err error
+			if c.kill == "" {
+				_, err = h.e.Switch(bg, r)
+			} else {
+				h.killAt(c.kill, func(e *Engine) { e.Switch(bg, r) })
+				unhealthyWhen(h, fails)
+				receipts, rerr := h.e.Resume(bg)
+				if rerr != nil || len(receipts) != 1 {
+					t.Fatalf("resume answered %+v, %v", receipts, rerr)
+				}
+				err = receipts[0].Refusal()
+			}
+			if refusalCode(err) != "access_rolled_back" {
+				t.Fatalf("the change answered %v", err)
+			}
+			says := err.(*Refusal).Message()
+			if strings.Contains(says, again) != c.says || strings.Contains(says, signIn) != c.says {
+				t.Errorf("the sentence reads %q", says)
+			}
+		})
+	}
+}
+
+// The same where Tailscale does not serve the old head either.
+func TestARollbackToATailnetThatIsNotServedSaysWhoMayHaveToSignInAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		to    Target
+		fails string
+		says  bool
+	}{
+		"the private link": {LinkTarget(LinkOn), "CYFR_LINK=on", false},
+		"no address":       {Target{Browser: BrowserNone}, "CYFR_BROWSER=none", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			h.fake.startStack(t, h.head())
+			h.toTailnet(1, testKey, false)
+			r := h.request(id(3), c.to, "")
+			h.fake.st.Volumes[stateVolume].HTTPS = false
+			unhealthyWhen(h, c.fails)
+			rc, err := h.e.Switch(bg, r)
+			if refusalCode(err) != "access_rolled_back" || rc.Payload["local"] != "tailnet_https_off" {
+				t.Fatalf("the change answered %+v, %v", rc, err)
+			}
+			says := rc.Refusal().Message()
+			if !strings.Contains(says, "Tailscale does not serve it") || strings.Contains(says, "CYFR is back on its previous address") != c.says || strings.Contains(says, "sign in again") != c.says {
+				t.Errorf("the sentence reads %q", says)
+			}
+		})
+	}
+}
+
 // A failed start: the target's proxy starts, CYFR's health fails.
 // The target's proxy and cyfr are stopped and verified stopped before
 // .env is restored or the old head starts; the receipt says rolled back,
@@ -144,8 +221,9 @@ func TestRollbackStopsTheTargetBeforeRestoringTheOldHead(t *testing.T) {
 	if refusalCode(err) != "access_rolled_back" || rc.Outcome != "rolled_back" {
 		t.Fatalf("switch answered %+v, %v", rc, err)
 	}
-	if !strings.Contains(err.(*Refusal).Message(), "could not start as anyone on the internet") || !strings.Contains(err.(*Refusal).Message(), unhealthyWords) {
-		t.Errorf("the sentence reads %q", err.(*Refusal).Message())
+	// It had no address for a browser to drop, so nobody is signed out.
+	if says := err.(*Refusal).Message(); !strings.Contains(says, "could not start as anyone on the internet") || !strings.Contains(says, unhealthyWords) || strings.Contains(says, "sign in again") {
+		t.Errorf("the sentence reads %q", says)
 	}
 	if h.head().Digest() != old.Digest() {
 		t.Error(".env does not hold the old head again")

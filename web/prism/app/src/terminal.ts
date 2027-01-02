@@ -58,6 +58,8 @@ const isMac = (): boolean => /^Mac/.test(globalThis.navigator?.platform ?? "");
 
 export interface Shown {
   program: string;
+  /** What its person knows it as, where that is not its name here. */
+  called?: string | undefined;
   session: string;
   /** At which size it was opened from here just now: then all that it writes is of now. */
   opened?: Size | undefined;
@@ -153,12 +155,12 @@ function linesOf(text: string): string[] {
 }
 
 /** Shows the terminal of a session and has its person type to it, until `end`. */
-export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, session, opened }: Shown, on: Hears): Terminal {
-  const words = el("span", {}, `Your keys go to ${program}. Press Ctrl+M to leave it.`);
+export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, called = program, session, opened }: Shown, on: Hears): Terminal {
+  const words = el("span", {}, `Your keys go to ${called}. Press Ctrl+M to leave it.`);
   const described = `typing-${session}`;
   words.setAttribute("id", described);
-  const log = screenOf(program);
-  const field = el("textarea", { class: "types", "aria-label": `Type to ${program}`, "aria-describedby": described, autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false", rows: "1" });
+  const log = screenOf(called);
+  const field = el("textarea", { class: "types", "aria-label": `Type to ${called}`, "aria-describedby": described, autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false", rows: "1" });
   const follow = following(log);
   const said = el("p", { class: "unseen", role: "status" });
   const notes = el("p", { class: "quiet", role: "status" });
@@ -378,7 +380,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     const more = pasted.length - PREVIEW;
     const yes = button(`Paste ${pasted.length} lines`, done(goes));
     asks.replaceChildren(
-      el("p", {}, `Paste these ${pasted.length} lines? ${program} may act on each one as it arrives.`),
+      el("p", {}, `Paste these ${pasted.length} lines? ${called} may act on each one as it arrives.`),
       el("pre", {}, [...pasted.slice(0, PREVIEW), ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")),
       el("div", { class: "acts" }, yes, button("Don’t paste", done())),
     );

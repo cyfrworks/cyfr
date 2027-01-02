@@ -83,6 +83,8 @@ export interface Field {
   optional?: boolean;
   /** It names the thing that the form writes. */
   names?: true;
+  /** Few need it: it is folded away under *Advanced*, unless something stands there. */
+  advanced?: "folded" | "open";
   /** What it does, for whoever does not know the word. */
   about?: string;
   /** What such a thing looks like. */
@@ -282,6 +284,8 @@ export class Page implements View {
   readonly ground: Ground;
   /** It shows more of the home than what it lists, and that is read only as the page is opened. */
   shows = false;
+  /** Goes on with the program of this name, which its person signed for here before the page was loaded anew. */
+  added?: (program: string) => void;
   /** Is told of each refusal of what this page asks for, first: one it takes up is said nowhere else. */
   refused?: (why: Refused) => boolean;
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
@@ -293,6 +297,8 @@ export class Page implements View {
   readonly #hands: (() => void)[] = [];
   /** The lists that were ever made for this page. */
   readonly #lists: { element: HTMLElement; anew(): unknown }[] = [];
+  /** What else of it is read, besides its lists. */
+  readonly #others: (() => unknown)[] = [];
   /** Which opening of what was handed back is waited for: the last one, until the line is gone. */
   readonly #opening = turns();
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -562,6 +568,8 @@ export class Page implements View {
         for (const { field, label, read, wants } of made) {
           const value = read();
           const wanted = wants?.();
+          // What is said of it is of something that is in sight.
+          if (field.advanced) more.open ||= wanted !== undefined || (value === undefined && !field.optional);
           if (wanted !== undefined) throw new Missing(wanted);
           if (value === undefined && !field.optional) throw new Missing(`${label} is missing or can’t be read.`);
           if (value !== undefined) filled[field.name] = value;
@@ -632,10 +640,13 @@ export class Page implements View {
       itself.cancelled?.();
     };
     // No form element: a sandboxed page submits none.
-    const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) => {
+    const shows = ({ field, label, element }: (typeof made)[number]) => {
       const about = field.about !== undefined && el("small", {}, field.about);
       return field.make ? el("fieldset", {}, el("legend", {}, label), about, element) : el("label", {}, el("span", {}, label), about, element);
-    }));
+    };
+    const [few, most] = [true, false].map((isFew) => made.filter(({ field }) => (field.advanced !== undefined) === isFew)) as [typeof made, typeof made];
+    const more = el("details", { class: "advanced", ...(few.some(({ field }) => field.advanced === "open") && { open: "" }) }, el("summary", {}, "Advanced"), ...few.map(shows));
+    const filling = el("div", { class: "filling" }, ...most.map(shows), few.length > 0 && more);
     const folded = el(
       "details",
       { class: "form" },
@@ -708,7 +719,12 @@ export class Page implements View {
   anew(): boolean {
     const there = this.#lists.filter(({ element }) => element.isConnected);
     for (const { anew } of there) void anew();
+    for (const anew of this.#others) void anew();
     return there.length > 0 && !this.shows;
+  }
+  /** Has `anew` read what else the page shows, whenever its lists are read anew. */
+  also(anew: () => unknown): void {
+    this.#others.push(anew);
   }
 
   /**
@@ -874,6 +890,9 @@ export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
   );
 }
 
+/** The first button in the row of what is called `title`, in `within`. */
+export const inRow = (within: HTMLElement, title: string): HTMLElement | undefined => [...within.querySelectorAll(".row")].find((row) => row.querySelector("strong")?.textContent === title)?.querySelector("button") ?? undefined;
+
 /**
  * The rows of a list that grows, in `into`. Each is made by `make` with what its
  * thing is called among all of them (`apart`), of the key and the name that
@@ -946,10 +965,10 @@ export const empty = (sentence: string) => el("p", { class: "empty" }, sentence)
 /** A part of a page under its own heading. */
 export const part = (title: string, ...parts: Child[]): HTMLElement => el("section", { class: "part" }, el("h2", {}, title), ...parts);
 
-/** What an object holds, a line for each member. */
-export function facts(of: object): HTMLElement {
+/** What an object holds, a line for each member, which is `called` so. */
+export function facts(of: object, called = (name: string): string => name.replaceAll("_", " ")): HTMLElement {
   const said = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
-  return el("dl", {}, ...Object.entries(of).filter(([, value]) => value !== undefined).flatMap(([name, value]) => [el("dt", {}, name.replaceAll("_", " ")), el("dd", {}, said(value))]));
+  return el("dl", {}, ...Object.entries(of).filter(([, value]) => value !== undefined).flatMap(([name, value]) => [el("dt", {}, called(name)), el("dd", {}, said(value))]));
 }
 
 export const when = (at: number | undefined): string => (at === undefined ? "" : new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
@@ -1056,14 +1075,14 @@ function lost(text: string): string | undefined {
 }
 
 /** The JSON object that is written as `typed` in what is called `label`. Fails, and says why, where it is none: what a person wrote is never left out unsaid. */
-export function object(typed: string, label: string): object {
+export function object(typed: string, label: string, like = '{"city": "Oslo"}'): object {
   let said: unknown;
   try {
     said = JSON.parse(typed);
   } catch {
     said = undefined;
   }
-  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} can’t be read. It must be a JSON object, like {"city": "Oslo"}.`);
+  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} can’t be read. It must be a JSON object, like ${like}.`);
   const other = lost(typed);
   if (other !== undefined) throw new Missing(`${label} has the number ${other}, which this page can’t send exactly.`);
   return said;
@@ -1146,7 +1165,7 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
     const typed = isLeft || kind === "long" || exact ? stands() : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number" && !exact) return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
-    return kind === "json" ? object(typed, label) : typed;
+    return kind === "json" ? object(typed, label, like) : typed;
   };
   const clear = () => {
     element.value = kind === "choice" ? element.value : first;

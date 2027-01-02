@@ -54,15 +54,6 @@ case "press", "menu":
   for kind in [.mouseMoved] + kinds {
     posts(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: button))
   }
-case "goes":
-  // To a program, by its process, as by the Dock.
-  let way = ProcessInfo.processInfo.environment["WAY"] ?? "activate"
-  let pid = pid_t(numbers[0])
-  var did = "?"
-  if way == "activate" { did = "\(NSRunningApplication(processIdentifier: pid)?.activate() as Any)" }
-  if way == "all" { did = "\(NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows]) as Any)" }
-  if way == "ax" { did = "\(AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue).rawValue)" }
-  FileHandle.standardError.write(Data("TRACE hand \(way) \(did) front \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)\n".utf8))
 case "reads":
   // As a screen reader presses the list that is in a program's windows, by no
   // pointer and no key.
@@ -112,7 +103,7 @@ case "quit":
 default:
   fatalError(
     """
-    windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, goes PID, reads PID, close PID \
+    windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, reads PID, close PID \
     or quit PID
     """)
 }

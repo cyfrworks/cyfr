@@ -73,7 +73,7 @@ const SUPERSEDED: Refusal = Refusal::new(
 pub(super) const SESSION_OVER: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("session_ended"),
-    "The session has ended.",
+    "The program ended.",
 );
 
 /// The refusal of whatever would start a program again that is held back for
@@ -223,7 +223,7 @@ pub(super) fn over(over: Option<&Over>) -> Refusal {
     match over {
         Some(over) if *over == Over::ASKED => super::brain::PROGRAM_PERMISSION_DENIED,
         Some(over) => Refusal {
-            message: format!("The session has ended. {}", over.says()).into(),
+            message: over.says_of_program(),
             ..SESSION_OVER
         },
         None => SESSION_OVER,
@@ -452,6 +452,12 @@ impl Opus {
             // else ran would be half of what was there and half of what comes.
             if opus.held.installs(&program.server) {
                 return Err(BEING_INSTALLED);
+            }
+            // A sign-in that somebody left open is of no use beside another.
+            if matches!(wants.does, Does::SignIn(_)) {
+                for live in opus.held.signs_in(&program.server) {
+                    settle(&opus.held, tx, &rows, live.id, &Over::CLOSED)?;
+                }
             }
             let apart = matches!(wants.does, Does::Install(_));
             if apart {

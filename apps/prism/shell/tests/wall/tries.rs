@@ -142,10 +142,12 @@ const TRIES: &[Try] = &[
         "what CYFR asks by itself waits while they are elsewhere",
         asked_while_they_are_elsewhere,
     ),
+    #[cfg(not(target_os = "macos"))]
     (
         "what CYFR asks takes nothing from who goes elsewhere while it is made",
         gone_while_it_is_made,
     ),
+    #[cfg(windows)]
     (
         "what waits comes by a press on an application that was made behind",
         by_a_press_from_behind,
@@ -217,6 +219,7 @@ const TRY: &str = "PRISM_WALL_TRY";
 /// What a process is for that is another program to one of them.
 const ANOTHER: &str = "another program";
 /// The same, which leaves room for this one's window beside its own.
+#[cfg(not(target_os = "macos"))]
 const BESIDE: &str = "another program beside it";
 /// The first window that the engine makes since the machine was started, for which
 /// it may take far longer than for any after it. So it is made before the tries.
@@ -232,6 +235,7 @@ pub fn main() {
         if name == ANOTHER {
             run(typed_into);
         }
+        #[cfg(not(target_os = "macos"))]
         if name == BESIDE {
             run(typed_into_beside);
         }
@@ -239,17 +243,17 @@ pub fn main() {
             run(|app| open_within(app, MAIN, FIRST_COMES));
         }
         let (_, tries) = TRIES.iter().find(|(its, _)| *its == name).expect("a try");
-        eprintln!("TRACE-TRY {name}");
         run(*tries);
     }
     make_hand();
+    if std::env::var_os("HANDONLY").is_some() {
+        exit(0);
+    }
     let this = std::env::current_exe().expect("this program");
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
     let mut failed = u32::from(!says_how(FIRST, ended == Some(0)));
-    let only = std::env::var("ONLY").unwrap_or_default();
     for (name, _) in TRIES {
-        if !only.is_empty() && !only.split('|').any(|it| *name == it) { continue; }
         let its = Command::new(&this).env(TRY, name).spawn();
         let ended = ends(its.expect("it starts"), COMES * 4);
         failed += u32::from(!says_how(name, ended == Some(0)));
@@ -713,6 +717,7 @@ fn goes_elsewhere(app: &AppHandle, label: &str) -> Child {
 
 /// The application's window is open at the left of the screen, and another program's
 /// at the right, with where to press in that.
+#[cfg(not(target_os = "macos"))]
 fn side_by_side(app: &AppHandle) -> (Child, [f64; 2]) {
     open(app, MAIN);
     stands_aside(app, false);
@@ -726,25 +731,18 @@ fn side_by_side(app: &AppHandle) -> (Child, [f64; 2]) {
     (another, [at[0], at[1]])
 }
 
+#[cfg(not(target_os = "macos"))]
 fn typed_into_beside(app: &AppHandle) {
     open(app, MAIN);
     stands_aside(app, true);
     let [x, y] = place_in(app, MAIN, 340.0);
     println!("{x} {y}");
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lines() {
-            let [x, y] = [x, y].map(|it| it.round().to_string());
-            let mut hand = Command::new(HAND).args(["press", &x, &y, line.expect("it can be read").trim()]).stdout(Stdio::piped()).spawn().expect("it was made");
-            println!("{}", first_line(&mut hand));
-            let _ = hand.wait();
-            println!("pressed");
-        }
-    });
     until("the key", || heard(app, MAIN).contains("keydown"));
 }
 
 /// Has the window stand as small as it can be, where the one in the middle covers
 /// neither side of the screen.
+#[cfg(not(target_os = "macos"))]
 fn stands_aside(app: &AppHandle, is_right: bool) {
     there(app, move |app| {
         let main = app.get_webview_window(MAIN).expect("it is open");
@@ -778,102 +776,65 @@ fn typed_into(app: &AppHandle) {
 
 /// It takes the engine a while to make a window, and the shell hears of nothing
 /// meanwhile. They have what was asked as they come back.
+///
+/// An X server gives the front to who has not heard each time. Windows does it now and
+/// then, and never where a try has it happen: what this holds there is the way back.
+#[cfg(not(target_os = "macos"))]
 fn gone_while_it_is_made(app: &AppHandle) {
-    let goes_after: &[u64] = &[0, 60, 120, 180, 240, 300];
-    for after in goes_after {
-        open(app, MAIN);
-        stands_aside(app, false);
-        let mut another = Command::new(std::env::current_exe().expect("this program")).env(TRY, BESIDE).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("it starts");
-        let mut says = BufReader::new(another.stdout.take().expect("it says so")).lines();
-        let _ = says.next();
-        is_at(app);
-        sleep(Duration::from_millis(300));
-        if std::env::var_os("DROP").is_some() { hand(&["drops", "1"]); }
-        {
-            use std::io::Write as _;
-            writeln!(another.stdin.as_mut().expect("it hears"), "{after}").expect("it hears");
-        }
-        let _ = says.next();
-        let began = Instant::now();
-        windows::then(app, move |turn| {
-            windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
-            eprintln!("TRACE make ended {:?}", began.elapsed());
-            windows::arrange(turn);
-        });
-        let _ = says.next();
-        eprintln!("TRACE pressed {:?}", began.elapsed());
-        sleep(NEVER / 2);
-        tells_all(app, "K1 after the press");
-        self::hand(&["key", "enter"]);
-        let ended = ends(another, COMES / 4);
-        eprintln!("TRACE K1 after {after}: {}", if ended == Some(0) { "ok" } else { "TAKEN" });
-        hears_presses(app, SYSTEM);
-        comes_by_a_press(app);
-        asks_in_front(app);
-        close(app, SYSTEM);
-        close(app, MAIN);
-    }
+    let (another, [x, y]) = side_by_side(app);
+    press(app, MAIN);
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    until("the keyboard at the application", || {
+        main.is_focused().unwrap_or(false)
+    });
+    windows::then(app, |turn| {
+        windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
+        sleep(NEVER);
+        windows::arrange(turn);
+    });
+    sleep(NEVER / 2);
+    press_at("press", x, y);
+    sleep(NEVER * 2);
+    hand(&["key", "enter"]);
+    assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
+    hears_presses(app, SYSTEM);
+    press(app, MAIN);
+    asks_in_front(app);
 }
 
-/// Windows tells the frame alone of a window that comes to the front after it was to
-/// before, and was not let.
+/// They opened the application again, and Windows left the other program in front. It
+/// tells the frame alone as a window comes to the front that was to before.
+#[cfg(windows)]
 fn by_a_press_from_behind(app: &AppHandle) {
     let (mut another, [x, y]) = side_by_side(app);
-    goes_to(another.id(), x, y);
-    step(app, "by_a_press_from_behind 1: goes_to(another.id(), x, y);");
-    sleep(NEVER / 2);
-    step(app, "by_a_press_from_behind 2: sleep(NEVER / 2);");
-    close(app, MAIN);
-    step(app, "by_a_press_from_behind 3: close(app, MAIN);");
-    turn(app, |turn| made(turn, MAIN));
-    step(app, "by_a_press_from_behind 4: turn(app, |turn| made(turn, MAIN));");
-    hears_presses(app, MAIN);
-    step(app, "by_a_press_from_behind 5: hears_presses(app, MAIN);");
-    #[cfg(windows)]
-    {
-        if std::env::var("COMES").as_deref() != Ok("no") { opens_again(app); }
-    step(app, "by_a_press_from_behind 6: opens_again(app);");
-        sleep(NEVER * 2);
-    step(app, "by_a_press_from_behind 7: sleep(NEVER * 2);");
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    // Now and then it lets this one come all the same, and they go once more.
+    let is_anew = std::env::var_os("ANEW").is_some();
+    if is_anew {
+        press_at("press", x, y);
+        sleep(NEVER / 2);
+        close(app, MAIN);
+        turn(app, |turn| made(turn, MAIN));
+        hears_presses(app, MAIN);
     }
+    let main = match is_anew { true => app.get_webview_window(MAIN).expect("it is open"), false => main };
+    let is_behind = (0..5).any(|nth| {
+        eprintln!("NOTE K2 goes, {nth}");
+        press_at("press", x, y);
+        sleep(NEVER * 2);
+        opens_again(app);
+        sleep(NEVER * 2);
+        !main.is_focused().expect("it says how it is")
+    });
+    assert!(is_behind, "another program stays in front");
     turn(app, |turn| made(turn, SYSTEM));
-    step(app, "by_a_press_from_behind 8: turn(app, |turn| made(turn, SYSTEM));");
     hears_presses(app, SYSTEM);
-    step(app, "by_a_press_from_behind 9: hears_presses(app, SYSTEM);");
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
     let is_seen = asking.is_visible().expect("it says how it is");
     assert!(!is_seen, "it waits for its person");
-    step(app, "by_a_press_from_behind 10: assert!(!is_seen, 'it waits for its pers");
-    comes_by_a_press(app);
-    step(app, "by_a_press_from_behind 11: comes_by_a_press(app);");
+    press(app, MAIN);
     asks_in_front(app);
-    step(app, "by_a_press_from_behind 12: asks_in_front(app);");
     let _ = (another.kill(), another.wait());
-}
-
-/// Its person goes to the program of process `of`, whose window takes a press there. A
-/// press that a Mac is told of by another program may leave that window where it is.
-fn goes_to(of: u32, x: f64, y: f64) {
-    eprintln!("TRACE goes to {of} {x} {y}");
-    match cfg!(target_os = "macos") && std::env::var("WAY").as_deref() != Ok("click") {
-        true => drop(hand(&["goes", &of.to_string()])),
-        false => press_at("press", x, y),
-    }
-}
-
-/// They come back to the application, from another program.
-fn comes_by_a_press(app: &AppHandle) {
-    let [x, y] = place_in(app, MAIN, 60.0);
-    goes_to(id(), x, y);
-}
-
-/// Its person is at the application, whatever they were at before.
-fn is_at(app: &AppHandle) {
-    comes_by_a_press(app);
-    let window = app.get_webview_window(MAIN).expect("it is open");
-    until("the keyboard there", || {
-        window.is_focused().unwrap_or(false)
-    });
 }
 
 /// Whoever waits to be let in goes to another program, and the application's window
@@ -1363,9 +1324,12 @@ fn puts_away(app: &AppHandle) {
 fn asks_in_front(app: &AppHandle) {
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
     if !comes(|| asking.is_focused().unwrap_or(false)) {
-        tells_all(app, "step THE KEYBOARD DID NOT COME");
-        let [x, y] = place_in(app, MAIN, 60.0);
-        eprintln!("TRACE step what main heard {:?} at {x} {y}, and its place {:?}", asks(app, MAIN, "globalThis.heard"), asks(app, SYSTEM, "document.hasFocus()"));
+        let its = [MAIN, SYSTEM].map(|label| app.get_webview_window(label).map(|it| (it.is_visible().ok(), it.is_focused().ok(), it.is_minimized().ok())));
+        #[cfg(windows)]
+        eprintln!("NOTE THE KEYBOARD DID NOT COME: {its:?} {}", hand(&["order"]));
+        #[cfg(windows)]
+        eprintln!("NOTE main heard {:?}, what asks has the focus {:?}", asks(app, MAIN, "globalThis.heard"), asks(app, SYSTEM, "document.hasFocus()"));
+        let _ = its;
         panic!("it did not come: the keyboard at what asks");
     }
     // An engine drops a press on a page that is not drawn yet.
@@ -2129,19 +2093,5 @@ fn hand(does: &[&str]) -> String {
     let done = done.expect("it was made");
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.success(), "{does:?}: {said}");
-    if !said.is_empty() { eprint!("{said}"); }
     String::from_utf8_lossy(&done.stdout).into_owned()
-}
-
-fn step(app: &AppHandle, what: &str) {
-    if std::env::var_os("LIGHT").is_some() { eprintln!("TRACE step {what}"); return; }
-    tells_all(app, what);
-}
-fn tells_all(app: &AppHandle, what: &str) {
-    let its = [MAIN, SYSTEM].map(|label| app.get_webview_window(label).map(|it| (it.is_visible().ok(), it.is_focused().ok(), it.is_minimized().ok())));
-    #[cfg(windows)]
-    let front = hand(&["order"]);
-    #[cfg(not(windows))]
-    let front = "";
-    eprintln!("TRACE step {what}: seen, focused, put away {its:?} {front}");
 }

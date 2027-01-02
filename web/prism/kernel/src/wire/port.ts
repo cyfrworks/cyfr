@@ -56,7 +56,7 @@ export type ToHost =
 /** The application's pages, each by its name. A host holds the one its person is on, and never anything of what the page shows. */
 export const PAGES = [
   "thread", "entries", "automation", "files",
-  "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home",
+  "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.programs", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home",
 ] as const;
 export type Page = (typeof PAGES)[number];
 /** Where in the application its person is: on which page, and in which thread. */

@@ -121,8 +121,6 @@ static class Hand {
         // window that is on is said: the one that has all the others there.
         var at = new Point { x = int.Parse(said[1]), y = int.Parse(said[2]) };
         Console.WriteLine(Whose(GetAncestor(WindowFromPoint(at), 2)));
-        Console.Out.Flush();
-        if (said.Length > 3) Thread.Sleep(int.Parse(said[3]));
         Press(at, said[0] == "press");
         return 0;
       case "order":

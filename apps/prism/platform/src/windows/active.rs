@@ -33,18 +33,6 @@ thread_local! {
 pub(super) fn in_front() -> Option<HWND> {
     // SAFETY: it takes nothing.
     let named = unsafe { GetForegroundWindow() };
-    {
-        let mut p = 0;
-        let t = unsafe { GetWindowThreadProcessId(named, Some(&mut p)) };
-        let mut c = [0u16; 64];
-        let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(named, &mut c) };
-        eprintln!(
-            "TRACE   front {:?} process {p} thread {t} {} me {}",
-            named.0,
-            String::from_utf16_lossy(&c[..n.max(0) as usize]),
-            std::process::id()
-        );
-    }
     // SAFETY: it only looks, and of a window that is none it answers none.
     let window = unsafe { GetAncestor(named, GA_ROOT) };
     let mut process = 0;
@@ -108,11 +96,9 @@ unsafe extern "system" fn hears(
 ) -> LRESULT {
     let key = window.0 as isize;
     match message {
-        WM_ACTIVATE | WM_NCACTIVATE => {
-            eprintln!(
-                "TRACE   window {:?} hears {message:#x} {:#x}",
-                window.0, with.0
-            );
+        WM_ACTIVATE | WM_NCACTIVATE
+            if message == WM_ACTIVATE || std::env::var_os("NOK2").is_none() =>
+        {
             if let Some(tells) = TELLS.with_borrow(|all| all.get(&key).cloned()) {
                 tells();
             }

@@ -294,10 +294,9 @@ impl World {
     /// or by having it already. A desktop may give it to every window that is `new`,
     /// also where they went a moment after what it is for.
     fn asks_for_the_front(&mut self, label: &'static str, press: usize, is_new: bool) {
-        // All but Wayland say whose window is in front where they are asked.
         if let Keyboard::In(was_at) = self.keyboard
             && self.front.is_none()
-            && !self.has_front()
+            && self.says_who()
         {
             let nth = self.of(was_at).map_or(0, |it| it.nth);
             self.does(Does::Told((was_at, nth), false));
@@ -305,9 +304,10 @@ impl World {
             return self.settles_who();
         }
         let is_theirs = self.front.is_some() || press > self.went;
-        // A system gives it to a program that has not heard yet that they went.
+        // A system gives it to a program that has not heard yet that they went. A Mac,
+        // which is not asked, may do so.
         let is_unheard = matches!(self.keyboard, Keyboard::In(_)) && self.front.is_none();
-        if is_unheard && !self.has_front() {
+        if is_unheard && self.says_who() {
             self.wrongs.push("it takes the front from where they went");
         }
         if is_theirs || (is_new && self.has_front()) {
@@ -474,8 +474,9 @@ impl World {
                 acts.into_iter().for_each(|it| self.comes(it));
             }
             Event::CardAsTheyGo => {
-                // On Wayland a window has the front as it begins, before they go.
-                let is_made = self.page.is_none() && !self.is_out && !self.has_front();
+                // On Wayland a window has the front as it begins, before they go. A Mac
+                // may have it take the front from where they went.
+                let is_made = self.page.is_none() && !self.is_out && self.says_who();
                 self.happens(Event::Card);
                 match is_made {
                     true => self.goes_within = true,
@@ -495,6 +496,11 @@ impl World {
 
     fn has_front(&self) -> bool {
         self.desktop == Desktop::NewInFront
+    }
+
+    /// Whether the system says whose window is in front as one is to have it.
+    fn says_who(&self) -> bool {
+        matches!(self.desktop, Desktop::IsAsked | Desktop::TellsLate)
     }
 
     /// Whether the window of `label` is put away, as far as the shell is told.

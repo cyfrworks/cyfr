@@ -335,12 +335,6 @@ fn last_of(label: &str) -> &'static AtomicUsize {
 /// no more.
 fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
     let app = turn.app();
-    eprintln!(
-        "TRACE {:?} focused {label} {nth} has {has}, now {:?} another {}",
-        since0(),
-        whose::now(),
-        prism_platform::is_another_in_front()
-    );
     let is_gone = app.get_webview_window(label).is_none();
     if is_gone || last_of(label).load(Ordering::Acquire) != nth {
         return;
@@ -412,7 +406,6 @@ const TAKES_BACK: Duration = Duration::from_millis(100);
 /// key from a menu of that window, which has them all for as long as it is open.
 #[cfg(windows)]
 fn page_focused(turn: &Turn<'_>, label: &'static str, has: bool) {
-    eprintln!("TRACE {:?} page of {label} has {has}", since0());
     /// How often each of the two engines said something.
     static SAID: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
     let said = &SAID[usize::from(label == SYSTEM)];
@@ -777,6 +770,8 @@ pub fn make<R: Resource>(
     made: R,
 ) -> tauri::Result<()> {
     let app = turn.app();
+    #[cfg(target_os = "macos")]
+    prism_platform::hears_of_the_dock();
     // Before there is anything to lie over: it takes the engine a while to make
     // a window, and `arrange` comes after that.
     #[cfg(windows)]
@@ -1193,9 +1188,10 @@ pub fn brings(turn: &Turn<'_>, by: By) {
     // A window on its way has the keyboard only where the program is in front.
     #[cfg(target_os = "macos")]
     prism_platform::comes_forward();
-    // To Windows the start that was pressed for handed on its right to the front.
+    // To Windows the start that was pressed for handed on its right to the front. What
+    // waits has it once the application is there.
     #[cfg(not(target_os = "linux"))]
-    if let Some(window) = asking.or(main) {
+    if let Some(window) = asking.or(main).filter(|_| !(is_on_its_way && waits(app))) {
         to_the_front(turn, &window);
     }
     #[cfg(not(target_os = "linux"))]
@@ -1248,22 +1244,13 @@ fn comes_first(
 
 /// Gives `window` the keyboard, on Windows where that lets this program. Whoever was
 /// here as the turn began may have gone since: it takes the engine a while to make a
-/// window, and a system gives the front to a program that has not heard of it. So the
-/// system is asked, and whoever went is called, as one is who was on their way and did
-/// not come.
+/// window, and a system gives the front to a program that has not heard of it. So
+/// Windows or the X server is asked, and whoever went is called, as one is who was on
+/// their way and did not come.
 fn to_the_front(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
-    eprintln!(
-        "TRACE {:?} to_the_front of {} now {:?} another {}",
-        since0(),
-        window.label(),
-        whose::now(),
-        prism_platform::is_another_in_front()
-    );
     if let Keyboard::In(label) = whose::now()
-        && std::env::var_os("NOMEND").is_none()
         && prism_platform::is_another_in_front()
     {
-        eprintln!("TRACE {:?}   whoever went is called", since0());
         focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
         whose::is_now(turn, |_| Keyboard::Coming(Instant::now()));
         return whose::settles(turn);
@@ -1271,12 +1258,6 @@ fn to_the_front(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
     #[cfg(windows)]
     if let Ok(window) = window.hwnd() {
         prism_platform::front(window);
-        eprintln!(
-            "TRACE {:?}   asked; another {} in front {}",
-            since0(),
-            prism_platform::is_another_in_front(),
-            prism_platform::is_in_front(window)
-        );
     }
     #[cfg(not(windows))]
     let _ = window.set_focus();
@@ -1407,10 +1388,4 @@ pub fn arrange(turn: &Turn<'_>) {
         (None, Keyboard::Ours | Keyboard::Coming(_)) => to_the_front(turn, &main),
         _ => {}
     }
-}
-
-fn since0() -> std::time::Duration {
-    use std::sync::OnceLock;
-    static A: OnceLock<Instant> = OnceLock::new();
-    A.get_or_init(Instant::now).elapsed()
 }
