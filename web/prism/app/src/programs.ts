@@ -411,8 +411,8 @@ export function programs(ground: Ground, page: Page): () => void {
           at.draws();
           const is = standings.of(program);
           const isInstalling = is?.state === "installing";
-          // Nothing of it is opened while its folder is written, and nothing is brought up to date that cannot be from here.
-          if (terminal) terminal.disabled = opening.has(name) || isInstalling;
+          // Nothing of it is opened while its folder is written, nor before it is known to be there: a terminal of one that is not installed only says so and ends. Nothing is brought up to date that cannot be from here.
+          if (terminal) terminal.disabled = opening.has(name) || !is || is.state === "missing" || isInstalling;
           if (updates) updates.disabled = isInstalling || is?.isInstallable === false;
           // One that needs no sign-in answers whether or not anybody is signed in to it.
           const isSignedIn = is?.state === "signed_in" || (is?.state === "answered" && !knownOf(command)?.isFree);

@@ -1675,7 +1675,7 @@ button.link:disabled { background: transparent; color: var(--ink-muted); text-de
   .settings { display: flex; flex-direction: column; }
   .settings > .sheet { display: contents; }
   .settings :is(h1, .help, .sheet > .handed) { order: -2; }
-  .settings-nav { position: static; order: -1; max-height: none; margin: var(--space-3) var(--page-gutter) 0; padding: 0; overflow: visible; }
+  .settings-nav { position: static; order: -1; align-self: stretch; max-height: none; margin: var(--space-3) var(--page-gutter) 0; padding: 0; overflow: visible; }
   .settings-nav, .page-title p, .sheet > .body { flex: none; }
   .settings-nav-title { display: none; }
   .settings-sections-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; }

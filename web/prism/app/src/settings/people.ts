@@ -9,7 +9,7 @@
 // reads is an administrator's alone, the names of whoever was removed among
 // it: it is kept in the page, and goes with it.
 
-import { el, sure } from "../dom.ts";
+import { button, el, sure } from "../dom.ts";
 import { words } from "../catalog.ts";
 import type { Member, Rule } from "../gen/door.ts";
 import { type Ground, type Page, bytes, part, pill, row, security, when } from "../parts.ts";
@@ -49,16 +49,18 @@ function stands({ admitted, state }: Member): HTMLElement[] {
   return [pill("Removed", "warn"), ...(left ? [pill(left)] : [])];
 }
 
+/** What is left of somebody whose athanor was erased, or who never had one. */
+const NOTHING_KEPT = "Nothing of theirs is kept here but what they said in shared threads.";
 /** What would come of removing somebody, and of letting them back in, by what the home has of them. */
 const REMOVES_YOU = "You are signed out everywhere. Your shares and schedules stop, and what others shared with you by name ends for good. You leave every shared thread, and your one-to-one threads close. Your threads, files, memory and credentials stay locked until an administrator allows you again.";
-const REMOVES_NOTHING = "They can no longer sign in. Nothing of theirs is kept here.";
+const REMOVES_NOTHING = `They can no longer sign in. ${NOTHING_KEPT}`;
 /** Such a thread is kept by itself, whatever became of what either of the two kept. */
 const PAIRS = "Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept.";
 const COMES_BACK = `They get back their threads, files, memory and credentials, and what is shared with everyone here. What others shared with them by name doesn’t come back, nor does what they shared, and their schedules stay paused until they turn them on. Shared threads and being an administrator don’t come back by themselves. ${PAIRS}`;
 const BEGINS_ANEW = `What they had here was erased, and they start again. What others shared with them by name doesn’t come back. ${PAIRS}`;
 const KEEPS_OUT = "They can’t come in, even with an invitation.";
 /** What came of either, by how the home says they stand after it. */
-const REMOVED = { live: "", archived: "What they had here stays locked until you allow them again.", purging: "What they had here is being erased.", erased: "Nothing of theirs is kept here." };
+const REMOVED = { live: "", archived: "What they had here stays locked until you allow them again.", purging: "What they had here is being erased.", erased: NOTHING_KEPT };
 const LET_IN = { live: "They get back what they had here.", archived: "", purging: "", erased: "What they had here was erased, and they start again." };
 const NOT_LET_IN = { live: "They aren’t allowed again yet.", archived: "They aren’t allowed again yet.", purging: "They aren’t allowed again yet: what they had here is being erased. Try once that is done.", erased: "They aren’t allowed again yet: what they had here was erased." };
 /** What is said of somebody by the `name` they have on the page, by how they stand `now`. That is not known where what was read of the list has them no more. */
@@ -85,7 +87,7 @@ export function people(ground: Ground, page: Page, viewer: Viewer): void {
 function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>): Drawn {
   const { kernel, people: who } = ground;
   /** The row of each account on the page, and how whoever it is stands. */
-  const rows = new Map<string, { row: HTMLElement; member: Member }>();
+  const rows = new Map<string, { row: HTMLElement; member: Member; ends: HTMLElement[]; keeps: HTMLElement }>();
   /** Reads the page again, and says what came of it in the row it was done in: said above the list, it would push another row's button under the pointer. Where that row is there no more it is said under the list. It says a name that is an administrator's to read, and goes with the list. */
   const tells = async (account: string, says: Tells) => {
     const name = here.name(account);
@@ -115,6 +117,16 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
   let here = new Called();
   /** How many pieces of the list there are on the page: as many are read again, so that whoever was changed stands where they stood. */
   let pieces = 0;
+  /** How many administrators the pieces that were read have, and whether those are all of the list. */
+  let [administrators, isWhole] = [0, false];
+  /** Beside the one administrator of a list that was read whole nothing is offered that the home refuses: it keeps at least one. */
+  const keepsOne = () => {
+    for (const { member, ends, keeps } of rows.values()) {
+      const isOnly = isWhole && administrators === 1 && member.admitted && member.administrator;
+      for (const end of ends) end.hidden = isOnly;
+      keeps.hidden = !isOnly;
+    }
+  };
   const list = page.list(
     async (after) => {
       const names = after === undefined ? new Called() : here;
@@ -128,20 +140,25 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
         if (next === undefined) break;
       }
       pieces = after === undefined ? Math.max(pieces, 1) : pieces + 1;
+      administrators = (after === undefined ? 0 : administrators) + items.filter(({ member }) => member.admitted && member.administrator).length;
+      isWhole = next === undefined;
       return { items, next };
     },
     ({ member, names }) => {
       here = names;
       const { person, account, revision, admitted, administrator, state, bytes: kept, erasable, erasable_at } = member;
+      const ends = admitted ? [page.act(administrator ? "door.demote" : "door.promote", { account }, again), page.act("door.deny", { account }, () => tells(account, wasRemoved), undefined, person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : undefined)] : [];
+      const keeps = el("span", { class: "quiet", hidden: "" }, "A CYFR keeps at least one administrator.");
       const made = row(
         names.shows(account),
         el("div", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} used${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
-        admitted && page.act(administrator ? "door.demote" : "door.promote", { account }, again),
-        admitted && page.act("door.deny", { account }, () => tells(account, wasRemoved), undefined, person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : undefined),
+        ...ends,
+        keeps,
         !admitted && state !== "purging" && lets("Allow again", account, revision, state === "erased" ? BEGINS_ANEW : COMES_BACK, () => tells(account, wasLetIn)),
         erasable && page.act("athanor.erase", { account }, again),
       );
-      rows.set(account, { row: made, member });
+      rows.set(account, { row: made, member, ends, keeps });
+      keepsOne();
       return made;
     },
     "No people here yet.",
@@ -190,10 +207,12 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
     "No open invitations.",
     ({ invitation, label }) => [invitation, label],
   );
+  // The way there, from where somebody looks for it.
+  const opens: HTMLElement = button("Open Security", () => ground.secures(opens));
   return {
     parts: [
       part("Members", list.element, beneath),
-      part("Invitations", el("p", { class: "quiet" }, `Open ${security(ground)} to invite someone. If this CYFR is reached by its private link, you let a member add a new computer there too.`), invitations.element),
+      part("Invitations", el("p", { class: "quiet" }, `Open ${security(ground)} to invite someone. If this CYFR is reached by its private link, you let a member add a new computer there too.`), el("div", { class: "acts" }, opens), invitations.element),
       outside,
     ],
     again() {

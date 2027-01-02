@@ -958,6 +958,28 @@ test("an entry says which of the changed defaults its version does not use", asy
   assert.ok((await shown(entry(on, "r:local.asks"))).tagged("dt").some(({ textContent }) => textContent === "base_url"));
 });
 
+test("beside the only administrator nothing is offered that the home refuses, and the way to invite somebody is a key on the page", async () => {
+  const one = (nth: number, administrator: boolean, admitted = true) => ({ account: `a${nth}`, administrator, admitted, bytes: 5, person: fixtureId("usr", nth), name: `p${nth}`, state: admitted ? "live" : "archived", erasable: false });
+  const [deny = "", demote = "", promote = ""] = ["door.deny", "door.demote", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
+  const offered = async (people: Json[], pages = false) => {
+    const asked: HTMLElement[] = [];
+    const { ground: on } = await ground({ "door.list": ({ show, after }: Json) => ({ [show]: show !== "people" ? { more: false, [show]: [] } : pages ? { more: after === undefined, people: after === undefined ? people.slice(0, 1) : people.slice(1) } : { more: false, people } }) });
+    const made = await shown(settings({ ...on, secures: (way) => void asked.push(way) }, "people"));
+    return { made, asked, rows: () => made.classed("row").filter((row) => /^@p/.test(row.tagged("strong")[0]?.textContent ?? "")).map((row) => [row.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), row.classed("quiet").filter(({ hidden }) => !hidden).some(({ textContent }) => textContent === "A CYFR keeps at least one administrator.")]) };
+  };
+  // One administrator among everybody: neither key stands beside them, and a line says why. A removed administrator counts for nothing.
+  const alone = await offered([one(1, true), one(2, false), one(3, true, false)]);
+  assert.deepEqual(alone.rows(), [[[], true], [[promote, deny], false], [["Allow again"], false]]);
+  // Two of them: each may be made a member or removed.
+  assert.deepEqual((await offered([one(1, true), one(2, true)])).rows(), [[[demote, deny], false], [[demote, deny], false]]);
+  // A list that is not read whole says nothing of how many there are.
+  assert.deepEqual((await offered([one(1, true), one(2, false)], true)).rows(), [[[demote, deny], false]]);
+  // Security is opened from where its person looks for the invitation.
+  const opens = alone.made.button("Open Security");
+  opens.click();
+  assert.deepEqual(alone.asked, [opens]);
+});
+
 test("whoever is let in may be made an administrator or removed, whoever is not is let back in, and what they left is erased while it is there", async () => {
   // Whoever is let in again has nothing here until they sign in: what they had may be erased by then.
   // From when on it can be erased is the home's to say: this one's time has come by the browser's clock, and by the home's it has not.
@@ -997,7 +1019,7 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   only(1, /deleted for good/, await presses(1, erase));
   only(4, /^What they had here was erased, .* Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept\.$/, await presses(4, "Allow again"));
   // Of somebody who left nothing here, nothing is said to stay.
-  only(5, /^They can no longer sign in\. Nothing of theirs is kept here\.$/, await presses(5, deny));
+  only(5, /^They can no longer sign in\. Nothing of theirs is kept here but what they said in shared threads\.$/, await presses(5, deny));
 });
 
 /** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */
@@ -3216,7 +3238,7 @@ async function standing(programs: Json[], status: unknown, more: Json = {}, admi
 test("a row says how its program stands by its own word, and has what is next as its one button", async () => {
   const ROWS: [is: Json, word: string, next?: string | undefined, says?: RegExp][] = [
     [{ is: "missing" }, "Not installed", "Install"],
-    [{ is: "missing", installs: false }, "Not installed", undefined, /^It can’t be installed or updated from here\./],
+    [{ is: "missing", installs: false }, "Not installed", undefined, /^It can’t be installed from here\. Remove it, then add it with Set up\.$/],
     [{ is: "blocked" }, "Can’t run", undefined, /^Under Programs, open Settings in its row and empty its folder, then install it again\.$/],
     [{ is: "outdated", version: "1.0.0" }, "Needs an update", "Update"],
     [{ is: "unknown" }, "Can’t tell its version", "Refresh"],
@@ -3232,6 +3254,8 @@ test("a row says how its program stands by its own word, and has what is next as
     const [said, button, why] = standsIn(made, "Claude Code");
     assert.deepEqual([said, button], [word, next], JSON.stringify(is));
     assert.match(why ?? "", says);
+    // Its terminal opens only once it is there: one that is not installed would only say so and end.
+    assert.equal(rowOf(made, "Claude Code").button("Open terminal").disabled, is.is === "missing", JSON.stringify(is));
     assert.deepEqual(kernel.asked("program.status"), [{ program: "claude-code" }]);
     view.end?.();
   }
@@ -3364,7 +3388,7 @@ test("two programs that their maker calls alike are told apart by the names they
 
 test("where nothing runs programs the page says so once, at its top, and not in each row", async () => {
   const nowhere = refusal("locus_unavailable", "Nothing can run just now.", "unavailable");
-  for (const [administrator, tells] of [[true, "run cyfr status on the computer CYFR runs on"], [false, "tell an administrator"]] as const) {
+  for (const [administrator, tells] of [[true, "run cyfr access status on the computer CYFR runs on"], [false, "tell an administrator"]] as const) {
     const { made, kernel, view } = await standing([knownOne(), knownOne({ program: "openai-codex", command: "cyfr-codex codex" })], nowhere, {}, administrator);
     const said = () => made.classed("handed").map(({ textContent }) => textContent).filter(Boolean);
     assert.deepEqual(said(), [`This CYFR can’t run programs right now. Try again in a few minutes. If that doesn’t help, ${tells}.`]);
@@ -3427,6 +3451,9 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   await sets("Claude Code");
   assert.deepEqual([windowOn(made).open, windowOn(made).tagged("h2")[0]?.textContent], [true, "Set up Claude Code"]);
   assert.deepEqual(stepsIn(made), [["now", "", "", "Install"], ["later", "", "", undefined]]);
+  // Its own terminal is no way yet: only what leads somewhere stands among the other ways.
+  const ways = () => ((windowOn(made).tagged("footer")[0]?.tagged("p")[0]?.children ?? []) as Page[]).filter((one) => typeof one !== "string" && !one.hidden).map(({ textContent }) => textContent).join("");
+  assert.equal(ways(), "Use an API key instead");
   // An install takes as long as it does, and is pressed once.
   const answer = kernel.answers["program.install"] as (args: Json) => Json;
   kernel.answers["program.install"] = (args: Json) => new Promise((done) => (set = () => done(answer(args))));
@@ -3502,6 +3529,7 @@ test("the window may be closed at any time: a sign-in ends with it, a terminal a
   rowOf(made, "Claude Code").button("Sign in").click();
   await turnsOf();
   await press("Close");
+  assert.equal(windowOn(made).button("Use its own terminal").hidden, false);
   await press("Use its own terminal");
   await press("Back to the steps");
   assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => Object.keys(act)[0]), ["open", "close", "open", "close", "open"]);

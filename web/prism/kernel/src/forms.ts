@@ -43,9 +43,11 @@ const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods?: stri
 };
 
 /** What is said of a provider where it has no address to send a browser back to. */
-const NO_WAY_BACK = "This CYFR has no browser address for the provider to send you back to. Run “cyfr access browser” to give it one.";
+/** Who gives a CYFR an address for browsers, and where: most who read it can't. */
+const GIVES_ONE = "An administrator can give it one: run “cyfr access browser” on the computer CYFR runs on.";
+const NO_WAY_BACK = `This CYFR has no browser address for the provider to send you back to. ${GIVES_ONE}`;
 /** And of a script or a chat app, which has none to write to. */
-const NO_ADDRESS = "This CYFR has no address a script or chat app can reach. Run “cyfr access browser” to give it one.";
+const NO_ADDRESS = `This CYFR has no address a script or chat app can reach. ${GIVES_ONE}`;
 
 /** What becomes of a credential of each kind at a home, as the card that is signed for it says it too. `seen` is whether code may see a key, and `at` where a browser opens the home: undefined where none does, and null until the home has said it. */
 function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined | null): string {
