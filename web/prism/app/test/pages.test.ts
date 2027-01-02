@@ -17,7 +17,7 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { Drafts } from "../src/drafts.ts";
 import { entries, entry } from "../src/entries.ts";
-import { crewed } from "../src/faces.ts";
+import { aquaCalled, crewed } from "../src/faces.ts";
 import { files, preview } from "../src/files.ts";
 import { Pictures } from "../src/blobs.ts";
 import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.ts";
@@ -28,6 +28,7 @@ import { SERVICES } from "../src/known.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
+import { uses } from "../src/settings/aqua.ts";
 import { standingsOf } from "../src/standings.ts";
 import { fitting, misfit } from "../src/settings/credentials.ts";
 import { BUILT_NOTHING } from "../src/reasons.ts";
@@ -3434,7 +3435,10 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Use Claude Code for your Aqua?");
   await press("Use it");
   assert.deepEqual([kernel.asked("crew.inspect")[0], kernel.asked("crew.set"), kernel.asked("crew.make_aqua")], [{ name: "claude-code" }, [{ name: "claude-code", title: "Claude Code", seen: 0, text: "", brain: { program: { name: "claude-code" } } }], []]);
-  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Your Aqua uses Claude Code.");
+  // Who has the role by that press is said by name, in the words that Make Aqua has.
+  assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Claude Code is your Aqua from your next message.");
+  // Every page hears of the crew at that press: the line one writes into names who answers with nothing loaded anew.
+  assert.equal(aquaCalled(), "Claude Code");
   assert.equal(document.activeElement, windowOn(made).button("Ask Aqua") as unknown);
   await press("Ask Aqua");
   assert.deepEqual([windowOn(made), gone], [undefined, [{ page: "thread" }]]);
@@ -3654,7 +3658,7 @@ const member = (name: string, title: string, brain: Json, more: Json = {}): Json
  * The page of an Aqua over `programs` and `keys`. Whoever uses `brain` is the first of the crew, called Tom Hagen, and so the
  * Aqua: with none, and no `crew` beside, nobody is. What is named in `down` is refused for as long as it is.
  */
-async function aquaPage({ programs = [], is = {}, brain, crew = [], keys = [], offered = [], more = {}, toKeys = false }: { programs?: Json[]; is?: Record<string, Json>; brain?: Json; crew?: Json[]; keys?: Json[]; offered?: Json[]; more?: Json; toKeys?: boolean } = {}) {
+async function aquaPage({ programs = [], is = {}, brain, crew = [], keys = [], offered = [], more = {}, to }: { programs?: Json[]; is?: Record<string, Json>; brain?: Json; crew?: Json[]; keys?: Json[]; offered?: Json[]; more?: Json; to?: "keys" | "crew" } = {}) {
   const held = { keys, members: [...(brain ? [member("tom", "Tom Hagen", brain)] : []), ...crew], is: (brain ? "tom" : crew[0]?.name) as string | undefined, revision: 1 };
   const down = new Set<string>();
   const role = { text: "You are Aqua.", tools: [] };
@@ -3691,7 +3695,7 @@ async function aquaPage({ programs = [], is = {}, brain, crew = [], keys = [], o
     "share.list": () => ({ shares: { more: false, yours: [], offered } }),
   };
   const { ground: on, kernel, gone } = await ground({ ...Object.fromEntries(Object.entries(answers).map(([op, answer]) => [op, (args: Json) => (down.has(op) ? refusal("busy", "Not now.", "unavailable") : answer(args))])), ...more });
-  const view = settings(on, "aqua", toKeys);
+  const view = settings(on, "aqua", to);
   const made = await shown(view);
   await turnsOf();
   const ready = () => made.all.find((one) => one.getAttribute("id") === "aqua-ready")?.textContent;
@@ -3728,7 +3732,7 @@ test("the page of an Aqua that nobody is leads in two steps, and the second, whi
   const [connect, adds] = [part("aqua-connect"), part("aqua-crew")];
   assert.match(connect.textContent, /^1Connect a program or a keyOne is enough\./);
   assert.deepEqual(connect.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.tagged("button")[0]?.textContent]), [["Claude Code", "Set up"], ["OpenAI Codex", "Set up"], ["Antigravity", "Set up"], ["OpenCode", "Set up"], ["Grok Build", "Set up"], ["OpenAI key", "Add key"], ["OpenRouter key", "Add key"]]);
-  assert.match(adds.textContent, /^2Add your first crew memberIt becomes your Aqua\. You can add others later\./);
+  assert.match(adds.textContent, /^2Add your first crew memberThe first one is your Aqua\. You can add others later\./);
   // What adds one is in the second step, closed until there is something for them to use, and nothing is chosen for an Aqua anywhere.
   const add = form(made, "Add a crew member");
   assert.deepEqual([adds.getAttribute("data-stands"), adds.contains(add), add.open, offeredTo(add), made.classed("fold").length], ["later", true, false, ["Your own reagent"], 0]);
@@ -4150,11 +4154,11 @@ test("a key that seems to be meant for a service and is for another host says so
 });
 
 test("whoever wants a key instead of a program is brought to where one is added: in its row while the page leads, and at the way to the credentials once the Aqua is set up", async () => {
-  const leading = await aquaPage({ toKeys: true, programs: [knownOne()] });
+  const leading = await aquaPage({ to: "keys", programs: [knownOne()] });
   await turnsOf();
   assert.equal((document.activeElement as unknown as Page).getAttribute("aria-label"), "Add a key for OpenAI");
   leading.view.end?.();
-  const { view } = await aquaPage({ toKeys: true, programs: [knownOne()], brain: { program: { name: "claude-code" } } });
+  const { view } = await aquaPage({ to: "keys", programs: [knownOne()], brain: { program: { name: "claude-code" } } });
   await turnsOf();
   assert.equal((document.activeElement as unknown as Page).textContent, "Credentials");
   view.end?.();
@@ -6056,7 +6060,8 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   ends("model_unknown", 2);
   assert.ok(!told().includes("Set up your Aqua"));
   made.button("Open Your Aqua").click();
-  assert.deepEqual(gone, [{ page: "settings", section: "aqua" }, { page: "settings", section: "aqua" }]);
+  // The way to set an Aqua up goes to what is left of that, and the way to look at it to its page.
+  assert.deepEqual(gone, [{ page: "settings", section: "aqua", sets: true }, { page: "settings", section: "aqua" }]);
   // What passes by itself leads nowhere, and what goes on again says nothing of the last one.
   kernel.says(THREAD, { turn: { id: "t", state: "failed" } }, 2);
   assert.equal(told(), "Your Aqua couldn’t answer.");
@@ -6092,13 +6097,97 @@ test("what the home says in an Aqua's place, since no turn can begin, is said in
   kernel.says(THREAD, { message: { id: "m2", at: 2, author: { aqua: ME }, body: "Nobody answers yet.", waits: "nobody" } }, 2);
   assert.deepEqual(lines()[1], ["home waits", "Your Aqua isn’t set up yet. Your message is kept, and is answered once it is.Set up your Aqua"]);
   made.button("Set up your Aqua").click();
-  assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua" });
+  assert.deepEqual(gone.at(-1), { page: "settings", section: "aqua", sets: true });
   // Whoever is the Aqua and cannot begin is named, and nothing is theirs to put right. The home says of nobody that they wait: it is who answers here, by what they are called once that is read.
   kernel.says(THREAD, { message: { id: "m3", at: 3, author: { aqua: ME }, body: "Not now.", waits: "not_begun" } }, 3);
   assert.deepEqual(lines()[2], ["home waits", "Your Aqua can’t start right now. Your message is kept and will be answered as soon as possible."]);
   crewOfTwo();
   assert.deepEqual(lines()[2], ["home waits", "Tom Hagen can’t start right now. Your message is kept and will be answered as soon as possible."]);
   view.end?.();
+});
+
+test("an answer that somebody else gave as the Aqua than the page takes for it has the crew read again, once, and the line one writes into names them", async () => {
+  // The role went from Tom Hagen to Scout in another window, which this page did not hear of.
+  const now = { aqua: { text: "You are Aqua.", tools: [], revision: 2, shipped: true, is: "scout" }, members: [member("scout", "Scout", { program: { name: "claude-code" } }), member("tom", "Tom Hagen", { program: { name: "claude-code" } })] };
+  const { ground: on, kernel } = await ground({ "crew.list": { crew: now } });
+  crewOfTwo();
+  const view = threadView(on, { listed: { id: THREAD, kind: "workspace" as const, title: "Today", archived: false, at: 1 }, known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  const asks = () => made.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder");
+  const turns = (id: string, state: string, by: Json, seq: number) => kernel.says(THREAD, { turn: { id, state, by } }, seq);
+  assert.equal(asks(), "Say something to Tom Hagen");
+  // What the one it takes for the Aqua answers has nothing read.
+  turns("t1", "working", BY_TOM, 1);
+  turns("t1", "answered", BY_TOM, 2);
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.deepEqual([kernel.asked("crew.list"), asks()], [[], "Say something to Tom Hagen"]);
+  // Scout answers as the Aqua: the crew is read, and the line names who answers from then on.
+  const scout = { name: "scout", title: "Scout", as_aqua: true };
+  turns("t2", "working", scout, 3);
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.deepEqual([kernel.asked("crew.list").length, asks()], [1, "Say something to Scout"]);
+  // Nothing more is read for that turn, nor for the next by the one the page takes for it by now.
+  turns("t2", "answered", scout, 4);
+  turns("t3", "working", scout, 5);
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.equal(kernel.asked("crew.list").length, 1);
+  // One of the crew who answers as themselves, in a thread of their own, is nobody's Aqua, and nothing is read for that.
+  turns("t4", "working", { name: "tom", title: "Tom Hagen", as_aqua: false }, 6);
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.equal(kernel.asked("crew.list").length, 1);
+  view.end?.();
+});
+
+test("whoever uses a program or a key is found by that alone: the Aqua stays, the first of the crew who does is made it as they are, and only where nobody does is one added", async () => {
+  const one = (name: string, title: string, brain: Json, more: Json = {}) => member(name, title, brain, more);
+  const [CLAUDE, CODEX] = [{ program: { name: "claude-code" } }, { program: { name: "openai-codex" } }];
+  const press = async (members: Json[], is: string | undefined, brain: Json, called: string) => {
+    const kernel = new FakeKernel({
+      "crew.list": { crew: { aqua: { text: "", tools: [], revision: 1, shipped: true, ...(is !== undefined && { is }) }, members } },
+      "crew.inspect": refusal("crew_member_not_found", "Nobody in your crew has that name.", "not_found"),
+      "crew.set": { set: { revision: 1 } },
+      "crew.make_aqua": { made: {} },
+    });
+    const given = await uses({ kernel: kernel.as }, brain as never, called);
+    return [given, kernel.asked("crew.set").map(({ name, title }) => [name, title]), kernel.asked("crew.make_aqua")];
+  };
+  const tom = one("tom", "Tom Hagen", { program: { name: "claude-code", model: "sonnet" } });
+  const luca = one("luca", "Luca", { program: { name: "openai-codex", model: "gpt-5.2", effort: "high", access: "full" } });
+  // The Aqua uses it, with a model of their own: nothing changes, and nobody is added beside them.
+  assert.deepEqual(await press([tom, luca], "tom", CLAUDE, "Claude Code"), [{ title: "Tom Hagen", isNew: false }, [], []]);
+  // One of the crew uses it, with a model, an effort and an access of their own: they are made the Aqua as they are.
+  assert.deepEqual(await press([tom, luca], "tom", CODEX, "OpenAI Codex"), [{ title: "Luca", isNew: true }, [], [{ name: "luca", was: "tom" }]]);
+  // Where two do, it is the first of them, and the one who is the Aqua before any other.
+  const sonny = one("sonny", "Sonny", CODEX);
+  assert.deepEqual(await press([tom, luca, sonny], "tom", CODEX, "OpenAI Codex"), [{ title: "Luca", isNew: true }, [], [{ name: "luca", was: "tom" }]]);
+  assert.deepEqual(await press([tom, luca, sonny], "sonny", CODEX, "OpenAI Codex"), [{ title: "Sonny", isNew: false }, [], []]);
+  // A key is the key of its reagent, whichever model and version one of them has.
+  const ada = one("ada", "Ada", { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5.2-mini" } });
+  assert.deepEqual(await press([tom, ada], "tom", { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, "OpenAI"), [{ title: "Ada", isNew: true }, [], [{ name: "ada", was: "tom" }]]);
+  assert.deepEqual((await press([tom, ada], "tom", { model: { reagent: "r:local.openrouter", model: "x" } }, "OpenRouter")).slice(0, 2), [{ title: "OpenRouter", isNew: true }, [["openrouter", "OpenRouter"]]]);
+  // Whoever is retired uses nothing, and only where nobody else does is one added: the first of all has the role by that.
+  assert.deepEqual(await press([tom, one("luca", "Luca", CODEX, { retired: true })], "tom", CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true }, [["openai-codex", "OpenAI Codex"]], [{ name: "openai-codex", was: "tom" }]]);
+  assert.deepEqual(await press([], undefined, CODEX, "OpenAI Codex"), [{ title: "OpenAI Codex", isNew: true }, [["openai-codex", "OpenAI Codex"]], []]);
+});
+
+test("whoever comes to set their Aqua up with something connected is at the second step, with the keyboard in its form, and nobody else is", async () => {
+  const nameOf = (made: Page) => form(made, "Add a crew member").tagged("input")[0] as Page;
+  // A program is ready and nobody is the Aqua: what is left is adding the first of the crew.
+  const come = await aquaPage({ to: "crew", programs: [knownOne()] });
+  assert.deepEqual([come.ready(), come.part("aqua-crew").getAttribute("data-stands"), document.activeElement === (nameOf(come.made) as unknown)], ["Not set up", "now", true]);
+  come.view.end?.();
+  // Whoever opens the page by its name in Settings keeps the keyboard where it was.
+  const opened = await aquaPage({ programs: [knownOne()] });
+  assert.equal(document.activeElement === (nameOf(opened.made) as unknown), false);
+  opened.view.end?.();
+  // With nothing connected the first step is what is next, and the form takes nothing.
+  const bare = await aquaPage({ to: "crew" });
+  assert.deepEqual([bare.part("aqua-crew").getAttribute("data-stands"), document.activeElement === (nameOf(bare.made) as unknown)], ["later", false]);
+  bare.view.end?.();
+  // Where somebody is the Aqua already there is no second step, and nothing is taken.
+  const set = await aquaPage({ to: "crew", programs: [knownOne()], brain: { program: { name: "claude-code" } } });
+  assert.equal([...set.made.tagged("input")].some((one) => (one as unknown) === document.activeElement), false);
+  set.view.end?.();
 });
 
 test("a question whose turn was stopped says so where it stands, whatever is asked after it and however often the thread is read", async () => {

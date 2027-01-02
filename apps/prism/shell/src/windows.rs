@@ -335,7 +335,6 @@ fn last_of(label: &str) -> &'static AtomicUsize {
 /// no more.
 fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
     let app = turn.app();
-    eprintln!("TRACE     focused {label} {nth} {has}, now {:?}", whose::now());
     let is_gone = app.get_webview_window(label).is_none();
     if is_gone || last_of(label).load(Ordering::Acquire) != nth {
         return;
@@ -370,7 +369,7 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
         // What its person pressed before they left is for nothing that comes
         // once they are back.
         if label == MAIN {
-            eprintln!("TRACE     they left main: a press went {}", presses::takes().is_some());
+            presses::takes();
         }
         turns::decides(app);
     }
@@ -410,7 +409,6 @@ fn page_focused(turn: &Turn<'_>, label: &'static str, has: bool) {
     /// How often each of the two engines said something.
     static SAID: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
     let said = &SAID[usize::from(label == SYSTEM)];
-    eprintln!("TRACE     page of {label} has {has}");
     let nth = said.fetch_add(1, Ordering::AcqRel) + 1;
     if has {
         return;
@@ -420,7 +418,6 @@ fn page_focused(turn: &Turn<'_>, label: &'static str, has: bool) {
             && is_at(turn.app(), label)
             && let Some(window) = turn.app().get_webview_window(label)
         {
-            eprintln!("TRACE     page of {label} is given it");
             let _ = tell(&window, |webview| {
                 prism_platform::page_hears(&webview.controller())
             });

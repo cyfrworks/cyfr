@@ -46,9 +46,7 @@ const UNDER_THE_NAME: (i32, i32) = (8, 50);
 /// The press that the menu at the name may come up for: of a person who is at
 /// the application, and pressed there a moment ago. The next one takes another.
 fn pressed_for(app: &AppHandle) -> Option<Press> {
-    let took = presses::takes();
-    eprintln!("TRACE     the menu is asked for: a press {}, at {}", took.is_some(), windows::is_at(app, MAIN));
-    took.filter(|_| windows::is_at(app, MAIN))
+    presses::takes().filter(|_| windows::is_at(app, MAIN))
 }
 
 /// What comes in the menu's place where no press was seen for it: the list of the

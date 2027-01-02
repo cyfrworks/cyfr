@@ -55,6 +55,11 @@ const TRIES: &[Try] = &[
     ),
     #[cfg(windows)]
     (
+        "a press that brings no menu is told from one that the engine does not make",
+        a_press_without_its_menu,
+    ),
+    #[cfg(windows)]
+    (
         "no press on CYFR's menu goes through to the page",
         nothing_through_the_menu,
     ),
@@ -592,51 +597,105 @@ fn no_menu_for_who_left(app: &AppHandle) {
 
 /// A name in the page takes the keyboard's presses, as the home's does.
 fn each_press_counts(app: &AppHandle) {
+    let asks = "__TAURI_INTERNALS__.invoke('bridge_post').catch(() => {})";
+    let before = has_a_name(app, asks);
+    let came = menu_after_a_key_let_go(app, &before, COMES);
+    assert_eq!(came, Ok(()), "after a key that was let go where CYFR asks");
+    // Down and up in one moment.
+    for _ in 0..8 {
+        assert_eq!(menu_by_enter(app, &before, COMES), Ok(()), "each time");
+    }
+}
+
+/// The name is pressed here and asks for nothing, which is no fault of the engine's: no
+/// round is played again for that, and it is said what was made of the key.
+#[cfg(windows)]
+fn a_press_without_its_menu(app: &AppHandle) {
+    let before = has_a_name(app, "");
+    let came = menu_after_a_key_let_go(app, &before, NEVER);
+    let made = came.expect_err("nobody asked for it");
+    assert_eq!(made, r#"["keydown","keypress","click","keyup"]"#);
+}
+
+/// The application's page has a name whose press `does` that, and keeps what the engine
+/// makes of a key there. Answers what is on the screen without the menu.
+fn has_a_name(app: &AppHandle, does: &str) -> BTreeSet<String> {
     open(app, MAIN);
-    says(
-        app,
-        MAIN,
+    let named = format!(
         "const named = globalThis.named = document.createElement('button');
          globalThis.made = [];
-         const tells = (what) => globalThis.made.push(what + ' ' + Math.round(performance.now()));
-         for (const it of ['keydown', 'keypress', 'keyup', 'focus', 'blur'])
-             addEventListener(it, (e) => tells(it + (e.target === named ? '*' : '')), true);
-         named.onclick = () => { tells('click'); __TAURI_INTERNALS__.invoke('bridge_post').then(() => tells('asked'), (why) => tells('refused ' + why)); };
-         document.body.append(named);",
+         for (const it of ['keydown', 'keypress', 'click', 'keyup'])
+             named.addEventListener(it, () => globalThis.made.push(it));
+         named.onclick = () => {{ {does} }};
+         document.body.append(named);"
     );
-    let before = on_screen(id());
-    let comes_for_the_next = |after: &str| {
-        says(app, MAIN, "named.focus()");
-        eprintln!("TRACE ---- the next enter");
-        hand(&["key", "enter"]);
-        if !comes(|| !since(&before).is_empty()) {
-            let main = app.get_webview_window(MAIN).expect("it is open");
-            eprintln!("NOTE {after}: heard {:?}, has the focus {:?}, at the button {:?}, window {:?}, front {}", heard(app, MAIN), asks(app, MAIN, "document.hasFocus()"), asks(app, MAIN, "document.activeElement === named"), main.is_focused(), hand(&["front"]).trim_end());
-            eprintln!("NOTE the page made {:?}", asks(app, MAIN, "globalThis.made"));
-            hand(&["key", "enter"]);
-            let did = comes(|| !since(&before).is_empty());
-            eprintln!("NOTE then it made {:?}", asks(app, MAIN, "globalThis.made"));
-            eprintln!("NOTE after one key more: {did}, heard {:?}", heard(app, MAIN));
-            panic!("it did not come: {after}");
-        }
-        closes_the_menu(app, &before);
-    };
+    says(app, MAIN, &named);
+    if std::env::var_os("ALWAYS").is_some() {
+        says(app, MAIN, "named.addEventListener('keydown', (e) => e.preventDefault())");
+    }
     press(app, MAIN);
     sleep(NEVER / 2);
-    says(app, MAIN, "named.blur()");
-    hand(&["down", "enter"]);
-    // WebKit takes the next key for one that its page is done with, where CYFR's
-    // window comes before the page is done with this one.
-    sleep(NEVER / 4);
-    open(app, SYSTEM);
-    hand(&["up", "enter"]);
-    close(app, SYSTEM);
-    comes_back(app);
-    comes_for_the_next("the menu, after a key that was let go where CYFR asks");
-    // Down and up in one moment.
-    for _ in 0..0 {
-        comes_for_the_next("the menu, each time");
+    on_screen(id())
+}
+
+/// What WebView2 makes now and then of *Enter* in a page whose person has just come
+/// back: it goes down and comes up, and there is no `keypress`. So nothing is pressed by
+/// it, and the page asks for nothing. Windows 11 (26200) shows it. Once that does not
+/// any more this can go, and the rounds with it.
+const NOT_PRESSED: &str = r#"["keydown","keyup"]"#;
+
+/// How often a round is played where the engine does that. Each time is said, and one
+/// that it does always is red.
+const ROUNDS: usize = 3;
+
+/// A key is held as CYFR asks, and let go there. Once they are back, the next one has
+/// the menu come. Else it is answered what the engine made of it.
+fn menu_after_a_key_let_go(
+    app: &AppHandle,
+    before: &BTreeSet<String>,
+    most: Duration,
+) -> Result<(), String> {
+    let mut came = Ok(());
+    for nth in 1..=ROUNDS {
+        says(app, MAIN, "named.blur()");
+        hand(&["down", "enter"]);
+        // WebKit takes the next key for one that its page is done with, where CYFR's
+        // window comes before the page is done with this one.
+        sleep(NEVER / 4);
+        open(app, SYSTEM);
+        hand(&["up", "enter"]);
+        close(app, SYSTEM);
+        comes_back(app);
+        came = menu_by_enter(app, before, most);
+        if !is_the_engines(&came) {
+            break;
+        }
+        eprintln!(
+            "WebView2 pressed nothing by Enter and told the page of no keypress: {nth} of {ROUNDS}"
+        );
     }
+    came
+}
+
+fn is_the_engines(came: &Result<(), String>) -> bool {
+    cfg!(windows) && came.as_ref().is_err_and(|made| made == NOT_PRESSED)
+}
+
+/// The next *Enter* at the name has the menu come within `most`, and it is closed again.
+/// Else it is answered what the engine made of the key.
+fn menu_by_enter(app: &AppHandle, before: &BTreeSet<String>, most: Duration) -> Result<(), String> {
+    says(app, MAIN, "globalThis.made.length = 0; named.focus()");
+    hand(&["key", "enter"]);
+    let made = || asks(app, MAIN, "globalThis.made").expect("it answers");
+    let is_there = || !since(before).is_empty();
+    comes_within(most, || {
+        is_there() || (cfg!(windows) && made() == NOT_PRESSED)
+    });
+    if !is_there() {
+        return Err(made());
+    }
+    closes_the_menu(app, before);
+    Ok(())
 }
 
 /// They read the menu before they go on to a line of it, as anybody does. Each
@@ -1986,9 +2045,13 @@ fn until(what: &str, is: impl Fn() -> bool) {
 
 /// Whether it is so before long.
 fn comes(is: impl Fn() -> bool) -> bool {
-    let most = Instant::now() + COMES;
+    comes_within(COMES, is)
+}
+
+fn comes_within(most: Duration, is: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + most;
     while !is() {
-        if Instant::now() > most {
+        if Instant::now() > until {
             return false;
         }
         sleep(Duration::from_millis(100));

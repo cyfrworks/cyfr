@@ -15,12 +15,12 @@ import { type Keyed, astray, goesThere, keyedAs, keysOf, usedBy } from "../keyed
 import { type Service, SERVICES, addable, isAquas, need, titleOf } from "../known.ts";
 import { type Ground, type Page, fills, inRow, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
 import { setups } from "../setup.ts";
-import { type Act, type AquaStands, aquaStands, isReady, isSet as isSetBy, mayAnswer } from "../standing.ts";
+import { type Act, type AquaStands, aquaStands, isSet as isSetBy, mayAnswer } from "../standing.ts";
 import { away, stand } from "../standing-view.ts";
 import { standingsOf } from "../standings.ts";
 import { quoted } from "../../../shared/src/names.ts";
 import { KNOWN, knownOf } from "../../../shared/src/setups.ts";
-import { uses } from "./aqua.ts";
+import { madeAqua, uses } from "./aqua.ts";
 import type { Offer, Offering } from "./chooser.ts";
 
 /** How a key is used that is shared for an address of its own. */
@@ -33,7 +33,7 @@ const ELSEWHERE = "To use it, set its address in the defaults of r:local.openai 
  * has all of it read `again`. It says in `offers` what there is to choose from, and by `standOf` how what one of the crew
  * uses stands, for the rows that were made since the crew was read `fresh`.
  */
-export function connects(ground: Ground, page: Page, { crew, adds, offers, changed, keys }: { crew: HTMLElement; adds: HTMLElement; offers: Offering; changed(): unknown; keys: boolean }): { leads: HTMLElement; again(): unknown; end(): void; fresh(): void; standOf(brain: Brain): { state: HTMLElement; next: HTMLElement; why: HTMLElement } } {
+export function connects(ground: Ground, page: Page, { crew, adds, offers, changed, to }: { crew: HTMLElement; adds: HTMLElement; offers: Offering; changed(): unknown; to: "keys" | "crew" | undefined }): { leads: HTMLElement; again(): unknown; end(): void; fresh(): void; standOf(brain: Brain): { state: HTMLElement; next: HTMLElement; why: HTMLElement } } {
   const { kernel, people } = ground;
   const standings = standingsOf(kernel);
   /** What was read last of each. Where one could not be read, what was known of it stands, and nothing where that was nothing. */
@@ -117,8 +117,9 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     const [lent] = SERVICES.filter((service) => has.lent.has(service) && !has.own.has(service));
     const by = lent && sharers.get(lent);
     shared.replaceChildren(...(lent ? [row(`${lent.title} key`, metadata(pill("Shared with you", "good"), by === undefined ? false : `${people.name(by) ?? "Somebody"} shares it with you`), button("Use the key shared with you", async () => {
-      const isDone = await page.does(() => uses(ground, { model: { reagent: lent.reagent, model: lent.model } }, lent.title));
-      if (!isDone) return;
+      const given = await page.does(() => uses(ground, { model: { reagent: lent.reagent, model: lent.model } }, lent.title));
+      if (!given) return;
+      if (given.isNew) page.feedback(madeAqua(given.title));
       changed();
       await reads();
     }, { class: "primary" }))] : []));
@@ -147,11 +148,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   // ── the choice ─────────────────────────────────────────────
 
   const connected = (): Offer[] => [
-    ...programs.filter(isAquas).filter((one) => {
-      const is = standings.of(one);
-      // One that cannot say whether it is signed in is there to choose once it lists a model.
-      return isReady(is, one) || (is?.state === "unknown" && standings.listsAny(one));
-    }).map((program): Offer => ({ title: titleOf(program, programs), program })),
+    ...programs.filter(isAquas).filter((one) => standings.serves(one)).map((program): Offer => ({ title: titleOf(program, programs), program })),
     ...SERVICES.filter((service) => has.own.has(service) || has.lent.has(service)).map((service): Offer => ({ title: `${service.title} key`, service })),
   ];
   offers.has({ connected, programs: () => programs, models: (program) => standings.models(program) });
@@ -204,7 +201,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   const shared = el("div", { class: "rows" });
   const rowsOf = el("div", { class: "connects" }, shared, there, services);
   const first = step(1, "Connect a program or a key", "One is enough.", rowsOf);
-  const second = step(2, "Add your first crew member", "It becomes your Aqua. You can add others later.");
+  const second = step(2, "Add your first crew member", "The first one is your Aqua. You can add others later.");
   const steps = el("ol", { class: "steps", hidden: "" }, first.element, second.element);
   const nowhere = away(ground, standings, () => standings.again(ordered()));
   /** What could not be read, for as long as that is so. What is known of it stands as it was. */
@@ -213,6 +210,8 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   const leads = el("div", { class: "parts" }, unknown, nowhere.element, steps);
   /** Whether the page leads to an Aqua that answers, or stands as it does once that is done. */
   let isLeading: boolean | undefined;
+  /** Whether the second step is still to be brought into view, for whoever came to set their Aqua up: it waits until something is known to be connected. */
+  let toCrew = to === "crew";
   /** Puts what there is where it belongs now: what adds to the crew is the second step while nobody is in it, and stands under the crew from then on, with the ways to the programs and the credentials. */
   const places = (isSet: boolean) => {
     isLeading = !isSet;
@@ -251,6 +250,15 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
       const isSet = isSetBy(stands().is);
       if (isSet !== undefined && isLeading === isSet) places(isSet);
     });
+    // Whoever came to set their Aqua up, and has something connected, is at what is left to do: the second step, with the keyboard in its form. Nobody who is at something of the page by then is taken from it.
+    if (toCrew && isSet === false && isAny) {
+      toCrew = false;
+      if (!isAt(leads) && !isAt(adds)) {
+        second.element.scrollIntoView?.({ block: "center" });
+        focuses(adds.querySelector<HTMLElement>("input"), { preventScroll: true });
+      }
+    }
+    if (isSet) toCrew = false;
   }
   const ordered = () => programs.filter(isAquas).sort((one, other) => Number(other.program === used()) - Number(one.program === used()));
   const latest = turns();
@@ -286,7 +294,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   }
   const unwatched = standings.watch(shows, () => reads());
   const isLeft = comesBack(() => void reads());
-  void reads().then(() => void (keys && toKeys()));
+  void reads().then(() => void (to === "keys" && toKeys()));
   return {
     leads,
     standOf,

@@ -20,5 +20,5 @@ export type Place =
   | { page: "automation"; run?: string }
   /** With files that were picked elsewhere, which are put in the folder as it opens. */
   | { page: "files"; path?: string; puts?: Puts }
-  /** With the way to add a key in view, on the page of the Aqua. */
-  | { page: "settings"; section: Section; keys?: true };
+  /** On the page of the Aqua: with the way to add a key in view (`keys`), or to set the Aqua up (`sets`), which has what is left of that in view with the keyboard in it. */
+  | { page: "settings"; section: Section; keys?: true; sets?: true };

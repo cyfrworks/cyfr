@@ -114,7 +114,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 Aqua is a role that one member of your crew has. A crew member has a name you give, a program or a key, and a model. **Settings → Your Aqua** leads you in two steps until somebody is your Aqua:
 
 1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
-2. **Add your first crew member:** a name, what you connected, and which of its models. It becomes your Aqua.
+2. **Add your first crew member:** a name, what you connected, and which of its models. The first one is your Aqua.
 
 CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
 

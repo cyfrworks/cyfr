@@ -8,8 +8,9 @@ import { button, el } from "./dom.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
 import type { Program } from "./gen/program.ts";
 import { type Has, type Keyed, keyFor, keyed } from "./keyed.ts";
-import { calledOf } from "./known.ts";
+import { calledOf, isAquas } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
+import { SOON_MS } from "./people.ts";
 import { aquaStands, says } from "./standing.ts";
 import { uses } from "./settings/aqua.ts";
 import { AWAY } from "./standing-view.ts";
@@ -25,13 +26,22 @@ export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 interface Read {
   is: Keyed | undefined;
   all: readonly Program[];
+  /** Whether all of it was read: the programs of somebody who has no Aqua may not have been, and what is known stands without them. */
+  isWhole: boolean;
   /** The service that a key of theirs goes to, or one that is shared with them, while nobody is their Aqua: they use it in one press. Or who shares one with them that goes to no service. */
   key?: Has | undefined;
 }
+/** What is left to do where a program is ready and nobody is the Aqua yet: the second step of the set-up. */
+export const ADD_FIRST = "Add your first crew member, and your Aqua can reply.";
 async function read({ kernel }: Ground): Promise<Read> {
   const is = await keyed({ kernel });
   const key = is && "nobody" in is ? await keyFor({ kernel }).catch(() => undefined) : undefined;
-  return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [], key };
+  // The programs are read where the Aqua uses one, and while nobody is the Aqua: one of them may be ready for the first of the crew.
+  if (!is || !("program" in is || "nobody" in is)) return { is, all: [], isWhole: true, key };
+  const listed = kernel.call("program.list", {}).then(({ programs }) => programs.programs);
+  // Whoever has no Aqua is told what is known without them, and they are read again.
+  const all = "program" in is ? await listed : await listed.catch(() => undefined);
+  return { is, all: all ?? [], isWhole: all !== undefined, key };
 }
 const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ program }) => program === is.program) : undefined);
 /** What whoever has a key is told, while nobody is their Aqua: whose it is and that one press uses it, where it goes to a service, and else where the one they are given is set up if it is for a model: of a key nobody knows what it is for. */
@@ -46,7 +56,11 @@ const KEY_PRESS = { own: "Use your key", shared: "Use the key shared with you" }
 /** What is said of their Aqua by that, and whether anything is to be set up first. Of one that has nothing at all nothing is: what is needed then is said by who reads it. */
 function saysOf(found: Read, standings: Standings, called: (person: string) => string | undefined): { says: string; lacks: boolean } | undefined {
   const { is, all, key } = found;
-  // Whoever has a key has nobody to ask: one press uses it, or the set-up says how it is used.
+  // Whoever has a key that goes to a service has nobody to ask: one press uses it.
+  if (key && "service" in key) return { says: keySays(key, called), lacks: true };
+  // Nor has whoever has a program that is ready: adding the first of the crew is all that is left.
+  if (is && "nobody" in is && all.filter(isAquas).some((program) => standings.serves(program))) return { says: ADD_FIRST, lacks: true };
+  // A key that is shared and goes to no service may be for a model: the set-up says how one that is gets used.
   if (key) return { says: keySays(key, called), lacks: true };
   const program = programOf(found);
   const stands = program && standings.of(program);
@@ -121,7 +135,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
   let needed = runs ? UNSET : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.";
   // Nothing is said of their Aqua, and nothing asked for it, before that was read.
   const stands = el("p", {});
-  const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua" }), { class: "primary", hidden: "" });
+  const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua", sets: true }), { class: "primary", hidden: "" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   /** Has their Aqua use the key that they have, or that is shared with them, which adds the first of their crew. */
   const takes = button(KEY_PRESS.shared, async () => {
@@ -155,15 +169,24 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     sets.classList.toggle("primary", lacks && asks.hidden && takes.hidden);
   };
   const turn = turns();
+  /** How often it was read again by itself since it last read whole, and what calls the next such reading off. */
+  let [tries, calledOff]: [number, (() => void) | undefined] = [0, undefined];
   const again = () => {
+    calledOff?.();
+    calledOff = undefined;
     if (!unwatched) return;
     const isMine = turn();
     void read(ground).then((now): Read | "failed" => now, () => "failed" as const).then((now) => {
       if (!isMine() || !unwatched) return;
       found = now;
       draws();
+      // What could not be read is read again by itself for as long as the page is shown: sooner, a few times, and then at the longest of those pauses. Once it reads, the page says what is so.
+      if (now === "failed" || !now.isWhole) calledOff = people.later(SOON_MS[Math.min(tries++, SOON_MS.length - 1)] as number, again);
+      else tries = 0;
       const program = now === "failed" ? undefined : programOf(now);
       if (program) standings.asks([program]);
+      // While nobody is the Aqua, how each program stands says whether one is ready for the first of the crew.
+      else if (now !== "failed" && now.is && "nobody" in now.is) standings.asks(now.all.filter(isAquas));
     });
   };
   let unwatched: (() => void) | undefined;
@@ -171,6 +194,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     if (is === (unwatched !== undefined)) return;
     unwatched?.();
     unwatched = is ? standings.watch(draws, again) : undefined;
+    if (!is) tries = 0;
     again();
   };
   if (runs) return { again, shown, element: welcome(people, stands, trouble, takes, sets) };
