@@ -2550,11 +2550,6 @@ impl Homes {
         acts
     }
 
-    /// A press on the surface, from a container that sees them.
-    pub fn system_input(&mut self, input: system::Input) {
-        self.surface.input(input);
-    }
-
     /// What the prompt for a decision came to.
     pub fn decided(
         &mut self,
