@@ -605,10 +605,10 @@ test("everybody sees who else is here, an administrator or not, by the names the
 
 test("the sessions say how a browser is signed out, how its passkey is taken from it, and how long it stays signed in", async () => {
   assert.match(readFileSync(new URL("../../../../crates/sanctum/src/people.rs", import.meta.url), "utf8"), /SESSION_MS: u64 = 14 \* 24 \* 60 \* 60 \* 1_000;/);
-  assert.match(readFileSync(new URL("../../../account/src/devices.html", import.meta.url), "utf8"), /<h1>Your devices<\/h1>/);
+  assert.match(readFileSync(new URL("../../../account/src/passkeys.html", import.meta.url), "utf8"), /<h1>Your passkeys<\/h1>/);
   const { ground: on } = await ground();
   const sessions = (await shown(settings(on, "devices"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Where you’re signed in") as Page;
-  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
+  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your passkeys, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
 });
 
 test("whoever is sent to Security is told where it is: in the bar of a host that has one, and in Settings where it has none", async () => {
@@ -617,7 +617,7 @@ test("whoever is sent to Security is told where it is: in the bar of a host that
     const { ground: on } = await ground({ "webhook.list": paused.webhook }, undefined, bar);
     const words = [await shown(settings(on, "devices")), await shown(settings(on, "people")), await shown(settings(on, "credentials")), await shown(automation(on))].map((made) => made.textContent).join("\n");
     const where = bar ? "Security in the CYFR bar" : "Security in Settings";
-    for (const sentence of [`To refuse one, open ${where}.`, `To sign a browser out, open ${where}.`, `Open ${where} to invite someone.`, `Open ${where} to invite someone. They are listed`, `Open ${where} and press Use again.`]) assert.ok(words.includes(sentence), sentence);
+    for (const sentence of [`To sign a browser out, open ${where}.`, `Open ${where} to invite someone.`, `Open ${where} to invite someone. They are listed`, `Open ${where} and press Use again.`]) assert.ok(words.includes(sentence), sentence);
     assert.equal(words.includes("CYFR bar"), bar);
   }
 });
@@ -5557,7 +5557,6 @@ const KINDS: Record<string, Kind> = {
     answers: (all, _, { server, tool }) => (tool ? { tool: { declared: "x", input_schema: {} } } : server ? { tools: { state: "connected", count: all.length, of: "x", tools: all.map(({ name }) => ({ tool: name })) } } : { servers: { servers: [{ server: "search", reached: { url: "https://a.example" }, state: "connected", tools: all.length, revision: 1 }] } }),
   },
   devices: { view: (on) => settings(on, "devices"), reads: "session.list", ids: "std", isPaged: true, answers: (all, more) => ({ listed: { sessions: [], more, devices: all.map(({ id, name }, at) => ({ device: id, name, state: "admitted", at: at * 1e9 })) } }), ends: "pairing.remove", by: "device" },
-  "devices to let in": { view: (on) => settings(on, "devices"), reads: "pairing.waiting", ids: "std", answers: (all) => ({ waiting: { devices: all.map(({ id, name }) => ({ device: id, name, at: 1 })) } }) },
   chats: { view: (on) => settings(on, "chats"), reads: "channel.list", ids: "std", isPaged: true, answers: (all, more) => ({ channels: { more, channels: all.map(({ id, name }) => ({ channel: id, label: name, platform: "telegram", chat: id, state: "active", allow_once: false, made_at: 1 })) } }), ends: "channel.revoke", by: "channel" },
   credentials: { view: (on) => settings(on, "credentials"), reads: "vault.list", ids: "ent", isPaged: true, answers: (all, more) => ({ entries: { more, entries: all.map(({ id, name }) => ({ entry: id, name, kind: "api_key", hosts: ["a.example"], placement: "?k={}", state: "live", default: false, disclosable: false, revision: 1 })) } }), ends: "vault.revoke", by: "entry" },
   schedules: { view: (on) => automation(on), reads: "schedule.list", ids: "std", isPaged: true, answers: (all, more) => ({ schedules: { schedules: all.map(({ id, name }, at) => ({ schedule: id, title: name, state: "active", starts: { reagent: "r:local.http" }, when: { at } })), ...(more && { next: all.at(-1)?.id }) } }), ends: "schedule.delete", by: "schedule" },

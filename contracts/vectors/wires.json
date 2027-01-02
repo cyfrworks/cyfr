@@ -43,12 +43,12 @@
       "device": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "device_cert": ["crates/prima"],
       "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
-      "directory_wire": ["crates/sanctum", "tests/slice-proof"],
+      "directory_wire": ["crates/prima", "crates/sanctum", "tests/slice-proof"],
       "home_proof": ["crates/emissary", "crates/prima"],
       "identity": ["crates/prima"],
       "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
-      "recovery_code": ["crates/sanctum"],
-      "registry_wire": ["crates/compendium"],
+      "recovery_code": ["crates/prima"],
+      "registry_wire": ["crates/compendium", "crates/prima"],
       "sign_in": ["crates/prima"]
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
@@ -80,6 +80,7 @@
     "reagent_functions.json",
     "rejection.json",
     "replica_wire.json",
+    "sign_up.json",
     "sync_wire.json",
     "system_cards.json",
     "system_port.json",
