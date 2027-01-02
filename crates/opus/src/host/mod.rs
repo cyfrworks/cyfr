@@ -35,7 +35,7 @@ use arca::{
     AthanorGrant, AthanorRead, AthanorTx, HomeTx, Lane, ScopedRead, ScopedTx, StoreError, Tx as _,
     WriteTx,
 };
-use compendium::{Compendium, Moved, Need, Runnable};
+use compendium::{Compendium, Entries, Moved, Need, Runnable};
 use prima::digest::Digest;
 use prima::json::{Value, object};
 use prima::locus::envelope::Retry;
@@ -279,7 +279,6 @@ impl Of {
         &'a self,
         tx: &WriteTx<'x>,
         live: &'a Live<'t, 'x>,
-        runnable: &'a Runnable,
         looked: &'a Looked,
     ) -> Result<Asker<'a, 't, 'x>, Refusal> {
         let (rows, ends) = (tx.read_athanor(&live.grant), live.attempt.deadline);
@@ -290,7 +289,7 @@ impl Of {
             person: live.attempt.person,
             fence: self.fence,
             until: asked_until(&*self.readers, &rows, &live.run, ends)?,
-            runnable,
+            entries: self.compendium.entries(),
             holder: live.holder,
             looked,
         })
@@ -404,7 +403,7 @@ struct Asker<'a, 't, 'x> {
     fence: Generation,
     /// By when an answer comes too late for it (`asked_until`).
     until: Option<u64>,
-    runnable: &'a Runnable,
+    entries: Entries,
     /// Whether its attempt was shown a credential, and what the teller has
     /// looked at for it.
     holder: bool,
@@ -446,8 +445,7 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         by: asker,
         fence: by.fence,
         number,
-        code: by.runnable.code,
-        entry: Some(by.runnable.entry.clone()),
+        chain: run.chain(&by.entries, rows)?,
         digest: question,
         kind,
         facts,
@@ -489,7 +487,6 @@ fn decide<'x>(
     tx: &WriteTx<'x>,
     of: &Of,
     live: &Live<'_, 'x>,
-    runnable: &Runnable,
     looked: &Looked,
     guarded: Guarded,
 ) -> Guard<(Option<Allowed>, Option<Pin>)> {
@@ -507,7 +504,7 @@ fn decide<'x>(
         guarded.kind,
         LineKind::Credential { .. } | LineKind::Secret { .. }
     );
-    match asks(tx, &of.asker(tx, live, runnable, looked)?, guarded)? {
+    match asks(tx, &of.asker(tx, live, looked)?, guarded)? {
         Verdict::Allowed(allowed) => Ok((Some(allowed), None)),
         Verdict::Asked(_) => answered(by_number("asked", ask_no)),
         Verdict::Refused(why) if why.reason == UNANSWERED => answered(by_number("asked", ask_no)),
@@ -538,12 +535,11 @@ fn once<'x>(
     tx: &WriteTx<'x>,
     of: &Of,
     live: &Live<'_, 'x>,
-    runnable: &Runnable,
     looked: &Looked,
     guarded: Guarded,
 ) -> Guard<Allowed> {
     let (ask_no, digest) = (guarded.ask_no, guarded.digest);
-    let (allowed, _) = decide(tx, of, live, runnable, looked, guarded)?;
+    let (allowed, _) = decide(tx, of, live, looked, guarded)?;
     let Some(allowed) = allowed else {
         return answered(by_number("spent", ask_no));
     };

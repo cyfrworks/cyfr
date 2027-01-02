@@ -36,8 +36,8 @@ use prima::{
     StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::cards::{
-    Also, Checked, Code, Defined, Defining, Definition, Fact, FactKind, Line, LineKind, To,
-    ToolVersion, credential_sent, credential_shown, one_of_several,
+    Also, Chain, Checked, Code, Defined, Defining, Definition, Fact, FactKind, Line, LineKind,
+    Link, To, ToolVersion, credential_sent, credential_shown, one_of_several,
 };
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
@@ -316,9 +316,13 @@ impl EntryFacts for Reagents {
     fn makers(
         &self,
         _rows: &AthanorRead<'_, '_>,
-        _entry: &EntryRef,
+        entry: &EntryRef,
     ) -> Result<Vec<(Digest, String)>, Refusal> {
-        Ok(Vec::new())
+        // Versions of this one from two makers were chosen.
+        let is_of_two = entry.to_string() == "r:local.twice";
+        let makers = ["one", "another"].into_iter().filter(|_| is_of_two);
+        let maker = |it: &str| (Digest::of(it.as_bytes()), format!("{it} maker"));
+        Ok(makers.map(maker).collect())
     }
 }
 
@@ -2102,6 +2106,17 @@ fn gets(host: &str) -> LineKind {
     }
 }
 
+/// Each of these reagents started the next, and the last asks.
+fn reagents<const N: usize>(links: [(&str, Code); N]) -> Chain {
+    let links = links.into_iter().map(|(entry, code)| Link {
+        code,
+        entry: Some(EntryRef::parse(entry).unwrap()),
+    });
+    let mut links: Vec<_> = links.collect();
+    let asks = links.pop().unwrap();
+    Chain::of(links, asks)
+}
+
 fn http(run: RunId, me: PersonId, number: u64, code: &str) -> Line {
     Line {
         by: Actor::Run {
@@ -2110,8 +2125,7 @@ fn http(run: RunId, me: PersonId, number: u64, code: &str) -> Line {
         },
         fence: Generation::FIRST,
         number,
-        code: Code::whole(Digest::of(code.as_bytes())),
-        entry: Some(EntryRef::parse(REAGENT).unwrap()),
+        chain: reagents([(REAGENT, Code::whole(Digest::of(code.as_bytes())))]),
         digest: Digest::of(format!("GET https://example.com/{number}").as_bytes()),
         kind: gets("example.com"),
         facts: vec![Fact {

@@ -1389,7 +1389,7 @@ impl Engine {
                 person: step.person,
             },
             fence: step.fence,
-            code: asking::aqua(turns.rows.scope()),
+            chain: asking::aqua(turns.rows.scope()),
             read_scopes: step.read.clone(),
             digest,
             asked: None,

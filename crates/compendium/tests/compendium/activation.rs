@@ -20,7 +20,7 @@ use compendium::{Compendium, Provenance, Shipped};
 use prima::dest::{Method, Scheme};
 use prima::digest::Digest;
 use prima::{Actor, AthanorId, CardId, Generation, Operation, Refusal, RunId};
-use sanctum::cards::{Checked, Code, Line, LineKind};
+use sanctum::cards::{Chain, Checked, Code, Line, LineKind, Link};
 use sanctum::ops::system::Verdict;
 use sanctum::ops::{
     SystemAnswers, SystemAnswersAnswer, SystemAnswersArgs, SystemHandlers, SystemSettle,
@@ -130,9 +130,11 @@ impl Live {
         let compendium = self.compendium.clone();
         let read = self.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
-            compendium.entries().runnable(&rows, &named)
+            let entries = compendium.entries();
+            let runs = entries.runnable(&rows, &named)?;
+            entries.code(&rows, &named, (runs.manifest, runs.artifact.digest))
         });
-        read.await.unwrap().code
+        read.await.unwrap()
     }
 
     async fn admitted<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
@@ -143,8 +145,20 @@ impl Live {
 
     /// A run of `code`, which is `named`, asks to reach `host`.
     async fn asks_as(&self, code: Code, named: &str, host: &str) -> Checked {
+        self.asks_through([(code, named)], host).await
+    }
+
+    /// A run of the last of `links`, which each of the others started the next of,
+    /// asks to reach `host`.
+    async fn asks_through<const N: usize>(&self, links: [(Code, &str); N], host: &str) -> Checked {
         static RUNS: AtomicU64 = AtomicU64::new(0);
         let run = RunId::mint(1, numbered(RUNS.fetch_add(1, Ordering::Relaxed)));
+        let links = links.map(|(code, named)| Link {
+            code,
+            entry: Some(entry(named)),
+        });
+        let mut above = Vec::from(links);
+        let asks = above.pop().unwrap();
         let line = Line {
             by: Actor::Run {
                 id: run,
@@ -152,8 +166,7 @@ impl Live {
             },
             fence: Generation::FIRST,
             number: 1,
-            code,
-            entry: Some(entry(named)),
+            chain: Chain::of(above, asks),
             digest: Digest::of(host.as_bytes()),
             kind: LineKind::Http {
                 host: host.to_owned(),
@@ -472,6 +485,7 @@ async fn a_version_is_its_athanors_own_only_where_it_was_made_there() {
     let forked = Provenance::Forked {
         from: entry(ONE),
         manifest: Digest::of(b"what it was forked from"),
+        others: Default::default(),
     };
     let built = Provenance::Built {
         build: RunId::mint(1, numbered(1)),
@@ -479,6 +493,7 @@ async fn a_version_is_its_athanors_own_only_where_it_was_made_there() {
         toolchain: "a toolchain".to_owned(),
         toolchain_digest: None,
         libraries: Vec::new(),
+        others: Default::default(),
     };
     let home = Live::new().await;
     for (minor, from, is_own) in [
