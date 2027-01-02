@@ -28,6 +28,7 @@ use arca::{
     StoreError, Tx, Value,
 };
 use prima::digest::Digest;
+use prima::picture::{self, Picture};
 use prima::{
     AthanorId, CardId, Class, Generation, Operation, PersonId, Reason, Refusal, Revision, RunId,
     ScopeId, ScopeSet,
@@ -37,7 +38,6 @@ use sanctum::{Admitted, Execution, Sanctum};
 
 use crate::Opus;
 use crate::core::files::{Behind, FilePath, FolderPath, Met, Path, Way, behind, met};
-use crate::core::pictures::{self, MAX_BYTES, MAX_EDGE, Picture};
 use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileLook, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
@@ -92,6 +92,10 @@ const NO_PICTURE: Refusal = Refusal::new(
     Reason::new("not_a_picture"),
     "Only PNG, JPEG and WebP pictures can be looked at.",
 );
+
+/// The most bytes and the longest edge of a picture a turn looks at.
+const MAX_PICTURE_BYTES: u64 = 131_072;
+const MAX_PICTURE_EDGE: u32 = 2_048;
 
 /// How often something that changes while it is looked at is looked at.
 pub(crate) const TRIES: usize = 4;
@@ -329,15 +333,17 @@ impl Files<'_> {
         let is_wanted = |held: &Held| {
             if seen.is_some_and(|seen| seen != held.revision) {
                 Err(CHANGED)
-            } else if held.size > MAX_BYTES {
+            } else if held.size > MAX_PICTURE_BYTES {
                 Err(PICTURE_TOO_LARGE)
             } else {
                 Ok(())
             }
         };
         let (held, bytes) = self.whole(call, path, is_wanted).await?;
-        let picture = pictures::read(&bytes).ok_or(NO_PICTURE)?;
-        if picture.width.max(picture.height) > MAX_EDGE {
+        let picture = picture::read(&bytes)
+            .and_then(Result::ok)
+            .ok_or(NO_PICTURE)?;
+        if picture.width.max(picture.height) > MAX_PICTURE_EDGE {
             return Err(PICTURE_TOO_LARGE);
         }
         Ok((held, picture))
