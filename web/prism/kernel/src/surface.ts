@@ -285,7 +285,8 @@ export function surface(guard: Guard, answers: (under: { token: string; arm: num
     // What went wrong is read, and its one key says so: it stays until then.
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [aqua()] });
     if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [aqua()] });
-    if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "update", above: [medal("update")] });
+    // That the app is a newer one is read too, and its one key says so.
+    if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "notice", closes: "OK", callsOff: false, above: [medal("update")] });
     if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
     if (notice.notice === "unasked") {
       const { title, says, more: rest } = unasked(notice.accounts);

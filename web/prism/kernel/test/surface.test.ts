@@ -591,6 +591,7 @@ test("the way on has the focus where it gives nothing away, a field where there 
     // What is only read.
     [page({ page: "notice", notice: "not_finished" }), "OK"],
     [page({ page: "notice", notice: "not_confirmed" }), "OK"],
+    [page({ page: "notice", notice: "updated", version: "2.2.0" }), "OK"],
     [page({ page: "works" }), "Close"],
     // What could give something away.
     [{ t: "ask", ask: "open_link", facts }, "Cancel"],
@@ -1468,6 +1469,9 @@ test("what the host says is over is only read, and its one key waits for the gua
   assert.match(form().textContent, /^Account not connectedConnect it again under Settings → Credentials\./);
   shows({ t: "page", page: { page: "notice", notice: "not_confirmed" } }, null);
   assert.match(form().textContent, /^That account wasn’t confirmedLook under Settings → Credentials before you try again\./);
+  // That the app is a newer one stays until it is read too: a page of the app's own, with one key that says so.
+  shows({ t: "page", page: { page: "notice", notice: "updated", version: "2.2.0" } }, null);
+  assert.deepEqual([form().textContent, form().getAttribute("data-face"), form().querySelectorAll("button").map((made) => made.textContent)], ["CYFR is now 2.2.0The update is done.OK", "notice", ["OK"]]);
   assert.equal((form().elements[0] as FakeElement).hidden, true);
 });
 

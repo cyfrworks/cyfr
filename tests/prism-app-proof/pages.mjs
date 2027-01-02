@@ -262,7 +262,7 @@ export function pages(desk) {
     /** Reads that the app is of `version` now, which it says once, and puts that away. */
     async isUpdated(version) {
       await desk.sees(SAYS.updated(version));
-      await app.leaves();
+      await app.takesIt();
     },
   };
   return app;
