@@ -111,7 +111,7 @@ export class Bridge {
     if (typeof message === "string") {
       const { epoch, msg } = (data ?? {}) as { epoch?: number; msg?: { id?: unknown } };
       const id = msg?.id;
-      if (epoch === this.#epoch && count(id) && id && id > this.#last) this.#tell({ t: "ret", id, refusal: fault(message) });
+      if (epoch === this.#epoch && count(id) && id > this.#last) this.#tell({ t: "ret", id, refusal: fault(message) });
       return message;
     }
     switch (message.t) {
