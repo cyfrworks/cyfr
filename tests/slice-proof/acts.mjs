@@ -3,10 +3,14 @@
 
 // What a person does at this home beside what Prism's own proof has them do
 // (`web/prism/test/person.mjs`): stores a credential that may be sent by any
-// methods they name and pairs a chat with one of their bots.
+// methods they name, has their Aqua use the key they stored and pairs a chat
+// with one of their bots.
 
 import { click, says } from "../../web/prism/test/browser.mjs";
 import { APP, FORM, person as prisms, send, shut } from "../../web/prism/test/person.mjs";
+
+/** What Today says of their Aqua to whoever runs the home, before anything was said there: behind the line that says what CYFR is. */
+const STANDS = ".welcome > p:last-of-type";
 
 /** In the kernel: fills the secret form. */
 function fill(kind, name, secret, hosts, methods) {
@@ -50,6 +54,13 @@ export function person(page, kernel) {
     await page.call(kernel, shut);
   }
 
+  /** Has their Aqua use the key that goes to `service`, in one press on Today: that adds the first of their crew, who is their Aqua by that. */
+  async function usesKey(service) {
+    await page.waitFor(APP, "what Today says of their key", says, STANDS, `You have a key for ${service}. Use it, and your Aqua can reply.`);
+    await page.call(APP, click, ".first button", "Use your key");
+    await page.waitFor(APP, "that their Aqua is ready", says, STANDS, "Your Aqua is ready. Write below.");
+  }
+
   /** Asks to pair the chat app `app` with their bot `bot`, and with what it needs beside, each by its name. */
   async function asksToPair(app, bot, ...beside) {
     await threadView();
@@ -71,5 +82,5 @@ export function person(page, kernel) {
     return { code, address, word };
   }
 
-  return { sign, answer, store, asksToPair, pair };
+  return { sign, answer, store, usesKey, asksToPair, pair };
 }
