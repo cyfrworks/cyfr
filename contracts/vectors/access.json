@@ -366,8 +366,7 @@
       "removals": [
         "CADDY_ACME_EMAIL",
         "CYFR_LINK",
-        "CYFR_TAILNET_NODE_ID",
-        "CYFR_TRUSTED_PROXY_CIDRS"
+        "CYFR_TAILNET_NODE_ID"
       ]
     },
     {
@@ -2077,25 +2076,6 @@
       }
     },
     {
-      "name": "addresses trusted",
-      "env": {
-        "CYFR_BROWSER": "tailnet",
-        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.234.3/33"
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_TRUSTED_PROXY_CIDRS",
-          "value": "172.16.234.3/33"
-        },
-        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.234.3/33`, which is not a setting that CYFR accepts: it takes no addresses, only CYFR_TRUSTED_PROXY_HOPS=1, for your own proxy. Nothing was started. Correct it, or remove it to use the default."
-      }
-    },
-    {
       "name": "two hops trusted",
       "env": {
         "CYFR_BROWSER": "tailnet",
@@ -2273,25 +2253,6 @@
           "host": "cyfr.example.com:8443"
         },
         "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `cyfr.example.com:8443` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
-      }
-    },
-    {
-      "name": "proxy, addresses trusted",
-      "env": {
-        "CYFR_BROWSER": "proxy",
-        "CYFR_HOST": "cyfr.example.com",
-        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1"
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_TRUSTED_PROXY_CIDRS",
-          "value": "172.16.230.1"
-        },
-        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.230.1`, which is not a setting that CYFR accepts: it takes no addresses, only CYFR_TRUSTED_PROXY_HOPS=1, for your own proxy. Nothing was started. Correct it, or remove it to use the default."
       }
     },
     {
@@ -3713,19 +3674,6 @@
       "code": "access_trust_interpolated",
       "class": "invalid_argument",
       "variants": [
-        {
-          "fixed": {
-            "key": "CYFR_TRUSTED_PROXY_CIDRS"
-          },
-          "slots": [],
-          "template": "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`.",
-          "example": {
-            "payload": {
-              "key": "CYFR_TRUSTED_PROXY_CIDRS"
-            },
-            "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` in .env takes its value from another variable, which is not allowed for this setting. Nothing was started or changed. Write the value itself in .env, without `$`."
-          }
-        },
         {
           "fixed": {
             "key": "CYFR_TRUSTED_PROXY_HOPS"

@@ -105,7 +105,7 @@ Contradictions are refused by name: a `proxy` listener without trusted proxy add
 | 76 | Claim lost: the claim in object storage names another node ([Arca](arca.md) §4.10) | Leave it closed and report it—retrying is wrong because the home is or may be open elsewhere |
 | 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, a file behind its floor or its witness, a witness of another home's, a file behind its claim, a claim over its size limit, a claimed home described without `replica` or with no whole copy to be had, or a restore that cannot commit | Do not restart; an operator must act. A hosting node goes by two of these itself: `host_control.json` pins the words by which it knows that the file is an old one (`rolled_back`, `behind`; [enterprise.md](enterprise.md) §4.7) |
 
-Exit code `78` matches the code pinned by `restore_barrier.json`.
+Exit code `78` matches the code pinned by `restore_barrier.json`. So are the words, in its `homes`, by which `cyfr restore` tells of a home that `admin` ends on whether it may be replaced: a database that does not read or holds nothing, a home that is half there, and one of another schema.
 
 ### 3.4 Status lines
 

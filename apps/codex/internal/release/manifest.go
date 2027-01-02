@@ -338,13 +338,12 @@ func FetchManifest(ctx context.Context, version string) (*Manifest, error) {
 	if !IsVersion(version) {
 		return nil, fmt.Errorf("this cyfr command is a development build (%q), so it has no signed release to update from", version)
 	}
-	client := &http.Client{Timeout: fetchTimeout}
 	url := fmt.Sprintf(manifestURLTemplate, version)
-	data, err := FetchBounded(ctx, client, url, maxManifestSize)
+	data, err := fetchBounded(ctx, url, maxManifestSize)
 	if err != nil {
 		return nil, err
 	}
-	bundleJSON, err := FetchBounded(ctx, client, url+BundleSuffix, maxManifestSize)
+	bundleJSON, err := fetchBounded(ctx, url+BundleSuffix, maxManifestSize)
 	if err != nil {
 		return nil, err
 	}
@@ -355,28 +354,56 @@ func FetchManifest(ctx context.Context, version string) (*Manifest, error) {
 	return VerifyManifest(data, bundleJSON, version, trusted)
 }
 
-// FetchBounded GETs url and answers its body, refusing a status other
+// fetchSilence is how long a download goes on while nothing of it comes: one
+// that is slow takes as long as it needs. A variable so tests stand in for it.
+var fetchSilence = fetchTimeout
+
+// fetchBounded GETs url and answers its body, refusing a status other
 // than 200 and a body over limit bytes. Its errors name the URL and are
 // transport errors, never ErrUnverified.
-func FetchBounded(ctx context.Context, client *http.Client, url string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
+func fetchBounded(ctx context.Context, url string, limit int64) ([]byte, error) {
+	failed := func(err error) ([]byte, error) {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
 		return nil, fmt.Errorf("download %s: %w", url, err)
 	}
-	resp, err := client.Do(req)
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	silent := time.AfterFunc(fetchSilence, func() { end(fmt.Errorf("nothing came for %s", fetchSilence)) })
+	defer silent.Stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("download %s: %w", url, err)
+		return failed(err)
+	}
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return failed(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	body, err := io.ReadAll(io.LimitReader(heard{resp.Body, func() { silent.Reset(fetchSilence) }}, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("download %s: %w", url, err)
+		return failed(err)
 	}
 	if int64(len(body)) > limit {
 		return nil, fmt.Errorf("download %s: exceeds the %d-byte limit", url, limit)
 	}
 	return body, nil
+}
+
+// heard is a reader that says whenever something came.
+type heard struct {
+	io.Reader
+	came func()
+}
+
+func (h heard) Read(p []byte) (int, error) {
+	n, err := h.Reader.Read(p)
+	if n > 0 {
+		h.came()
+	}
+	return n, err
 }

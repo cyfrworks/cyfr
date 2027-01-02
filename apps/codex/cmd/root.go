@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strconv"
@@ -237,14 +238,30 @@ func Execute(ctx context.Context) error {
 	return err
 }
 
-// personAtTerminal is the one rule for whether a call that destroys, and an
-// update, is asked about: standard input is a terminal and nothing said
-// otherwise (--no-interactive, CYFR_NO_INTERACTIVE). Output piped elsewhere
-// is still a person at a terminal, asked there (askedAt); input piped in is
-// a script. Tests stand in for it.
+// personAtTerminal is whether somebody types what this reads: standard input is a
+// terminal, and nothing said otherwise (--no-interactive, CYFR_NO_INTERACTIVE).
+// Input piped in is a script. Tests stand in for it.
 var personAtTerminal = func() bool {
-	return !flagNoInteractive && os.Getenv("CYFR_NO_INTERACTIVE") == "" &&
-		term.IsTerminal(int(os.Stdin.Fd()))
+	return !prompt.IsForbidden(flagNoInteractive) && term.IsTerminal(int(os.Stdin.Fd()))
+}
+
+// personAt is the one rule for whether a person is asked on out: there is one
+// (personAtTerminal), and they see what is asked there. Where out is piped
+// elsewhere they are asked at the process's own terminal (askedAt), where it has one.
+func personAt(out io.Writer) bool {
+	f, ok := out.(*os.File)
+	return personAtTerminal() && (!ok || term.IsTerminal(int(f.Fd())) || ownTerminal())
+}
+
+// ownTerminal is whether the process has a terminal to write to, wherever its
+// output goes (terminalName). Tests stand in for it.
+var ownTerminal = func() bool {
+	terminal, err := os.OpenFile(terminalName, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	terminal.Close()
+	return true
 }
 
 // sayError prints err as the command's final line.

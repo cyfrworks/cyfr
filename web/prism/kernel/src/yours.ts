@@ -84,12 +84,14 @@ const IN_ALREADY = `Already in a CYFR? On a computer that opens it, ${BY_SECURIT
 const LOOK_AGAIN = "Check the link, or copy it again.";
 /** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then: nor is a new computer of somebody who is in. */
 const USED_UP = `Couldn’t connect. ${LOOK_AGAIN} If it’s right, the invitation may have been used.`;
-const USED_UP_MORE = `If you are in that CYFR already, this new computer needs a link of its own. ${OWN_LINK} If you are new there, ask the person who invited you for a new link, or whether that CYFR is running.`;
+const USED_UP_MORE = `Check that this computer is online. If you are in that CYFR already, this new computer needs a link of its own. ${OWN_LINK} If you are new there, ask the person who invited you for a new link, or whether that CYFR is running.`;
+/** What to look at where nothing came by a link: nobody can tell whether it is this computer, what leads there or the CYFR. */
+const LOOK_AT = "Check that this computer is online and that CYFR is running. If both are,";
 /** One that was copied as it was given leads nowhere all the same once that CYFR has another, or takes nobody new by it. */
-const NOT_BY_LINK = `If the link is right, that CYFR may not be running, or the link may have expired or been replaced. ${OWN_LINK}`;
+const NOT_BY_LINK = `${LOOK_AT} the link may have expired or been replaced. ${OWN_LINK}`;
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 /** Of one that only its link leads to, and that has not let this computer in by its key: what it may be, and who can help. */
-const NO_PLACE = `That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
+const NO_PLACE = `${LOOK_AT} it may not know this computer. ${OWN_LINK}`;
 const NEW_KEY = "This computer has a new key. Confirm with your passkey, on this device, to let it in.";
 const NOT_IN = "It answered, but this computer didn’t get in this time.";
 /** What stands there shows by no key that it is the CYFR that is meant. A computer whose date is days off takes the right one for it too. */
@@ -139,7 +141,7 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
     waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: { pressed: ["stop" as const], signed: [] }[cameOf(note) ?? ""] ?? ["confirm"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
-    unplaced: { says: "Couldn’t connect. It may not know this computer.", tries: true, more: NO_PLACE },
+    unplaced: { says: "Couldn’t be reached by its link.", tries: true, more: NO_PLACE },
     unrelayed: { says: "Couldn’t connect.", tries: true, more: NO_RELAY, away: true },
     not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN, away: true },
     untrusted: { says: "Certificate not trusted. Nothing is sent there.", tries: true },
@@ -183,7 +185,7 @@ function ofLinked(note: Note, isHere: boolean, invited?: true): Said | undefined
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
     unreached: invited ? { says: USED_UP, tries: true, more: USED_UP_MORE } : { says: `Couldn’t connect. ${LOOK_AGAIN} If it’s old, ask for a new one.`, tries: true, more: NOT_BY_LINK },
-    unplaced: { says: "Couldn’t connect. That CYFR may not know this computer.", tries: true, more: NO_PLACE },
+    unplaced: { says: "Couldn’t reach that CYFR by its link.", tries: true, more: NO_PLACE },
     unrelayed: { says: isHere ? "Couldn’t connect to that CYFR." : "Couldn’t connect. Check the link, and that this computer is online.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
     elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer didn’t sign in there. An administrator there can fix that: its log says how.` },

@@ -86,7 +86,7 @@ func publishedNames(dir string) []string {
 
 // engineWords are the names and words the engine itself says: its
 // services, the modes, the settings a head is read from (ReadHead).
-var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, headKeys(), trustKeys)
+var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, headKeys(), []string{trustKey})
 
 // plainSettings are the settings of .env beside the head's that say where a
 // file is, which port is opened, which relay the private link goes through or
@@ -373,12 +373,12 @@ func (r *redactor) texts(s []string) []string {
 
 // fixedKeys are the payload keys of code whose values select its
 // sentence, which are kept: those a variant of an engine row fixes, a
-// join's id, and the names and modes a boot refusal's sentence reads.
+// join's id, and the names and browser addresses a boot refusal's sentence reads.
 func fixedKeys(code string) map[string]bool {
 	fixed := map[string]bool{"join_id": true}
 	row, ok := refusalRows[code]
 	if !ok {
-		fixed["key"], fixed["mode"], fixed["needs"] = true, true, true
+		fixed["key"], fixed["browser"], fixed["needs"] = true, true, true
 	}
 	for _, v := range row.Variants {
 		for k := range v.Fixed {

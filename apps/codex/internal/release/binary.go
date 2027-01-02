@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path"
 	"strings"
@@ -46,15 +45,15 @@ var (
 	downloadURLTemplate  = assetURLTemplate
 )
 
-// VerifiedChecksum reads the checksums.txt at checksumsURL and its bundle,
+// verifiedChecksum reads version's checksums.txt and its bundle,
 // verifies the bundle as the release workflow's keyless signature for
 // version under TrustMaterial (VerifyBlob), and only then answers the
 // sha256 (lower-case hex) the verified bytes name for the asset file
 // name. A checksums.txt that does not verify, and one without a line for
 // asset, refuse with an error wrapping ErrUnverified; a download that
 // fails is a transport error.
-func VerifiedChecksum(ctx context.Context, client *http.Client, checksumsURL, version, asset string) (string, error) {
-	checksums, err := verifiedChecksums(ctx, client, checksumsURL, version)
+func verifiedChecksum(ctx context.Context, version, asset string) (string, error) {
+	checksums, err := verifiedChecksums(ctx, version)
 	if err != nil {
 		return "", err
 	}
@@ -71,14 +70,15 @@ func VerifiedChecksum(ctx context.Context, client *http.Client, checksumsURL, ve
 	return "", fmt.Errorf("%w: the signed checksums.txt for %s has no %s entry", ErrUnverified, version, asset)
 }
 
-// verifiedChecksums answers the bytes of the checksums.txt at checksumsURL,
-// once its bundle verifies as VerifiedChecksum has it.
-func verifiedChecksums(ctx context.Context, client *http.Client, checksumsURL, version string) ([]byte, error) {
-	checksums, err := FetchBounded(ctx, client, checksumsURL, maxChecksumsSize)
+// verifiedChecksums answers the bytes of version's checksums.txt, once its
+// bundle verifies as verifiedChecksum has it.
+func verifiedChecksums(ctx context.Context, version string) ([]byte, error) {
+	checksumsURL := fmt.Sprintf(checksumsURLTemplate, version)
+	checksums, err := fetchBounded(ctx, checksumsURL, maxChecksumsSize)
 	if err != nil {
 		return nil, fmt.Errorf("checksums.txt: %w", err)
 	}
-	bundle, err := FetchBounded(ctx, client, checksumsURL+BundleSuffix, maxChecksumsSize)
+	bundle, err := fetchBounded(ctx, checksumsURL+BundleSuffix, maxChecksumsSize)
 	if err != nil {
 		return nil, fmt.Errorf("checksums.txt's signature: %w", err)
 	}
@@ -113,10 +113,10 @@ func BinaryName(goos string) string {
 
 // FetchBinary downloads release version's CLI archive for goos/goarch and
 // answers the binary it holds, nothing of the archive read before it is
-// verified (fetchVerified).
+// verified (FetchVerified).
 func FetchBinary(ctx context.Context, version, goos, goarch string) ([]byte, error) {
 	archive := ArchiveName(version, goos, goarch)
-	data, err := fetchVerified(ctx, version, archive, maxArchiveSize)
+	data, err := FetchVerified(ctx, version, archive, maxArchiveSize)
 	if err != nil {
 		return nil, err
 	}
@@ -127,20 +127,20 @@ func FetchBinary(ctx context.Context, version, goos, goarch string) ([]byte, err
 	return binary, nil
 }
 
-// fetchVerified answers release version's asset, at most limit bytes, once
+// FetchVerified answers release version's asset, at most limit bytes, once
 // its sha256 is the one the release's checksums.txt names for it, itself
 // verified as the release workflow's signature for version
-// (VerifiedChecksum). Every integrity failure wraps ErrUnverified; a download
+// (verifiedChecksum). Every integrity failure wraps ErrUnverified; a download
 // that fails is a transport error.
-func fetchVerified(ctx context.Context, version, asset string, limit int64) ([]byte, error) {
+func FetchVerified(ctx context.Context, version, asset string, limit int64) ([]byte, error) {
 	if !IsVersion(version) {
 		return nil, fmt.Errorf("%w: %q is not a release version (MAJOR.MINOR.PATCH, or with a pre-release)", ErrUnverified, version)
 	}
-	want, err := VerifiedChecksum(ctx, &http.Client{}, fmt.Sprintf(checksumsURLTemplate, version), version, asset)
+	want, err := verifiedChecksum(ctx, version, asset)
 	if err != nil {
 		return nil, err
 	}
-	data, err := FetchBounded(ctx, &http.Client{}, fmt.Sprintf(downloadURLTemplate, version, asset), limit)
+	data, err := fetchBounded(ctx, fmt.Sprintf(downloadURLTemplate, version, asset), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -151,9 +151,9 @@ func fetchVerified(ctx context.Context, version, asset string, limit int64) ([]b
 }
 
 // WriteAsset writes release version's asset to file, verified as FetchBinary's
-// archive is (fetchVerified). Where it is not, file is left as it was.
+// archive is (FetchVerified). Where it is not, file is left as it was.
 func WriteAsset(ctx context.Context, version, asset, file string) error {
-	data, err := fetchVerified(ctx, version, asset, maxAssetSize)
+	data, err := FetchVerified(ctx, version, asset, maxAssetSize)
 	if err != nil {
 		return err
 	}

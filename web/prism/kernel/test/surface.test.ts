@@ -665,10 +665,10 @@ test("a CYFR that waits for a computer's new key says so, and one that is silent
   const { shows, form } = surfaced();
   const { page } = vectors.pages.find(({ page }: Json) => page.homes?.some(({ note }: Json) => note?.unplaced)) as { page: Extract<HostPage, { page: "homes" }> };
   const newKey = "This computer has a new key. Confirm with your passkey, on this device, to let it in.";
-  const place = "That CYFR may not be running, or it doesn’t know this computer. On a computer that already opens that CYFR, open Security and press “Add another computer”. Or ask an administrator there for a link.";
+  const place = "Check that this computer is online and that CYFR is running. If both are, it may not know this computer. On a computer that already opens that CYFR, open Security and press “Add another computer”. Or ask an administrator there for a link.";
   const sees = [
     [`${newKey}Code 7f3a 09c4 e1b2 55d8`, newKey],
-    ["Couldn’t connect. It may not know this computer.Trying again…", `Couldn’t connect. That CYFR may not know this computer.Trying again…Details${place}`],
+    ["Couldn’t be reached by its link.Trying again…", `Couldn’t reach that CYFR by its link.Trying again…Details${place}`],
   ] as const;
   for (const [nth, [row, adding]] of sees.entries()) {
     const home = page.homes[nth] as (typeof page.homes)[number];
@@ -833,7 +833,7 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   }
   // An invitation that was used looks like a CYFR that is not there, and like one that waits for no new computer of somebody who is in: the page says each, and what to do.
   shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "one that an invitation by its private link leads to, where nobody answers: it may have been used").page }, null);
-  assert.match(form().textContent, /Couldn’t connect\. Check the link, or copy it again\. If it’s right, the invitation may have been used\.Trying again…DetailsIf you are in that CYFR already, this new computer needs a link of its own\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\. If you are new there, ask the person who invited you for a new link, or whether that CYFR is running\./);
+  assert.match(form().textContent, /Couldn’t connect\. Check the link, or copy it again\. If it’s right, the invitation may have been used\.Trying again…DetailsCheck that this computer is online\. If you are in that CYFR already, this new computer needs a link of its own\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\. If you are new there, ask the person who invited you for a new link, or whether that CYFR is running\./);
 
   // One that is at an address too is named by the way that is signed for, as the account's page names it.
   const both = vectors.pages.find(({ why }: Json) => String(why).startsWith("one of a home that is at an address, and has the device wait by its private link")).page;
@@ -1014,7 +1014,7 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
   shows({ t: "page", page: { page: "homes", homes: [], adding: { home: `http://h-${"a".repeat(26)}.localhost:4000`, name: "CYFR", by_link: true, note: { unreached: {} } } } }, null);
   const [told] = form().all.filter((made) => made.getAttribute("class") === "trouble") as [FakeElement];
   assert.equal(told.all.find((made) => made.getAttribute("class") === "msg")?.textContent, "Couldn’t connect. Check the link, or copy it again. If it’s old, ask for a new one.");
-  assert.match(told.textContent, /If the link is right, that CYFR may not be running, or the link may have expired or been replaced\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\.$/);
+  assert.match(told.textContent, /Check that this computer is online and that CYFR is running\. If both are, the link may have expired or been replaced\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\.$/);
 });
 
 test("a CYFR that is gone to has the page to itself: only letting go of it is pressed while nothing is known, and one that has this computer wait is waited for", async () => {
@@ -1867,7 +1867,7 @@ test("of a link that no CYFR here is known by it is said to look at it again bef
   const at = { home: "https://p1.example.net", name: "p1.example.net" };
   const linked = { home: row.home, name: row.name, by_link: true };
   const said: [adding: Json, isHere: boolean, sees: string, more: string][] = [
-    [{ ...linked, note: { unreached: {} } }, false, `Couldn’t connect. ${LOOK_AGAIN} If it’s old, ask for a new one.`, `If the link is right, that CYFR may not be running, or the link may have expired or been replaced. ${ASKS}`],
+    [{ ...linked, note: { unreached: {} } }, false, `Couldn’t connect. ${LOOK_AGAIN} If it’s old, ask for a new one.`, `Check that this computer is online and that CYFR is running. If both are, the link may have expired or been replaced. ${ASKS}`],
     [{ ...linked, note: { another: {} } }, false, `This app couldn’t verify the CYFR. ${LOOK_AGAIN}`, "If the link is right, check this computer’s date. If that CYFR was set up again, ask for its new link."],
     [{ ...linked, note: { unrelayed: {} } }, false, "Couldn’t connect. Check the link, and that this computer is online.", "This computer can’t reach the service that link goes through. Check that it is online."],
     [{ ...linked, note: { another: {} } }, true, "Something else answers by that link. Nothing is sent.", KEY],

@@ -673,7 +673,7 @@ It comes in the image `ghcr.io/cyfrworks/cyfr-enterprise`, with the programs of 
 
 **The machine's Locus.** `cyfr-hostd` does not run it: you do, with Docker Compose, from the files that the image has in `/usr/local/share/cyfr/locus`. Start `cyfr-hostd serve --locus 172.16.241.3` first, which makes the folder, then start the Locus as the head of `locus.compose.yml` there says. One Locus serves every CYFR of the machine, each by a credential that is made as it opens and taken away as it closes. What one CYFR runs, builds and keeps there no other can see, change or end. They share its memory and its processors.
 
-The commands, on the same machine as root:
+The commands, on the same machine as root. If you gave `serve` a `--root`, give each of them the same one: without it they look in `/var/lib/cyfr-hostd`.
 
 | Command | Does |
 |---|---|
@@ -690,11 +690,12 @@ The commands, on the same machine as root:
 **Backing the machine up.** Stop it first. Then copy every path that `cyfr-hostd node parts` prints, with the folders they are in and with owners and modes as they are. In the parentheses the steps stop at the first that fails:
 
 ```bash
+root=/var/lib/cyfr-hostd    # or your own --root
 (
 set -euo pipefail
-cyfr-hostd node stop
+cyfr-hostd node stop --root "$root"
 mkdir -m 700 /backup
-cyfr-hostd node parts --null | xargs -0 cp -a --parents -t /backup
+cyfr-hostd node parts --root "$root" --null | xargs -0 cp -a --parents -t /backup
 )
 ```
 
@@ -703,16 +704,17 @@ cyfr-hostd node parts --null | xargs -0 cp -a --parents -t /backup
 To restore, on the same machine or on a new one that has the same `--root`. This works after a crash too, and if `hostd.db` is damaged or gone. A new machine has nothing to stop or to delete, so leave the lines with `node stop` and `node parts` out there:
 
 ```bash
+root=/var/lib/cyfr-hostd    # or your own --root
 (
 set -euo pipefail
 cd /backup
-cyfr-hostd node stop
-cyfr-hostd node parts --on-disk --null | xargs -0 rm -rf --    # what is here now
+cyfr-hostd node stop --root "$root"
+cyfr-hostd node parts --root "$root" --on-disk --null | xargs -0 rm -rf --    # what is here now
 tar -cS --numeric-owner -- * | tar -x -p --numeric-owner -C /
 )
-cyfr-hostd serve ...    # as before
-cyfr-hostd node list    # the other machines, if there are any
-cyfr-hostd node unbar
+cyfr-hostd serve --root "$root" ...    # the rest as before
+cyfr-hostd node list --root "$root"    # the other machines, if there are any
+cyfr-hostd node unbar --root "$root"
 ```
 
 `cyfr-hostd` notices by itself that its database was restored, and says so. Nobody can open a CYFR of it before `node unbar`, which declares the restore, with the effects described [above](#backup-and-restore). So nothing that was revoked since the backup can be used again. If you keep CYFRs in a bucket, `node unbar` asks the bucket first which machine each one is on by now, and has to reach it. One that went to another machine since the backup does not open here, and `node unbar` names it. `cyfr-hostd transfer list` then says whether that machine has it. If it does not, for example because you restored both, or if that machine is gone for good, `cyfr-hostd transfer abandon` lets it open here again. It asks for the name first if the other machine does not answer, since that machine may still be fine: the CYFR stays closed there from then on. If the CYFR is there and only the rest of it is left here, type `cyfr-hostd node trust` on the other machine: it then says that it has the CYFR, and the rest here is deleted. Leave `hostd.run` in `--root` out of your backups: `cyfr-hostd` notices a restore by it.

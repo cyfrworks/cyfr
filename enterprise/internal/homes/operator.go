@@ -26,12 +26,14 @@ type Listed struct {
 	Reported bool
 	// NextWake is when it is due next, in Unix milliseconds, if it is.
 	NextWake *int64
-	// Bytes are what its folders have on the disk.
+	// Bytes are what its folders have on the disk, or nothing where that is Unmeasured.
 	Bytes int64
+	// Unmeasured is why that cannot be said.
+	Unmeasured error
 }
 
 // List is every home there is, by its name.
-func (n *Node) List() ([]Listed, error) {
+func (n *Node) List() []Listed {
 	n.mu.RLock()
 	all := make([]*Home, 0, len(n.all))
 	for _, home := range n.all {
@@ -40,15 +42,11 @@ func (n *Node) List() ([]Listed, error) {
 	n.mu.RUnlock()
 	listed := make([]Listed, len(all))
 	for i, home := range all {
-		bytes, err := n.Machine.Usage(home.row)
-		if err != nil {
-			return nil, err
-		}
 		listed[i] = home.listed()
-		listed[i].Bytes = bytes
+		listed[i].Bytes, listed[i].Unmeasured = n.Machine.Usage(home.row)
 	}
 	slices.SortFunc(listed, func(a, b Listed) int { return cmp.Compare(a.Host, b.Host) })
-	return listed, nil
+	return listed
 }
 
 func (h *Home) listed() Listed {

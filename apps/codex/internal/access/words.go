@@ -151,11 +151,10 @@ func (w Words) Sentences() []string {
 
 // settingForms is the form each setting a start reads strictly must take.
 var settingForms = map[string]string{
-	"CYFR_PORT":                "a port from 1 to 65535",
-	"CYFR_TRUSTED_PROXY_HOPS":  hopsRule,
-	"CYFR_TRUSTED_PROXY_CIDRS": "a setting that CYFR accepts: it takes no addresses, only CYFR_TRUSTED_PROXY_HOPS=1, for your own proxy",
-	"CYFR_PROXY_PUBLISH":       "an IPv4 loopback address and a port, as 127.0.0.1:4001",
-	"CYFR_LINK":                "on or off",
+	"CYFR_PORT":          "a port from 1 to 65535",
+	trustKey:             hopsRule,
+	"CYFR_PROXY_PUBLISH": "an IPv4 loopback address and a port, as 127.0.0.1:4001",
+	"CYFR_LINK":          "on or off",
 }
 
 // Sentence is the sentence of a refusal of .env's settings (ReadHead), which

@@ -297,7 +297,6 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"an address in two brackets":     {map[string]string{HTTPSPortVar: "[[::1]]:8443"}, "CYFR_HTTPS_PORT in .env is not a port"},
 		"authorities by no path":         {map[string]string{RootsVar: "./a-key-on/the-wrong-line="}, "CYFR_CERTIFICATE_ROOTS names a file that could not be read (" + notThere(t, "no-folder/of-this-name") + ")"},
 		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "access_setting_invalid key=CYFR_TRUSTED_PROXY_HOPS value=2"},
-		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "access_setting_invalid key=CYFR_TRUSTED_PROXY_CIDRS"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -337,7 +336,6 @@ func TestEverySettingIsInTheExample(t *testing.T) {
 			}
 		}
 	}
-	written["CYFR_TRUSTED_PROXY_CIDRS"] = true // refused wherever it says anything
 	for _, name := range settings {
 		if !named[name] && !written[name] {
 			t.Errorf(".env.example does not have %s", name)
@@ -651,6 +649,29 @@ func TestCertificatesAreSaidWhereEnvWritesThemOut(t *testing.T) {
 	writeFile(t, filepath.Join(dir, ".env"), []byte("CYFR_CERTIFICATE_ROOTS=\" certs/$TEST_VALUE/roots.pem \"\n"))
 	if SaysRoots(dir, "certs/what-it-was-before/roots.pem") {
 		t.Error("a path that another setting is put into is said once the setting is another")
+	}
+}
+
+// The statuses cyfrd is told by are those it ends with.
+func TestTheStatusesCyfrdEndsWithAreItsOwn(t *testing.T) {
+	var vector struct {
+		Ends []struct {
+			Why  string
+			Code int
+		}
+	}
+	if err := json.Unmarshal(repotest.Vector(t, "host_control.json"), &vector); err != nil {
+		t.Fatal(err)
+	}
+	here := map[string]int{"panicked": ExitFaulted, "held": ExitHeld, "description_refused": ExitRefused}
+	for _, end := range vector.Ends {
+		if code, goneBy := here[end.Why]; goneBy && code != end.Code {
+			t.Errorf("one that is %s ends with %d, and %d is gone by", end.Why, end.Code, code)
+		}
+		delete(here, end.Why)
+	}
+	if len(here) != 0 {
+		t.Errorf("cyfrd has no end that is %v", here)
 	}
 }
 

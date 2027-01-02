@@ -47,8 +47,9 @@ func notLoaded(again string) string {
 // loaded, until t ends.
 func appArmorOn(t *testing.T, loaded ...string) {
 	t.Helper()
-	saved, savedPerson := machine, personAtTerminal
-	t.Cleanup(func() { machine, personAtTerminal = saved, savedPerson })
+	keepTerminal(t)
+	saved := machine
+	t.Cleanup(func() { machine = saved })
 	machine.system = func() string { return "linux" }
 	machine.supported = func() bool { return true }
 	machine.appArmor = func() bool { return true }
@@ -168,7 +169,7 @@ func TestAppArmorStoppedLoadsNothing(t *testing.T) {
 func TestAppArmorRefusesWhereItCannotAsk(t *testing.T) {
 	s := standInPerson(t)
 	s.appArmor, s.loaded = true, []string{olderName}
-	personAtTerminal = func() bool { return false }
+	atTerminal(false)
 	out, err := ensure(t)
 	if want := notLoaded("cyfr up"); err == nil || err.Error() != want {
 		t.Fatalf("answered %v, want %q", err, want)
@@ -271,7 +272,7 @@ func TestTheKeysAddedNameTheProfileOnlyWhereEnvNamesNone(t *testing.T) {
 func TestUpLoadsTheProfileBeforeAnythingStarts(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	appArmorOn(t, olderName)
-	personAtTerminal = func() bool { return false }
+	atTerminal(false)
 	err := runUp(context.Background(), &bytes.Buffer{}, false)
 	if want := notLoaded("cyfr up"); err == nil || err.Error() != want {
 		t.Fatalf("cyfr up answered %v, want %q", err, want)
@@ -290,7 +291,7 @@ func TestUpdateLoadsBeforeItStops(t *testing.T) {
 	appArmorOn(t, olderName)
 	machine.groups = func(context.Context, string) []string { return []string{"sudo"} }
 	machine.terminal = func() bool { return true }
-	personAtTerminal = func() bool { return true }
+	atTerminal(true)
 	ctx := interruptAtSudo(t, &machine.authenticate)
 	env, _ := os.ReadFile(".env")
 	_, err := runCommand(t, ctx, "update", "--continue-as", testVersion, "--version", testVersion, "--yes")
@@ -367,7 +368,7 @@ func TestAProfileThatIsNotCYFRsIsLeftAlone(t *testing.T) {
 func TestRestoreLoadsTheProfileBeforeItStarts(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	appArmorOn(t)
-	personAtTerminal = func() bool { return false }
+	atTerminal(false)
 	_, err := r.restore(true)
 	want := notLoaded("cyfr up") + "\nEverything is restored (" + testDeclared + "), and CYFR is left stopped"
 	if err == nil || err.Error() != want {
@@ -383,7 +384,7 @@ func TestRestoreLoadsTheProfileBeforeItStarts(t *testing.T) {
 func TestAccessLoadsTheProfileBeforeItSwitches(t *testing.T) {
 	s := newAccessProject(t)
 	appArmorOn(t)
-	personAtTerminal = func() bool { return false }
+	atTerminal(false)
 	_, err := runCommand(t, t.Context(), "access", "browser", "domain", "--domain", "cyfr.example.com", "--acme-email", "ops@example.com", "--yes")
 	if want := notLoaded("cyfr access browser --acme-email=ops@example.com --domain=cyfr.example.com --yes domain"); err == nil || err.Error() != want {
 		t.Fatalf("cyfr access answered %v, want %q", err, want)

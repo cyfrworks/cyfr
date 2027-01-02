@@ -142,6 +142,8 @@ type machine struct {
 	started chan *fake
 	starts  []func(*fake)
 	fails   error
+	// damaged is the home whose folders cannot be read.
+	damaged string
 	// slow is how long it takes to start one.
 	slow time.Duration
 	// here is who is at the home's socket.
@@ -327,7 +329,12 @@ func (m *machine) Declare(ctx context.Context, home store.Home) (string, error) 
 	return m.ask(ctx, "declare", home)
 }
 
-func (m *machine) Usage(home store.Home) (int64, error) { return int64(len(home.ID)), nil }
+func (m *machine) Usage(home store.Home) (int64, error) {
+	if home.ID == m.damaged {
+		return 0, errors.New("the disk does not read")
+	}
+	return int64(len(home.ID)), nil
+}
 func (m *machine) Part(_ context.Context, home store.Home) (Part, error) {
 	return Part{ID: home.ID, Host: home.Host}, nil
 }
@@ -1177,8 +1184,8 @@ func TestWhenAHomeIsDueIsWrittenDown(t *testing.T) {
 						b.Errorf("it did %v in all", did)
 					}
 					// Its operator is told while it is open.
-					if listed, err := b.node.List(); err != nil || listed[0].State != store.Open || listed[0].NextWake == nil || *listed[0].NextWake != at {
-						b.Errorf("it is listed as %+v, %v", listed, err)
+					if listed := b.node.List(); listed[0].State != store.Open || listed[0].NextWake == nil || *listed[0].NextWake != at {
+						b.Errorf("it is listed as %+v", listed)
 					}
 				}
 				time.Sleep(Quiet)

@@ -60,7 +60,7 @@ func init() {
 		}
 		return release.ParseManifest(data)
 	}
-	fetchScaffold = func(version string) (scaffoldRelease, error) {
+	fetchScaffold = func(_ context.Context, version string) (scaffoldRelease, error) {
 		data, err := os.ReadFile(filepath.Join(proofReleases, version, "cyfr-scaffold.tar.gz"))
 		if err != nil {
 			return nil, fmt.Errorf("the proof's scaffold %s: %w", version, err)

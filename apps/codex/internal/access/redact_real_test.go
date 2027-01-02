@@ -268,7 +268,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	// anything runs; "a setting of the boot's own" below plants one. So are
 	// those that hold no secret by design (unplanted).
 	head := map[string]bool{}
-	for _, k := range slices.Concat(headKeys(), trustKeys, unplanted) {
+	for _, k := range slices.Concat(headKeys(), []string{trustKey}, unplanted) {
 		head[k] = true
 	}
 	secrets := map[string]string{}

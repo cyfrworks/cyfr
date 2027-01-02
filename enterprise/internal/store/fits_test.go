@@ -756,3 +756,47 @@ func TestOfManyThatOpenANewFileEachHasItOrIsToldThatAnotherDoes(t *testing.T) {
 		t.Errorf("there is %v", there)
 	}
 }
+
+// Whose a home is that has no folder any more is for its row to say, and only where the home
+// is surely here: what is on its way, or removed, may be another node's by now.
+func TestAHomeIsTheNodesOwnByItsRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	states := []State{Closed, Waking, Open, Draining, Barred, Moving, Removed, Standby, Moving}
+	for n := range states {
+		must(t, s.Add(home(n+1)))
+	}
+	must(t, s.Close())
+	db, err := sql.Open("sqlite", path)
+	must(t, err)
+	for n, state := range states {
+		does(t, db, fmt.Sprintf("UPDATE homes SET state = '%s' WHERE id = '%s'", state, home(n+1).ID))
+	}
+	// The one that this node stands by for is the other node's, and so is the last one, which
+	// is still to come here.
+	does(t, db, "INSERT INTO standbys (id, home_id, host, primary_node, standby_node, state, started_at) VALUES ('by', '"+home(8).ID+"', 'eight.example', 'other', 'this', 'standing', 1)",
+		"INSERT INTO transfers (id, home_id, host, from_node, to_node, state, started_at) VALUES ('to', '"+home(9).ID+"', 'nine.example', 'other', 'this', 'preparing', 1)")
+	must(t, db.Close())
+
+	before := folder(t, path)
+	own, left, err := Own(path)
+	must(t, err)
+	if want := []string{home(1).ID, home(2).ID, home(3).ID, home(4).ID, home(5).ID}; !slices.Equal(own, want) {
+		t.Errorf("its own are %q, and not %q", own, want)
+	}
+	if want := []string{home(6).ID, home(7).ID}; !slices.Equal(left, want) {
+		t.Errorf("on their way or removed are %q, and not %q", left, want)
+	}
+	if after := folder(t, path); !reflect.DeepEqual(after, before) {
+		t.Errorf("the file was touched: %v, and not %v", after, before)
+	}
+
+	// A file that does not say is no file that says there is none.
+	damaged := filepath.Join(t.TempDir(), "hostd.db")
+	writes(t, damaged, strings.Repeat("no database ", 400))
+	for what, at := range map[string]string{"gone": filepath.Join(t.TempDir(), "hostd.db"), "damaged": damaged} {
+		if own, left, err := Own(at); err == nil {
+			t.Errorf("a file that is %s says %q and %q", what, own, left)
+		}
+	}
+}

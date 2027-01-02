@@ -215,24 +215,29 @@ func TestANewCYFRWritesThePublicURLItsAddressImplies(t *testing.T) {
 	}
 }
 
-// .env's replacement is written beside it as `..env.tmp-*` (writeFileAtomic,
+// .env's replacement is written beside it as `..env.tmp-*` (folderFile.lay,
 // as the engine's durable write names it) and gone on every path a living
 // process takes, a write that fails included; only a process that died
 // inside the write leaves one, which the project's .gitignore ignores.
 func TestEnvWritesLeaveNoTemporaryFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeFileAtomic(filepath.Join(dir, ".env"), []byte("A=1\n"), 0600); err != nil {
+	t.Chdir(dir)
+	write := func(name string) error {
+		_, err := (folderFile{name: name, data: []byte("A=1\n"), mode: 0o600, linked: true}).lay(folderFile{name: name, gone: true})
+		return err
+	}
+	if err := write(".env"); err != nil {
 		t.Fatal(err)
 	}
-	// A directory where .env goes: the rename fails after the temporary
-	// file is written.
+	// A directory where .env goes: the write fails once the temporary file is
+	// there.
 	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "sub", ".env", "kept"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFileAtomic(filepath.Join(dir, "sub", ".env"), []byte("A=1\n"), 0600); err == nil {
+	if err := write(filepath.Join("sub", ".env")); err == nil {
 		t.Fatal("a write over a directory succeeded")
 	}
 	for _, d := range []string{dir, filepath.Join(dir, "sub")} {
@@ -335,13 +340,13 @@ func TestUpForceLaysTheReleasesFilesDown(t *testing.T) {
 	s.lose(caddyfile)
 	s.edit(".env.example", "mine\n")
 	env := read(t, ".env")
-	fetchScaffold = func(string) (scaffoldRelease, error) { return ships, nil }
+	fetchScaffold = func(context.Context, string) (scaffoldRelease, error) { return ships, nil }
 	s.edit(composeName, string(s.compose)+"# mine\n")
 	if err := os.Chmod(composeName, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	version.Version = "dev"
-	if err := forceDeployFiles(func([]byte) error { return errors.New("a development build has no images to pull") }); err != nil || read(t, scaffold.KeeperProfile) != "older\n" {
+	if err := forceDeployFiles(t.Context(), func([]byte) error { return errors.New("a development build has no images to pull") }); err != nil || read(t, scaffold.KeeperProfile) != "older\n" {
 		t.Errorf("a dev build answered %v, and left %q", err, read(t, scaffold.KeeperProfile))
 	}
 	version.Version = testVersion
@@ -435,8 +440,8 @@ func TestInitRefusesAlteredScaffold(t *testing.T) {
 	})
 	t.Chdir(t.TempDir())
 
-	_, downloadErr := scaffold.Fetch(checksums.Version)
-	if downloadErr == nil || !strings.Contains(downloadErr.Error(), "checksum mismatch") {
+	_, downloadErr := scaffold.Fetch(t.Context(), checksums.Version)
+	if downloadErr == nil || !strings.Contains(downloadErr.Error(), "does not match the release's signed checksums.txt") {
 		t.Fatalf("expected the checksum mismatch, got %v", downloadErr)
 	}
 	if stop := scaffoldDownloadFailure(checksums.Version, downloadErr, "cyfr up"); !errors.Is(stop, release.ErrUnverified) {
@@ -452,7 +457,7 @@ func TestTheFirstRunIgnoresTheSnapshots(t *testing.T) {
 	// The stand-in machine, at no terminal, its docker this test binary,
 	// answering every call with success.
 	standInMachine(t).reachable = true
-	askTerminal = func() bool { return false }
+	atTerminal(false)
 	t.Chdir(t.TempDir())
 	fake := os.Getenv("PATH")
 	t.Setenv("FAKE_DOCKER_DIR", fake)

@@ -56,20 +56,22 @@ const waysAsked = `How do you want to open CYFR in a browser on your other devic
 // working directory, by the question or by `cyfr access browser`: on, where it has
 // never started, somebody is at a terminal and nobody has decided the link yet; ""
 // for any other, which keeps it as it is.
-func defaultLink() string {
+func defaultLink(out io.Writer) string {
 	values, err := access.ReadEnvValues(".env")
-	if err != nil || !askTerminal() || !neverBooted() || !access.LinkUndecided(values) {
+	if err != nil || !personAt(out) || !neverBooted() || !access.LinkUndecided(values) {
 		return ""
 	}
 	return access.LinkOn
 }
 
-// askWay asks for one of the answers of waysAsked, asked already, until it is
-// given one: def for Enter, and 0 for none, as where the input ends or where
-// def is none.
+// askWay asks waysAsked until it is given one of its answers: def for Enter, and
+// 0 for none, as where the input ends or where def is none.
 func askWay(ctx context.Context, in *bufio.Reader, out io.Writer, question, def string) (int, error) {
+	at, done := askedAt(out, true)
+	defer done()
+	fmt.Fprint(at, waysAsked)
 	for {
-		a, err := ask(ctx, in, out, question, def)
+		a, err := ask(ctx, in, at, question, def)
 		if err != nil {
 			return 0, interruption{errWayInterrupted}
 		}
@@ -79,7 +81,7 @@ func askWay(ctx context.Context, in *bufio.Reader, out io.Writer, question, def 
 		if n, err := strconv.Atoi(a); err == nil && n >= appOnly && n <= byProxy {
 			return n, nil
 		}
-		fmt.Fprintf(out, "Type a number from %d to %d.\n", appOnly, byProxy)
+		fmt.Fprintf(at, "Type a number from %d to %d.\n", appOnly, byProxy)
 	}
 }
 
@@ -88,13 +90,13 @@ func askWay(ctx context.Context, in *bufio.Reader, out io.Writer, question, def 
 // domain or a proxy's address is asked for, the one it has offered again; with
 // none given nothing is changed.
 func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, was access.Head, o accessOptions) error {
-	kind, question, valid := access.BrowserNone, "", access.PublicDomain
+	kind, about, question, valid := access.BrowserNone, "", "", access.PublicDomain
 	switch chosen {
 	case byTailnet:
 		kind = access.BrowserTailnet
 	case byDomain:
 		http, https := domainPorts()
-		fmt.Fprintf(out, "CYFR serves the domain on ports %s and %s of this machine. The domain's DNS has to name this machine.\n", http, https)
+		about = fmt.Sprintf("CYFR serves the domain on ports %s and %s of this machine. The domain's DNS has to name this machine.\n", http, https)
 		kind, question = access.BrowserDomain, "Your domain, such as cyfr.example.com"
 	case byProxy:
 		kind, question, valid = access.BrowserProxy, "The address as your browser shows it, such as cyfr.example.com or cyfr.example.com:8443", access.ProxyHost
@@ -105,7 +107,7 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 		if was.Browser == kind {
 			had = was.Host
 		}
-		domain, err := askDomain(ctx, in, out, question, had, valid)
+		domain, err := askDomain(ctx, in, out, about, question, had, valid)
 		if err != nil || domain == "" {
 			return err
 		}
@@ -127,7 +129,7 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 // again, but for Tailscale left out while it waited (errTailscaleLeftOut): CYFR then
 // starts as with no browser.
 func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
-	if !askTerminal() || !neverBooted() || !access.HasComposeFile(".") {
+	if !personAt(out) || !neverBooted() || !access.HasComposeFile(".") {
 		return nil
 	}
 	e, err := openEngine(".")
@@ -141,7 +143,7 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 	}
 	in := bufio.NewReader(askInput)
 	take := func(chosen int) error {
-		if chosen != appOnly || defaultLink() != "" {
+		if chosen != appOnly || defaultLink(out) != "" {
 			return makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: &was})
 		}
 		// Nothing is left to change, unless another terminal chose meanwhile.
@@ -152,7 +154,6 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		return nil
 	}
 	for {
-		fmt.Fprint(out, waysAsked)
 		chosen, err := askWay(ctx, in, out, "Choose", strconv.Itoa(appOnly))
 		if err != nil {
 			return firstRunInterrupted()
@@ -193,12 +194,15 @@ func stillUnchosen(e stackEngine, was access.Head) error {
 	return nil
 }
 
-// askDomain asks for the domain of a browser address until valid takes
+// askDomain says about and asks for the domain of a browser address until valid takes
 // it, a whole address pasted from a browser read as its domain; Enter is had,
 // the one CYFR has; "", with nothing changed, for none.
-func askDomain(ctx context.Context, in *bufio.Reader, out io.Writer, question, had string, valid func(string) bool) (string, error) {
+func askDomain(ctx context.Context, in *bufio.Reader, out io.Writer, about, question, had string, valid func(string) bool) (string, error) {
+	at, done := askedAt(out, true)
+	defer done()
+	fmt.Fprint(at, about)
 	for {
-		a, err := ask(ctx, in, out, question, had)
+		a, err := ask(ctx, in, at, question, had)
 		if err != nil {
 			return "", interruption{errWayInterrupted}
 		}
@@ -210,7 +214,7 @@ func askDomain(ctx context.Context, in *bufio.Reader, out io.Writer, question, h
 		if valid(domain) {
 			return domain, nil
 		}
-		fmt.Fprintf(out, "CYFR cannot be reached at %s: it is not a public domain name.\n", a)
+		fmt.Fprintf(at, "CYFR cannot be reached at %s: it is not a public domain name.\n", a)
 	}
 }
 
@@ -246,10 +250,10 @@ func takenPorts(ctx context.Context) string {
 }
 
 // offerProxy is a change to the domain o names while another program holds
-// its ports (takenPorts): it asks whether that program is a proxy of the
-// person's, and then makes the change to that proxy instead.
-func offerProxy(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptions) error {
-	a, err := ask(ctx, in, out, "Is it a proxy of yours, such as nginx, that can serve "+o.domain+"? (yes/no)", "no")
+// its ports, as taken says (takenPorts): it asks whether that program is a proxy
+// of the person's, and then makes the change to that proxy instead.
+func offerProxy(ctx context.Context, in *bufio.Reader, out io.Writer, taken string, o accessOptions) error {
+	a, err := ask(ctx, in, out, taken+"\nIs it a proxy of yours, such as nginx, that can serve "+o.domain+"? (yes/no)", "no")
 	if err != nil {
 		return interruption{errWayInterrupted}
 	}
@@ -423,8 +427,10 @@ func dropNginxSite(out io.Writer, held folderFile, isOwn bool) {
 // home, CYFR's browser address, to a CYFR, and says what came of it, until
 // it does or the person leaves it.
 func askProxyCheck(ctx context.Context, in *bufio.Reader, out io.Writer, home string) error {
+	at, done := askedAt(out, true)
+	defer done()
 	for {
-		a, err := ask(ctx, in, out, "Once your proxy serves "+home+", check it from here? (yes/no)", "yes")
+		a, err := ask(ctx, in, at, "Once your proxy serves "+home+", check it from here? (yes/no)", "yes")
 		if err != nil {
 			return interruption{errors.New("Interrupted. CYFR is set to be reached at " + home + ". It was not checked whether your proxy serves it.")}
 		}
@@ -436,7 +442,7 @@ func askProxyCheck(ctx context.Context, in *bufio.Reader, out io.Writer, home st
 			fmt.Fprintln(out, "A CYFR answers at "+home+": its sign-in page and its live connection both work.")
 			return nil
 		}
-		fmt.Fprintln(out, wrong)
+		fmt.Fprintln(at, wrong)
 	}
 }
 

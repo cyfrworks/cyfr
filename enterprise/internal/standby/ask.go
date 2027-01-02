@@ -418,10 +418,6 @@ func (e *Standbys) Appoint(ctx context.Context, home, node string) error {
 	return e.waits(ctx, t, func(row store.Stand) bool { return row.State != store.StandbyNaming })
 }
 
-// answersWithin is how long the home's own node has to say that it has the home: three times as long
-// as a node takes to look.
-const answersWithin = 15 * time.Second
-
 // Clear has no node stand by for a home of this one's any more, and answers once the
 // home's claim says so. On the node that stands by it has that not be so any more: what
 // was made there of the home is deleted once the home's own node says that it has the home, and that

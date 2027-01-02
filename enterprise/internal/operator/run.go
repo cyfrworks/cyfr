@@ -38,7 +38,7 @@ type Node interface {
 	// of it is deleted. last is their word that a keyring may go that may be the last which opens the home,
 	// without which that is homes.ErrLast.
 	Remove(ctx context.Context, id string, last bool) (at string, err error)
-	List() ([]homes.Listed, error)
+	List() []homes.Listed
 	Status() Status
 	Stop(ctx context.Context) error
 	Bar(ctx context.Context, ids ...string) (held []string, err error)
@@ -284,11 +284,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		answer.Err += rests(node)
 		return answer, of
 	case "home list":
-		all, err := node.List()
-		if err != nil {
-			return Refusal(err), nil
-		}
-		return list(all, c.JSON), nil
+		return list(node.List(), c.JSON), nil
 	case "node status":
 		return status(node.Status(), c.JSON), nil
 	case "node stop":
@@ -489,7 +485,9 @@ type home struct {
 	Host     string `json:"host"`
 	State    string `json:"state"`
 	Reported bool   `json:"reported"`
-	Bytes    int64  `json:"disk_bytes"`
+	// Bytes is null where it cannot be said, and Why is the reason then.
+	Bytes    *int64 `json:"disk_bytes"`
+	Why      string `json:"disk_why,omitempty"`
 	NextWake *int64 `json:"next_wake"`
 }
 
@@ -497,7 +495,14 @@ func list(all []homes.Listed, asJSON bool) Answer {
 	rows := make([]home, 0, len(all))
 	cells := [][]string{{"ID", "HOST", "STATE", "DISK", "NEXT WAKE"}}
 	for _, one := range all {
-		row := home{one.ID, one.Host, string(one.State), one.Reported, one.Bytes, one.NextWake}
+		row := home{ID: one.ID, Host: one.Host, State: string(one.State), Reported: one.Reported, NextWake: one.NextWake}
+		var disk string
+		if one.Unmeasured != nil {
+			row.Why = letters.Printed(one.Unmeasured.Error())
+			disk = notMeasured + row.Why
+		} else {
+			row.Bytes, disk = &one.Bytes, size(one.Bytes)
+		}
 		rows = append(rows, row)
 		state, due := row.State, "-"
 		if row.Reported {
@@ -506,10 +511,13 @@ func list(all []homes.Listed, asJSON bool) Answer {
 		if row.NextWake != nil {
 			due = at(*row.NextWake)
 		}
-		cells = append(cells, []string{row.ID, row.Host, state, size(row.Bytes), due})
+		cells = append(cells, []string{row.ID, row.Host, state, disk, due})
 	}
 	return printed(rows, cells, asJSON)
 }
+
+// notMeasured is before the reason, where the machine does not say how much there is.
+const notMeasured = "not to be measured: "
 
 // size is so many bytes, for a person.
 func size(bytes int64) string {
@@ -624,7 +632,7 @@ func status(is Status, asJSON bool) Answer {
 	}
 	switch {
 	case is.Unmeasured != nil:
-		cells = append(cells, []string{"VIRTUAL MACHINES", "not to be measured: " + letters.Printed(is.Unmeasured.Error())})
+		cells = append(cells, []string{"VIRTUAL MACHINES", notMeasured + letters.Printed(is.Unmeasured.Error())})
 	case is.Runs != nil:
 		runs := runsOf(*is.Runs)
 		whole.Runs = &runs

@@ -27,26 +27,23 @@ func (d *dotenv) refusal() *Refusal {
 	if _, _, ref := d.project(); ref != nil {
 		return ref
 	}
-	if key := d.interpolatedTrust(); key != "" {
-		return Refuse("access_trust_interpolated", map[string]string{"key": key})
+	if d.interpolatedTrust() {
+		return Refuse("access_trust_interpolated", map[string]string{"key": trustKey})
 	}
 	return nil
 }
 
-// interpolatedTrust is the first trust key, in byte order, whose value .env
-// takes from elsewhere: a bare name, inherited from the environment, or a
-// value outside single quotes holding a `$`, which compose interpolates
-// from the caller's environment before .env. The proxy trust is .env's
-// own word alone, so its keys take literal values only.
-func (d *dotenv) interpolatedTrust() string {
-	for _, key := range trustKeys {
-		for _, st := range d.statements {
-			if st.key == key && (st.inherit || st.quote != '\'' && strings.Contains(st.text, "$")) {
-				return key
-			}
+// interpolatedTrust is whether .env takes the trust in a proxy from elsewhere: a
+// bare name, inherited from the environment, or a value outside single quotes
+// holding a `$`, which compose interpolates from the caller's environment before
+// .env. That trust is .env's own word alone, so it takes a literal value only.
+func (d *dotenv) interpolatedTrust() bool {
+	for _, st := range d.statements {
+		if st.key == trustKey && (st.inherit || st.quote != '\'' && strings.Contains(st.text, "$")) {
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
 // composeKey is the first name, in byte order, of the COMPOSE_* settings
@@ -85,20 +82,15 @@ func (d Derivation) keys() map[string]string {
 	for _, name := range headKeys() {
 		m[name] = d.Assignments[name]
 	}
-	maps.Copy(m, d.Trust)
+	if d.Trust != nil {
+		m[trustKey] = *d.Trust
+	}
 	return m
 }
 
 // changesTrust reports whether d states a trust other than the one .env
 // holds (held).
-func (d Derivation) changesTrust(held map[string]string) bool {
-	for key, value := range d.Trust {
-		if held[key] != value {
-			return true
-		}
-	}
-	return false
-}
+func (d Derivation) changesTrust(held string) bool { return d.Trust != nil && *d.Trust != held }
 
 // heldKeys are the values .env holds now for each of keys, "" for one it
 // does not assign.

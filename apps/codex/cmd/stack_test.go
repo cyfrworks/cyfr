@@ -113,7 +113,7 @@ func TestUpEnterpriseNamesWhatAMachineOfManyRuns(t *testing.T) {
 				s.edit("docker-compose.yml", string(shippedCompose(t)))
 			}
 			before := folderOf(t, folder)
-			askTerminal = func() bool { return false }
+			atTerminal(false)
 			out, err := runCommand(t, t.Context(), "up", "--no-pull", "--enterprise")
 			if err == nil || !strings.Contains(err.Error(), "cyfr up sets up one CYFR, and nothing was changed") || !strings.HasSuffix(err.Error(), "  cyfr-hostd home create --address https://<its address>") {
 				t.Fatalf("cyfr up --enterprise answered %v\n%s", err, out)
@@ -122,24 +122,6 @@ func TestUpEnterpriseNamesWhatAMachineOfManyRuns(t *testing.T) {
 				t.Errorf("the refused start left %v, was %v, after %d starts", after, before, s.engine.starts)
 			}
 		})
-	}
-}
-
-// What a program of the stack ends with when it refuses to start is said as
-// it said it, whichever program that was.
-func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
-	for _, said := range []string{
-		"cyfrd: /srv/cyfr/home/home.json: the cyfr command writes to it, and a home is told by one it cannot",
-		"cyfr-teller: the keyring is older than its floor",
-		"[Locus] FATAL: LOCUS_RUNTIME_BIND is no address of this server's.",
-	} {
-		s := newUpdateScenario(t, shippedCompose(t), nil)
-		s.answer("up.exit", "1")
-		s.answer("logs.out", "starting\n"+said+"\n")
-		err := upHere(t)
-		if err == nil || !strings.HasSuffix(err.Error(), "\nA part of CYFR refused to start, and its log says why:\n  "+said) {
-			t.Errorf("cyfr up answered %v, want %q", err, said)
-		}
 	}
 }
 

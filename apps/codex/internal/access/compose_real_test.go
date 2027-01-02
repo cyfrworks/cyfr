@@ -647,22 +647,20 @@ func proxied(t *testing.T, override string) (Description, []byte) {
 }
 
 // The proxy trust is .env's alone: with the command run under an exported
-// CYFR_TRUSTED_PROXY_CIDRS and CYFR_TRUSTED_PROXY_HOPS, the home real compose
-// describes trusts the gateway this machine comes by and nobody else, a
-// compose file that names the two is given .env's, and a .env that would take
-// either from outside it is refused.
+// CYFR_TRUSTED_PROXY_HOPS, the home real compose describes trusts the gateway
+// this machine comes by and nobody else, a compose file that names it is given
+// .env's, and a .env that would take it from outside it is refused.
 func TestRealComposeProxyTrustIsEnvsAlone(t *testing.T) {
 	requireCompose(t)
-	t.Setenv("CYFR_TRUSTED_PROXY_CIDRS", "10.77.0.0/16")
 	t.Setenv("CYFR_TRUSTED_PROXY_HOPS", "4177")
-	d, content := proxied(t, "services:\n  cyfrd:\n    environment:\n      - TRUSTED=${CYFR_TRUSTED_PROXY_HOPS:-none},${CYFR_TRUSTED_PROXY_CIDRS:-none}\n")
+	d, content := proxied(t, "services:\n  cyfrd:\n    environment:\n      - TRUSTED=${CYFR_TRUSTED_PROXY_HOPS:-none}\n")
 	if gateway := []string{"172.16.241.129"}; !slices.Equal(d.TrustedProxies, gateway) {
 		t.Errorf("cyfrd would start trusting %v, not the gateway %v", d.TrustedProxies, gateway)
 	}
-	if got := cyfrEnv(t, content)["TRUSTED"]; got != "1,none" {
-		t.Errorf("compose reads the trust as %q, not .env's one hop and no address", got)
+	if got := cyfrEnv(t, content)["TRUSTED"]; got != "1" {
+		t.Errorf("compose reads the trust as %q, not .env's one hop", got)
 	}
-	for _, line := range []string{"CYFR_TRUSTED_PROXY_HOPS=${CYFR_TRUSTED_PROXY_HOPS:-1}\n", "CYFR_TRUSTED_PROXY_CIDRS\n"} {
+	for _, line := range []string{"CYFR_TRUSTED_PROXY_HOPS=${CYFR_TRUSTED_PROXY_HOPS:-1}\n", "CYFR_TRUSTED_PROXY_HOPS\n"} {
 		e, dir := realHome(t)
 		writeFile(t, filepath.Join(dir, ".env"), append(proxiedEnv(t, 1), line...))
 		if err := e.CheckStack(bg); refusalCode(err) != "access_trust_interpolated" {

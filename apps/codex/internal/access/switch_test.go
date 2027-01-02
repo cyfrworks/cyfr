@@ -387,7 +387,7 @@ func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 		if v.Refusal != nil && v.Refusal.Code == "access_setting_invalid" {
 			key = v.Refusal.Payload["key"]
 		}
-		if key != "CYFR_TRUSTED_PROXY_HOPS" && key != "CYFR_TRUSTED_PROXY_CIDRS" {
+		if key != trustKey {
 			continue
 		}
 		cases++
@@ -421,7 +421,7 @@ func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 			if _, err := h.e.Switch(bg, h.request(id(2), target, "")); err != nil {
 				t.Errorf("%s: the switch that states the one trust answered %v", v.Name, err)
 			}
-			if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_HOPS=1\n") || strings.Contains(env, "\nCYFR_TRUSTED_PROXY_CIDRS=") || strings.Count(env, "\nCYFR_TRUSTED_PROXY_HOPS=") != 1 {
+			if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_HOPS=1\n") || strings.Count(env, "\nCYFR_TRUSTED_PROXY_HOPS=") != 1 {
 				t.Errorf("%s: .env states another trust than the one asked for:\n%s", v.Name, env)
 			}
 			if _, err := h.e.Head(); err != nil {
@@ -434,28 +434,25 @@ func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 	}
 }
 
-// The proxy trust is .env's own word: a trust key whose value .env takes
-// from another variable, which the caller's environment would choose, is
+// The proxy trust is .env's own word: one whose value .env takes from
+// another variable, which the caller's environment would choose, is
 // refused by name, at the update's read of .env and at every engine read;
 // the same text single-quoted is a literal, read as any value is.
-func TestTrustKeysTakeLiteralValuesOnly(t *testing.T) {
-	t.Setenv("S2_TRUST", "10.0.0.0/8")
-	for _, c := range []struct {
-		line, key string
-	}{
-		{"CYFR_TRUSTED_PROXY_CIDRS=${S2_TRUST}", "CYFR_TRUSTED_PROXY_CIDRS"},
-		{"CYFR_TRUSTED_PROXY_CIDRS=\"$S2_TRUST\"", "CYFR_TRUSTED_PROXY_CIDRS"},
-		{"CYFR_TRUSTED_PROXY_HOPS=${S2_HOPS:-1}", "CYFR_TRUSTED_PROXY_HOPS"},
-		{"CYFR_TRUSTED_PROXY_HOPS", "CYFR_TRUSTED_PROXY_HOPS"},
-		{"CYFR_TRUSTED_PROXY_CIDRS", "CYFR_TRUSTED_PROXY_CIDRS"},
+func TestTheTrustTakesALiteralValueOnly(t *testing.T) {
+	t.Setenv("S2_TRUST", "1")
+	for _, line := range []string{
+		"CYFR_TRUSTED_PROXY_HOPS=${S2_TRUST}",
+		"CYFR_TRUSTED_PROXY_HOPS=\"$S2_TRUST\"",
+		"CYFR_TRUSTED_PROXY_HOPS=${S2_HOPS:-1}",
+		"CYFR_TRUSTED_PROXY_HOPS",
 	} {
 		h := newHome(t)
 		path := filepath.Join(h.dir, ".env")
-		writeFile(t, path, []byte(h.env()+c.line+"\n"))
+		writeFile(t, path, []byte(h.env()+line+"\n"))
 		for name, err := range map[string]error{"the update's read": CheckEnvFile(path), "the engine's read": func() error { _, err := h.e.Head(); return err }()} {
 			var r *Refusal
-			if !errors.As(err, &r) || r.Code != "access_trust_interpolated" || r.Payload["key"] != c.key {
-				t.Errorf("%q: %s answered %v", c.line, name, err)
+			if !errors.As(err, &r) || r.Code != "access_trust_interpolated" || r.Payload["key"] != trustKey {
+				t.Errorf("%q: %s answered %v", line, name, err)
 			}
 		}
 	}

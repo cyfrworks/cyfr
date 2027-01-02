@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
@@ -207,14 +206,8 @@ type badEnv struct{ error }
 // whether or not it is written there yet: those of the snapshot named dir.
 func checkSnapshot(dir, at string, m snapshotManifest, retired ...string) (*snapshotFiles, error) {
 	s := &snapshotFiles{dir: dir, at: at, manifest: m, parts: map[string]bool{}}
-	switch {
-	case !m.Complete:
-		return nil, errors.New("snapshot.json does not say that the backup is complete")
-	case m.Version == "":
-		return nil, errors.New("snapshot.json names no release")
-	}
-	if _, err := time.Parse(time.RFC3339, m.TakenAt); err != nil {
-		return nil, fmt.Errorf("snapshot.json's taken_at, %q, is not a time", m.TakenAt)
+	if err := m.whole(); err != nil {
+		return nil, err
 	}
 	for _, part := range m.Parts {
 		if !slices.Contains(snapshotParts, part) {
@@ -575,7 +568,7 @@ const replacesAll = "It replaces everything in this CYFR: what was made since th
 // nothing: the lock is not held meanwhile, and the restore goes on only over the CYFR
 // the person was told of.
 func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) ([]folderFile, error) {
-	if !personAtTerminal() {
+	if !personAt(out) {
 		return nil, nil
 	}
 	e, err := openEngine(".")
@@ -610,35 +603,37 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) ([]
 		return nil, fmt.Errorf("cyfr restore cannot tell CYFR's folder (%v); nothing was changed", err)
 	}
 	name := filepath.Base(folder)
+	at, done := askedAt(out, true)
+	defer done()
 	barredBy, barred := restoreBarred(".env")
 	if barred && sameFolder(barredBy, snap.dir) {
-		fmt.Fprintln(out, "A restore of this backup was cut short. This one starts it over.")
+		fmt.Fprintln(at, "A restore of this backup was cut short. This one starts it over.")
 	}
 	// readSnapshot read both.
-	fmt.Fprintf(out, "This restores the backup of release %s from %s (%s).\n", snap.manifest.Version, snap.manifest.taken(), snap.dir)
+	fmt.Fprintf(at, "This restores the backup of release %s from %s (%s).\n", snap.manifest.Version, snap.manifest.taken(), snap.dir)
 	// cyfr backup refuses while any restore is undeclared, and copies no
 	// database that does not read.
 	switch reads := databaseReads(ctx, e); {
 	case isHeadless(head) && !barred && neverBooted():
-		fmt.Fprintln(out, "There is no CYFR in this folder now. Afterwards it holds the one from the backup.")
+		fmt.Fprintln(at, "There is no CYFR in this folder now. Afterwards it holds the one from the backup.")
 	case reads == readsNot:
-		fmt.Fprintln(out, replacesAll)
-		fmt.Fprintln(out, "Its database is damaged, so 'cyfr backup' cannot copy it. The restore keeps the damaged files in data/, beside the restored ones.")
+		fmt.Fprintln(at, replacesAll)
+		fmt.Fprintln(at, "Its database is damaged, so 'cyfr backup' cannot copy it. The restore keeps the damaged files in data/, beside the restored ones.")
 	case barred:
-		fmt.Fprintln(out, replacesAll)
+		fmt.Fprintln(at, replacesAll)
 	case reads == readsWell:
-		fmt.Fprintln(out, replacesAll)
-		fmt.Fprintln(out, "To keep what is in it now, stop here and run 'cyfr backup' first.")
+		fmt.Fprintln(at, replacesAll)
+		fmt.Fprintln(at, "To keep what is in it now, stop here and run 'cyfr backup' first.")
 	default:
-		fmt.Fprintln(out, replacesAll)
-		fmt.Fprintln(out, "To keep what is in it now, stop here and run 'cyfr backup' first. That works only if the database can be read, which cyfr cannot tell from here.")
+		fmt.Fprintln(at, replacesAll)
+		fmt.Fprintln(at, "To keep what is in it now, stop here and run 'cyfr backup' first. That works only if the database can be read, which cyfr cannot tell from here.")
 	}
-	fmt.Fprintln(out, restoreLoses)
-	fmt.Fprintln(out, restoreAdmits+".")
+	fmt.Fprintln(at, restoreLoses)
+	fmt.Fprintln(at, restoreAdmits+".")
 	if snap.parts["homes"] {
-		fmt.Fprintln(out, restoredPrograms)
+		fmt.Fprintln(at, restoredPrograms)
 	}
-	typed, err := ask(ctx, bufio.NewReader(askInput), out, "  Type "+name+", the name of CYFR's folder, to continue", "")
+	typed, err := ask(ctx, bufio.NewReader(askInput), at, "  Type "+name+", the name of CYFR's folder, to continue", "")
 	if err != nil {
 		return nil, interruption{errRestoreInterrupted}
 	}

@@ -56,14 +56,14 @@ func ParseRelay(text string) (OwnRelay, bool) {
 		}
 		r.At = at
 	}
-	if len(r.Host) > 253 || !relayName.MatchString(r.Host) || localName.MatchString(r.Host) {
-		return OwnRelay{}, false
-	}
-	return r, true
+	return r, IsRelayHost(r.Host)
 }
 
-// localName is a name that every computer takes for itself.
-var localName = regexp.MustCompile(`\.localhost$`)
+// IsRelayHost is whether name is a relay's: a name of the DNS as a certificate has
+// it, in lowercase, and none that every computer takes for itself.
+func IsRelayHost(name string) bool {
+	return len(name) <= 253 && relayName.MatchString(name) && !strings.HasSuffix(name, ".localhost")
+}
 
 // String is r as RelayVar has it.
 func (r OwnRelay) String() string {

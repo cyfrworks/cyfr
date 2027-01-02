@@ -126,7 +126,8 @@ func TestWithoutAnAnswerTheLinkStaysOff(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
-			askTerminal, askInput = func() bool { return c.terminal }, c.input
+			atTerminal(c.terminal)
+			askInput = c.input
 			out, err := runCommand(t, t.Context(), "up", "--no-pull")
 			if err != nil || s.engine.starts != 1 || len(s.engine.switches) != 0 {
 				t.Fatalf("cyfr up answered %v, started %d times and switched %+v\n%s", err, s.engine.starts, s.engine.switches, out)
@@ -171,7 +172,7 @@ func TestOnlyAFirstStartWithNoWayAsks(t *testing.T) {
 				}
 			}
 			before := read(t, ".env")
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = noInput{t}
 			if c.asks {
 				askInput = strings.NewReader("")
@@ -204,7 +205,8 @@ func TestAWayThatFailsIsAskedAgain(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
 			c.set(s.engine)
-			askTerminal, askInput = func() bool { return true }, strings.NewReader(answersText(c.answers))
+			atTerminal(true)
+			askInput = strings.NewReader(answersText(c.answers))
 			out, err := runCommand(t, t.Context(), "up", "--no-pull")
 			if err != nil || s.engine.starts != 1 || accessOf(t) != access.BrowserNone || !strings.Contains(out, c.said) {
 				t.Errorf("cyfr up answered %v and started %d times, at %s; want it to say\n%s\nit said\n%s", err, s.engine.starts, accessOf(t), c.said, out)
@@ -232,7 +234,8 @@ func TestCtrlCAtTheApprovalLeavesTailscaleOut(t *testing.T) {
 			s := newFirstRunScenario(t)
 			s.answer("rpc.out", linkText(serverLink(t)))
 			stubLauncher(t, false, nil)
-			askTerminal, askInput = func() bool { return true }, typed(t, "2", "yes")
+			atTerminal(true)
+			askInput = typed(t, "2", "yes")
 			ctx, end := context.WithCancel(t.Context())
 			defer end()
 			s.engine.join = func(waits context.Context, r access.JoinRequest) (access.Receipt, error) {
@@ -283,7 +286,7 @@ func TestCtrlCAtTheApprovalLeavesTailscaleOut(t *testing.T) {
 func TestAnInterruptAtTheFirstQuestionStartsNothing(t *testing.T) {
 	s := newFirstRunScenario(t)
 	in, asked := blockAfter(t)
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = in
 	err := interruptAt(t, asked, func(ctx context.Context) error {
 		_, err := runCommand(t, ctx, "up", "--no-pull")
@@ -314,7 +317,7 @@ func TestTheQuestionOfAccessEndsOnAnInterrupt(t *testing.T) {
 func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	s := newAccessProject(t)
 	bootedHere(t)
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	at := func(answers ...string) string {
 		t.Helper()
 		askInput = typed(t, answers...)
@@ -393,7 +396,8 @@ func TestTheLinkComesWithAWayChosenBeforeTheFirstStart(t *testing.T) {
 			if c.started {
 				bootedHere(t)
 			}
-			askTerminal, askInput = func() bool { return c.terminal }, typed(t, c.answers...)
+			atTerminal(c.terminal)
+			askInput = typed(t, c.answers...)
 			for _, args := range c.first {
 				if out, err := runCommand(t, t.Context(), args...); err != nil {
 					t.Fatalf("cyfr %q: %v\n%s", args, err, out)
@@ -425,7 +429,7 @@ func TestEnterKeepsTheDomainThatIs(t *testing.T) {
 	if err := runAccess(t.Context(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com", acmeEmail: "ops@example.com"}, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = typed(t, "3", "")
 	out, err := runCommand(t, t.Context(), "access")
 	if err != nil || len(s.switches) != 1 || !strings.Contains(out, "CYFR is already reached that way, at https://cyfr.example.com") {
@@ -461,7 +465,7 @@ func TestADomainWhosePortsAreTakenOffersTheProxy(t *testing.T) {
 			if c.caddy {
 				s.status.Containers = []access.Container{{Service: "caddy", Name: "p-caddy-1", State: "running"}}
 			}
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = typed(t, c.answers...)
 			var out bytes.Buffer
 			if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com", again: "cyfr access"}, c.yes, &out); err != nil {
@@ -497,7 +501,7 @@ func TestADomainsPortsAreEnvs(t *testing.T) {
 	saved := machine.portTaken
 	t.Cleanup(func() { machine.portTaken = saved })
 	machine.portTaken = func(port int) bool { return port == 443 || port == 8443 }
-	askTerminal = func() bool { return true }
+	atTerminal(true)
 	askInput = typed(t, "no")
 	var out bytes.Buffer
 	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com", again: "cyfr access"}, false, &out); err != nil {
@@ -912,7 +916,7 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 			if c.name != "it serves CYFR" {
 				answers = append(answers, "no")
 			}
-			askTerminal = func() bool { return true }
+			atTerminal(true)
 			askInput = typed(t, answers...)
 			var out bytes.Buffer
 			if err := runAccess(context.Background(), access.BrowserProxy, accessOptions{domain: "cyfr.example.com:8443", proxyHops: "1"}, false, &out); err != nil {

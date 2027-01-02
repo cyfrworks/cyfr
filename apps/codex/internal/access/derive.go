@@ -49,14 +49,14 @@ type Join struct {
 
 // Derivation is a target's head and the .env change that writes it: the
 // access settings assigned, and the access settings removed because the
-// head holds no value for them, a stated trust's among them. Trust is
-// that trust's keys, each its value or "" for removed, nil when the
-// target states none and .env's stays.
+// head holds no value for them. Trust is what the target says of the trust
+// in a proxy's headers, "" for none, nil where it says nothing of it and
+// .env's stays.
 type Derivation struct {
 	Head        Head
 	Assignments map[string]string
 	Removals    []string
-	Trust       map[string]string
+	Trust       *string
 }
 
 // envKeys are the .env names of the head's keys, the access settings a switch
@@ -209,9 +209,8 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		if hops != "1" {
 			return Derivation{}, invalid(t.Hops, "proxy_hops", hopsRule)
 		}
-		d.Trust = map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": "", "CYFR_TRUSTED_PROXY_HOPS": hops}
-		d.Assignments["CYFR_TRUSTED_PROXY_HOPS"] = hops
-		d.Removals = append(d.Removals, "CYFR_TRUSTED_PROXY_CIDRS")
+		d.Trust = &hops
+		d.Assignments[trustKey] = hops
 	}
 	return d, nil
 }
@@ -292,7 +291,7 @@ func ReadHead(values map[string]string) (Head, error) {
 
 	// A value no rule can read is refused before any rule reads it, by
 	// its name alone.
-	for _, key := range slices.Concat(headKeys(), trustKeys) {
+	for _, key := range append(headKeys(), trustKey) {
 		if !utf8.ValidString(values[key]) {
 			return Head{}, refuse("access_setting_invalid", map[string]string{"key": key})
 		}
@@ -441,16 +440,13 @@ func port(get func(string) string, key string, def int) (int, error) {
 // calling, CYFR_TRUSTED_PROXY_HOPS=1, and none before that one. Any other is
 // refused, by a start and before a change is written alike.
 func proxyTrust(get func(string) string) (stated bool, err error) {
-	if text := get("CYFR_TRUSTED_PROXY_CIDRS"); text != "" {
-		return false, settingInvalid("CYFR_TRUSTED_PROXY_CIDRS", text)
-	}
-	switch text := get("CYFR_TRUSTED_PROXY_HOPS"); text {
+	switch text := get(trustKey); text {
 	case "":
 		return false, nil
 	case "1":
 		return true, nil
 	default:
-		return false, settingInvalid("CYFR_TRUSTED_PROXY_HOPS", text)
+		return false, settingInvalid(trustKey, text)
 	}
 }
 

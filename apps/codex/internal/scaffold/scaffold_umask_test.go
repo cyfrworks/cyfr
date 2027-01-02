@@ -19,7 +19,7 @@ func TestExtractedFilesKeepTheirModeUnderAnyUmask(t *testing.T) {
 	t.Cleanup(func() { syscall.Umask(old) })
 	sc := readSignedChecksums(t)
 	serveScaffold(t, sc, sc.version, signedAssets(sc))
-	r, err := Fetch(sc.version)
+	r, err := Fetch(t.Context(), sc.version)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}

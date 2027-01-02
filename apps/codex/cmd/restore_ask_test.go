@@ -20,16 +20,6 @@ import (
 	"github.com/cyfr/codex/internal/access"
 )
 
-// askedOf has cyfr restore meet a person at a terminal who types typed, or,
-// with no terminal, a script, whose input nothing may read.
-func askedOf(t *testing.T, terminal bool, typed io.Reader) {
-	t.Helper()
-	savedTerminal, savedInput := personAtTerminal, askInput
-	t.Cleanup(func() { personAtTerminal, askInput = savedTerminal, savedInput })
-	personAtTerminal = func() bool { return terminal }
-	askInput = typed
-}
-
 // folderName is what cyfr restore asks a person to type.
 func (r *restoreScenario) folderName() string { return filepath.Base(r.project) }
 
@@ -55,7 +45,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 	r.edit(databaseAt, migratedDatabase)
 	before := r.held()
 	for _, typed := range []string{"cyfrr\n", "yes\n", "\n", ""} {
-		askedOf(t, true, strings.NewReader(typed))
+		askWith(t, true, strings.NewReader(typed))
 		out, err := r.restore(true)
 		if want := `Nothing was changed: "` + strings.TrimSpace(typed) + `" is not ` + r.folderName() + "."; err == nil || err.Error() != want {
 			t.Fatalf("%q typed: the restore answered %v, want %q\n%s", typed, err, want, out)
@@ -85,7 +75,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 		}
 	}
 
-	askedOf(t, true, strings.NewReader(r.folderName()+"\n"))
+	askWith(t, true, strings.NewReader(r.folderName()+"\n"))
 	out, err := r.restore(true)
 	if err != nil || asks(out) != 1 || !strings.Contains(out, "Restored ("+testRestored) {
 		t.Fatalf("the name typed: %v, asked %d times:\n%s", err, asks(out), out)
@@ -113,7 +103,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 // told.
 func TestRestoreWithNoTerminalIsUnasked(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
-	askedOf(t, false, noInput{t})
+	askWith(t, false, noInput{t})
 	out, err := r.restore(true)
 	if err != nil || strings.Contains(out, "to continue") || strings.Contains(out, "It replaces everything") {
 		t.Errorf("the restore answered %v:\n%s", err, out)
@@ -129,7 +119,7 @@ func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 	r.engine.status.Containers = []access.Container{{Service: access.CyfrService, Name: "cyfr", State: "running"}}
 	r.edit(databaseAt, migratedDatabase)
 	r.edit(".env", string(r.live)+"\n"+restoreBarrier+"="+r.dir+"\n")
-	askedOf(t, true, strings.NewReader("no\n"))
+	askWith(t, true, strings.NewReader("no\n"))
 	out, err := r.restore(true)
 	if err == nil || asks(out) != 1 || read(t, databaseAt) != migratedDatabase {
 		t.Errorf("the restore answered %v, asked %d times:\n%s", err, asks(out), out)
@@ -162,7 +152,7 @@ func TestAnotherSnapshotsBarRefusesTheRestore(t *testing.T) {
 		} else {
 			r.edit(access.RestoreRecord, barred)
 		}
-		askedOf(t, true, answers)
+		askWith(t, true, answers)
 		before := treeOf(t, filepath.Join(r.project, "data"))
 		out, err := r.restore(true)
 		if err == nil || err.Error() != want {
@@ -209,7 +199,7 @@ func TestRestoreRefusesWhatItCanBeforeItAsks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 			c.set(r)
-			askedOf(t, true, noInput{t})
+			askWith(t, true, noInput{t})
 			var out bytes.Buffer
 			err := runRestore(context.Background(), r.dir, true, &out, &out)
 			if err == nil || !strings.Contains(err.Error(), c.want) || asks(out.String()) != 0 {
@@ -225,7 +215,7 @@ func TestRestoreInterruptedAtTheQuestionChangesNothing(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	before := r.held()
 	in, asked := blockAfter(t)
-	askedOf(t, true, in)
+	askWith(t, true, in)
 	var out bytes.Buffer
 	err := interruptAt(t, asked, func(ctx context.Context) error { return runRestore(ctx, r.dir, true, &out, &out) })
 	wantInterrupted(t, err, "cyfr restore was interrupted before anything stopped; nothing was changed")

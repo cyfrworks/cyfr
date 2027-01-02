@@ -62,7 +62,7 @@ func refuseEnterprise(asked bool) error {
 const devBuildNotice = `
 ⚠  Development build: docker-compose.yml, Caddyfile, .env.example and the seccomp
    profiles are downloaded only for released versions. Put a release's files here
-   (scripts/release/scaffold.sh makes them from a checkout).
+   (scripts/release/scaffold.sh makes them from a checkout), then run 'cyfr up' again.
 `
 
 // setupMinted is the token of the setup link this run made, for a CYFR that
@@ -137,8 +137,3 @@ func sayUnusedSetup(out io.Writer, head access.Head, words access.Words, app app
 	}
 	fmt.Fprintln(out, "\nThis CYFR has no administrator yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.")
 }
-
-// bootFatalMarker matches the start of the line a program of the stack ends
-// with when it refuses to start: cyfrd's and the teller's own names, and
-// Locus's `[Locus] FATAL:`.
-var bootFatalMarker = regexp.MustCompile(`\[Locus\] FATAL:|^cyfrd: |^cyfr-teller: `)

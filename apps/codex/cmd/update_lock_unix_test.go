@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // The lock the first update makes is readable by every account, whatever
@@ -34,6 +36,52 @@ func TestTheUpdateLockIsReadableByEveryAccount(t *testing.T) {
 	info, err := os.Stat(updateLockPath)
 	if err != nil || info.Mode().Perm() != 0o644 {
 		t.Errorf("the lock is %v (%v), want readable by every account (0644)", info.Mode().Perm(), err)
+	}
+}
+
+// A second update is refused at once while one runs, and one after it is not. What
+// another account laid in the shared folder under the lock's name holds no update up:
+// a link is not followed, and a pipe is not waited at.
+func TestOneUpdateAtATimeHoldsItsOwnFile(t *testing.T) {
+	saved := updateLockPath
+	t.Cleanup(func() { updateLockPath = saved })
+	updateLockPath = filepath.Join(t.TempDir(), "cyfr-update.lock")
+	for range 3 {
+		unlock, err := lockUpdate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lockUpdate(); !errors.Is(err, errUpdateRuns) {
+			t.Errorf("while one runs a second is told %v", err)
+		}
+		unlock()
+		unlock()
+	}
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	for what, lays := range map[string]func(string) error{
+		"a link to nothing": func(at string) error { return os.Symlink(elsewhere, at) },
+		"a pipe":            func(at string) error { return syscall.Mkfifo(at, 0o666) },
+	} {
+		updateLockPath = filepath.Join(t.TempDir(), "cyfr-update.lock")
+		if err := lays(updateLockPath); err != nil {
+			t.Fatal(err)
+		}
+		told := make(chan error, 1)
+		go func() {
+			_, err := lockUpdate()
+			told <- err
+		}()
+		select {
+		case err := <-told:
+			if err == nil || errors.Is(err, errUpdateRuns) || !strings.Contains(err.Error(), "could not take its lock") {
+				t.Errorf("%s: it is told %v", what, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s: it waits", what)
+		}
+	}
+	if _, err := os.Lstat(elsewhere); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a file was made where the link leads: %v", err)
 	}
 }
 

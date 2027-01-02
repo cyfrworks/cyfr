@@ -222,9 +222,9 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 		return Preview{}, err
 	}
 	p := Preview{New: d.Head, NewDigest: d.Head.Digest(), NewWords: st.describe(d.Head), OldDigest: st.digest()}
-	switch held := st.heldKeys(trustKeys); {
+	switch held := st.heldKeys([]string{trustKey})[trustKey]; {
 	case d.changesTrust(held):
-		p.Trust = [2]string{trustWords(held), trustWords(d.Trust)}
+		p.Trust = [2]string{trustWords(held), trustWords(*d.Trust)}
 	case d.Head.Browser == BrowserProxy:
 		// Nothing kept from an earlier kind without being shown: a proxy
 		// takes the trust .env states, whoever wrote it.
@@ -244,18 +244,16 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 	return p, nil
 }
 
-// trustWords is the trust in a proxy's forwarded headers keys state, as a
+// trustWords is the trust in a proxy's forwarded headers that hops states, as a
 // preview shows it before → after.
-func trustWords(keys map[string]string) string {
-	switch hops := keys["CYFR_TRUSTED_PROXY_HOPS"]; {
-	case keys["CYFR_TRUSTED_PROXY_CIDRS"] != "":
-		return keys["CYFR_TRUSTED_PROXY_CIDRS"]
-	case hops == "1":
+func trustWords(hops string) string {
+	switch hops {
+	case "":
+		return "not set"
+	case "1":
 		return "1 proxy"
-	case hops != "":
-		return hops + " proxies"
 	}
-	return "not set"
+	return hops + " proxies"
 }
 
 // closedTailnet reports whether .env's head is tailnet with Serve closed:
@@ -327,10 +325,7 @@ func (e *Engine) derive(ctx context.Context, st envState, t Target, joinID strin
 	if err == nil && d.Head.Browser == BrowserNone {
 		// With no proxy in front of CYFR there is none to trust, and the next
 		// one is trusted as it is stated then.
-		d.Trust = map[string]string{}
-		for _, key := range trustKeys {
-			d.Trust[key] = ""
-		}
+		d.Trust = new(string)
 	}
 	return d, err
 }
@@ -416,7 +411,7 @@ func (e *Engine) doSwitch(ctx context.Context, r SwitchRequest) (Receipt, error)
 	}
 	newKeys := d.keys()
 	held := st.heldKeys(slices.Sorted(maps.Keys(newKeys)))
-	reopen := st.headErr == nil && st.head.Digest() == d.Head.Digest() && !d.changesTrust(held)
+	reopen := st.headErr == nil && st.head.Digest() == d.Head.Digest() && !d.changesTrust(held[trustKey])
 	switch {
 	case reopen && !e.closedTailnet(st):
 		return refuse(Refuse("access_unchanged", map[string]string{"address": st.head.shared()}))
