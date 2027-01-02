@@ -6249,6 +6249,39 @@ test("where this CYFR itself is at fault, whoever administers it is told what to
   }
 });
 
+test("who used a share is said of the share that was pressed last, under what it is of, and a key that is shared on a later page of the list counts", async () => {
+  const [ONE, TWO, KEY] = [fixtureId("shr", 1), fixtureId("shr", 2), fixtureId("ent", 1)];
+  const mine = (share: string, audience: Json) => ({ share, subject: KEY, audience, caps: {}, state: "live", used_today: 1 });
+  const uses: Record<string, (answer: Json) => void> = {};
+  const { ground: on } = await ground({
+    "vault.list": { entries: { entries: [{ entry: KEY, name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: false, disclosable: false, revision: 1, state: "live" }], more: false } },
+    "share.list": ({ share }: Json) => (share ? new Promise((answer) => (uses[share] = answer)) : { shares: { more: false, offered: [], yours: [mine(ONE, { everyone: {} }), mine(TWO, { person: OTHER_PERSON })] } }),
+  });
+  const made = await shown(settings(on, "shares"));
+  const [first, second] = made.classed("row").filter((row) => row.tagged("button").some(({ textContent }) => textContent === "Who used it")) as [Page, Page];
+  const shown_ = () => made.classed("setting-detail")[0]?.textContent;
+  first.button("Who used it").click();
+  await settle();
+  second.button("Who used it").click();
+  await settle();
+  // The first answers late: it is the second that was asked for, and nothing is shown of either until that one comes.
+  uses[ONE]?.({ uses: { share: ONE, uses: [{ person: ME, count: 3 }] } });
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.equal(shown_(), "");
+  uses[TWO]?.({ uses: { share: TWO, uses: [] } });
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.match(shown_() ?? "", /^Used today: “OpenAI”Shared with @bob\.No one has used this share today\.$/);
+
+  // What is shared with somebody stands on whichever page of the list: all of them are read before it is said that no key goes to a service.
+  const offer = (n: number) => ({ share: fixtureId("shr", n), name: `K${n}`, kind: "api_key", hosts: n === 40 ? ["api.openai.com"] : ["other.example"], owner: OTHER_PERSON });
+  const kernel = new FakeKernel({
+    "vault.list": { entries: { entries: [], more: false } },
+    "share.list": ({ after }: Json) => ({ shares: after === undefined ? { yours: [], offered: [offer(1)], more: true } : { yours: [], offered: [offer(40)], more: false } }),
+  });
+  const has = await keyFor({ kernel: kernel.as });
+  assert.deepEqual([has && "service" in has && has.service.name, kernel.asked("share.list")], ["openai", [{}, { after: fixtureId("shr", 1) }]]);
+});
+
 test("a key that several people share names none of them, and whoever is added beside an Aqua of another screen is not said to be it", async () => {
   const [ADA, BOB] = [fixtureId("usr", 1), fixtureId("usr", 2)];
   const offer = (n: number, owner: string, hosts = ["api.openai.com"]) => ({ share: fixtureId("shr", n), name: "OpenAI", kind: "api_key", hosts, owner });

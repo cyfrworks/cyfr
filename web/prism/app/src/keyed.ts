@@ -6,7 +6,7 @@
 // that is asked, their own credentials, and what is shared with them.
 
 import type { Brain } from "./gen/crew.ts";
-import type { Offered } from "./gen/share.ts";
+import type { Offered, Share } from "./gen/share.ts";
 import { SERVICES, type Service } from "../../shared/src/services.ts";
 import { Refused } from "./kernel.ts";
 import type { Ground } from "./parts.ts";
@@ -26,12 +26,24 @@ export type Keyed =
       lent: Offered[];
     };
 
+/** All that the person shares and all that is shared with them, of every page of the list: a page holds both, so the next begins after the later of its two last ones. */
+export async function sharesOf(kernel: Ground["kernel"]): Promise<{ yours: Share[]; offered: Offered[] }> {
+  const [yours, offered]: [Share[], Offered[]] = [[], []];
+  for (let after: string | undefined, more = true; more; ) {
+    const answer = await kernel.call("share.list", after ? { after } : {});
+    if (!("shares" in answer)) break;
+    yours.push(...answer.shares.yours);
+    offered.push(...answer.shares.offered);
+    after = [answer.shares.yours.at(-1)?.share, answer.shares.offered.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
+    more = answer.shares.more && after !== undefined;
+  }
+  return { yours, offered };
+}
 /** A key that an Aqua may use, by the hosts it goes to. */
 type Key = { name: string; hosts: readonly string[] };
 /** Every key of the person's own that is in use, and each that is shared with them. */
 export async function keysOf({ kernel }: Pick<Ground, "kernel">): Promise<{ own: Key[]; offered: Offered[] }> {
-  const [own, answer] = await Promise.all([listed({ kernel }), kernel.call("share.list", {})]);
-  const offered = "shares" in answer ? answer.shares.offered : [];
+  const [own, { offered }] = await Promise.all([listed({ kernel }), sharesOf(kernel)]);
   return { own: own.filter(({ state, kind }) => state === "live" && (kind === "api_key" || kind === "oauth")), offered: offered.filter(({ kind }) => kind === "api_key") };
 }
 /** A key that goes to a service. Where it is not the person's own it is `shared`, and says who shares it where one person alone shares one that goes there: of several the home chooses, and no page knows whose it takes. */
