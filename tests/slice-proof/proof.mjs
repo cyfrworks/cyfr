@@ -381,7 +381,7 @@ try {
   assert.deepEqual(outcome(await ended(hello)), answered("You said: Hello there"));
   await comesToShow(["mine", "Hello there"], ["theirs", "You said: Hello there"]);
   assert.equal((await shown()).length, 2);
-  assert.equal(await page.call(APP, () => document.querySelector(".said li.theirs").getAttribute("data-by")), "OpenAI · Aqua", "who answered is said by their own name");
+  assert.equal(await page.call(APP, () => document.querySelector(".said li.theirs").getAttribute("data-by")), "OpenAI", "over an answer stands the name of who answered, and nothing more");
   const [first, ...more] = await model();
   assert.deepEqual([first.method, first.path, first.credential, first.body.model, more.length], ["POST", "/v1/responses", sha256(KEY), brain.model.model, 0]);
   step("a message begins a turn on the carried Locus, which waits at a card; allowed, the teller attaches the key and the answer comes back to the thread");
