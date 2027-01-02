@@ -350,7 +350,7 @@ impl Homes {
         Return::parse(link).is_some_and(|back| {
             self.grants.awaits(&back, now.wall)
                 || self.sign_in.awaits(&back, now.wall)
-                || self.awaits_confirmed(&back, now.steady)
+                || self.awaits_confirmed(&back, now)
         })
     }
 
@@ -502,15 +502,11 @@ impl Homes {
         let mut acts = Vec::new();
         let asked = self.leaving.take().and_then(|it| it.page());
         self.keys.follow(&self.sign_in);
-        for home in self.origins() {
-            self.leave_home(&home, now, &mut acts);
-        }
-        self.homes.clear();
+        self.leaves_homes(now, &mut acts);
         let gone = self.surface.left(now.steady);
         self.surfaced(gone, now, &mut acts);
         // Nothing of theirs is the next one's, a link that they were sent neither.
         (self.adding, self.offered) = (None, None);
-        self.confirmed.clear();
         let before_any_window = acts.len();
         self.leave(None, now, &mut acts);
         self.signed(done, now, &mut acts);

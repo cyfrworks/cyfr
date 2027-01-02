@@ -101,6 +101,8 @@ pub struct Device<'a> {
     pub directory: &'a Address,
     /// What the device calls itself.
     pub name: &'a str,
+    /// Whether it is somebody's: they have said who they are, by their own passkey.
+    pub is_somebodys: bool,
 }
 
 /// What came of coming to a home that has not let this device in. That nobody
@@ -131,6 +133,9 @@ pub enum Door {
     NoHome,
     /// Its people have their accounts at another directory.
     OtherDirectory,
+    /// It let the device in, and nobody has said yet whose that is. No home may say
+    /// that by itself, so nothing that it says is taken.
+    Unusable,
     /// The device waits for its person, who lets it in by a passkey. The home
     /// says why.
     Waits(String),
@@ -724,6 +729,9 @@ impl Channel {
                 home_key,
                 ..
             } if is_proving || matches!(self.link, Link::Held) => {
+                if !device.is_somebodys {
+                    return self.shut(Out::Door(Door::Unusable));
+                }
                 let Some(mut out) = self.is_its(home_key) else {
                     self.dial_later(0, now);
                     return vec![Out::Close, Out::Door(Door::Another)];

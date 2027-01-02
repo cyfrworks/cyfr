@@ -26,7 +26,7 @@ fn signed(request: &Request) -> PasskeyAnswer {
 }
 
 /// The link by which the account's page hands it back.
-fn link_of(answer: &PasskeyAnswer) -> String {
+pub(super) fn link_of(answer: &PasskeyAnswer) -> String {
     format!(
         "{SCHEME}:/account/let-in?answer={}",
         fragment(&answer.to_json())
@@ -756,6 +756,78 @@ fn what_a_home_refused_is_not_brought_again() {
     app.alice_signs(&request);
     assert_eq!(app.carol().texts.len(), heard);
     assert!(!app.says_unasked());
+}
+
+/// *Cancel* is that, however far they were, for whoever is signed in as for whoever is
+/// not: the home hears nothing of what they signed, whenever its log is read and whatever
+/// the page hands over after it. They may press for it again.
+#[test]
+fn what_is_cancelled_is_brought_to_no_home() {
+    let brought = |app: &App| {
+        let heard = app.doors[CAROL].heard.iter();
+        heard.filter(|it| *it == "let_in_answer").count()
+    };
+    for (nth, what) in ["asked", "signed", "held up", "on its way"]
+        .iter()
+        .enumerate()
+    {
+        let mut app = App::waits_for_carol();
+        app.presses_confirm();
+        let request = app.page_opened();
+        if nth > 0 {
+            app.comes_back(&link_of(&signed(&request)));
+        }
+        if nth == 2 {
+            app.is_answered(&Directory::Unreachable);
+        }
+        if nth == 3 {
+            // The line is lost, and the home is not there as it is to be brought.
+            app.carol().is_dead = true;
+            app.hangs_up("carol", Close::TryAgain);
+            app.reads_log(&FakeLog::new(1));
+        }
+        app.submits(&json!({"page": "homes", "act": {"stop": {}}}));
+        let note = app.row(CAROL)["note"]["waits"].clone();
+        assert!(
+            note.is_object() && note.get("passkey").is_none(),
+            "{what}: {note}"
+        );
+        app.carol().is_dead = false;
+        if nth == 3 {
+            app.hangs_up("carol", Close::TryAgain);
+        }
+        app.comes_back(&link_of(&signed(&request)));
+        app.pass(10_000);
+        app.reads_log(&FakeLog::new(1));
+        assert!(!app.says_unasked(), "{what}: they did ask for it");
+        assert_eq!(brought(&app), 0, "{what}");
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), false)], "{what}");
+        app.submits(&json!({"page": "homes", "act": {"confirm": {"home": CAROL}}}));
+        let request = app.page_opened();
+        app.alice_signs(&request);
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), true)], "{what}");
+    }
+}
+
+/// A page that was left open as they signed out is for nothing after that, and so it is
+/// for whoever is next. Nobody is told that they never asked for it.
+#[test]
+fn a_page_from_before_a_sign_out_is_for_nothing_and_alarms_nobody() {
+    let mut app = App::waits_for_carol();
+    app.presses_confirm();
+    let request = app.page_opened();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let heard = app.carol().texts.len();
+    app.alice_signs(&request);
+    assert!(!app.says_unasked());
+    assert!(!app.homes.is_signed_in());
+    let bob = FakeLog::new(2);
+    app.signs_in(&bob, "bob");
+    app.signs_as(&bob, &request);
+    assert!(!app.says_unasked());
+    assert_eq!(app.carol().texts.len(), heard);
 }
 
 /// What was signed and not brought yet goes as its person begins anew with that

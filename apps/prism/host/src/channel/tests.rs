@@ -22,6 +22,7 @@ struct Rig {
     keys: Keys,
     watch: Arc<FakeLockWatch>,
     home: FakeHome,
+    is_somebodys: bool,
     now: Steady,
     /// What there was to do that is neither end's own, each in a word.
     did: Vec<String>,
@@ -40,6 +41,7 @@ impl Rig {
             keys: signed_in(&holder, &watch),
             watch,
             home,
+            is_somebodys: true,
             now: 0,
             did: Vec::new(),
         }
@@ -60,6 +62,7 @@ impl Rig {
             home: &home,
             directory: &directory,
             name: "Laptop",
+            is_somebodys: self.is_somebodys,
         };
         let mut out = std::collections::VecDeque::from(then(&mut self.channel, &device, self.now));
         while let Some(next) = out.pop_front() {
@@ -157,6 +160,29 @@ fn a_device_that_was_let_in_proves_its_key_and_brings_nothing_else() {
     assert_eq!(rig.home.heard, ["renew", "proof"]);
     assert_eq!(rig.waits(), (CERTIFICATE_MS / 2, vec![]));
     assert_eq!(rig.home.open.len(), 1);
+}
+
+/// No home says who is here. One that lets the device in before anybody has said that is
+/// left, whenever it does, and nothing that it says is taken.
+#[test]
+fn a_home_that_lets_in_a_device_that_is_nobodys_is_left() {
+    let unusable = format!("{:?}", Door::Unusable);
+    for waits in [false, true] {
+        let mut rig = Rig::new(false);
+        rig.is_somebodys = false;
+        rig.home.lets = if waits { Lets::Wait } else { Lets::In };
+        rig.starts(None);
+        if waits {
+            rig.told(Channel::asks_to_confirm);
+            rig.did();
+            let admits = rig.home.admits();
+            rig.told(|channel, device, now| channel.text(&admits, device, now));
+            assert_eq!(rig.did(), ["leave", &unusable]);
+        }
+        assert!(rig.channel.is_off() && rig.channel.due().is_none());
+        assert!(rig.channel.client.is_none() && rig.channel.key.is_none());
+        assert!(rig.home.open.is_empty(), "nothing is unlocked there");
+    }
 }
 
 /// A home lets nobody sit at its door for long. Nothing is dialed for somebody who has
@@ -506,6 +532,7 @@ fn a_first_admission_is_said_as_the_contract_has_it() {
             home: &home,
             directory: &directory,
             name: &first.display_name,
+            is_somebodys: true,
         };
         let says = |out: Vec<Out>, nth: usize| {
             let [Out::Send(Text(said))] = &out[..] else {

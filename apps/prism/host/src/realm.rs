@@ -3361,7 +3361,7 @@ impl Homes {
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
             .chain(self.silence_is_due())
-            .chain(self.confirming_is_due())
+            .chain(self.confirming_is_due(now))
             .min()
     }
 

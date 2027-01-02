@@ -131,6 +131,9 @@ pub enum Note {
     NoHome {},
     /// Its people have their accounts at another directory.
     OtherDirectory {},
+    /// It let this device in before anybody had said whose that is, which is no home's
+    /// to say. Nothing of it was taken.
+    Unusable {},
     /// It and this app are of different catalogs, and the app is the older.
     AppOlder {},
     HomeOlder {},

@@ -289,12 +289,18 @@ impl Homes {
             return;
         }
         self.adding = None;
+        self.leaves_homes(now, acts);
+        self.leave(None, now, acts);
+        self.sign_in.comes_no_more();
+        self.keys.follow(&self.sign_in);
+    }
+
+    /// Every home is left, and none is here any more.
+    pub(super) fn leaves_homes(&mut self, now: Now, acts: &mut Vec<Act>) {
         for home in self.origins() {
             self.leave_home(&home, now, acts);
         }
         self.homes.clear();
-        self.sign_in.comes_no_more();
-        self.keys.follow(&self.sign_in);
     }
 
     /// The ID of the device's key, for whoever it signs for now.
@@ -491,9 +497,10 @@ impl Homes {
     /// or not: whoever had them press it is trusted no more than what they type.
     pub(super) fn was_pressed(&mut self, link: &str, now: Now, acts: &mut Vec<Act>) {
         // While its person is in their browser nobody would see one take the
-        // place of another.
-        let is_away = self.sign_in.is_under_way() || self.is_first_under_way();
-        let is_seen = self.is_signed_in() || !is_away;
+        // place of another. What they signed there for their first home, and are asked
+        // about, is lost to none.
+        let is_busy = self.sign_in.is_under_way() || self.is_first_asked();
+        let is_seen = self.is_signed_in() || !is_busy;
         if !is_seen && self.offered.is_some() {
             return;
         }
@@ -501,7 +508,7 @@ impl Homes {
             link: link.to_owned(),
             at: now.wall,
         });
-        if !self.is_signed_in() && (is_away || !self.may_come_first()) {
+        if !self.is_signed_in() && (is_busy || !self.may_come_first()) {
             // It is kept until they are, and the page that asks them to says so.
             return self.follow_step(now, acts);
         }
@@ -685,10 +692,16 @@ impl Homes {
     }
 
     /// The person lets go of the home that the page of this number goes to, or
-    /// of adding one. The page stands, and is of no home any more.
+    /// of adding one. The page stands, and is of no home any more. What they were
+    /// asked for it, or signed, is over with that, whether or not the home is theirs
+    /// already: it hears nothing of it.
     pub(super) fn stops_adding(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
         self.offered = None;
         self.adds = false;
+        let adding = self.adding.as_ref().filter(|it| it.page == page);
+        if let Some(at) = adding.and_then(Adding::home).and_then(|it| self.at(it)) {
+            self.waits_for_nothing(at);
+        }
         self.adds_no_more(page, now, acts);
         self.show_rows(now, acts);
     }
@@ -782,6 +795,7 @@ impl Homes {
             Door::TooOld(Older::Host | Older::Unknown) => (Note::AppOlder {}, false),
             Door::NoHome => (Note::NoHome {}, true),
             Door::OtherDirectory => (Note::OtherDirectory {}, true),
+            Door::Unusable => (Note::Unusable {}, true),
             Door::Refused { message, .. } => {
                 let (says, code) = (said(&message), self.code());
                 (Note::Refused { says, code }, true)
@@ -1023,8 +1037,8 @@ impl Homes {
                 note: it.told.clone(),
             })
         };
-        // Who is away for their first home comes back to that one's page.
-        let offered = (self.offered.as_ref()).filter(|_| !self.is_first_under_way());
+        // Who signs for their first home, or is asked about that, has that one's page.
+        let offered = (self.offered.as_ref()).filter(|_| !self.is_first_asked());
         Page::Homes {
             homes: self.listed().map(row).collect(),
             account: account.map(Into::into),

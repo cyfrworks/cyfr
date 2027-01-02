@@ -7,8 +7,10 @@
 //!
 //! **A home waits for one thing at a time (`Waits`), and its page says for which.**
 //! Each ends by what it waits for, as its time is over, and as its home is left,
-//! begun with anew, lets the device in by itself or shuts its door for good.
-//! Beside that:
+//! begun with anew, lets the device in by itself or shuts its door for good. So it does
+//! as its person cancels that, whoever they are and however far it is: no home hears
+//! anything of it then, and what a page hands over later is for nothing. A request's
+//! time is over by whichever clock is first. Beside that:
 //!
 //! | It waits for | for | what ends it too |
 //! |---|---|---|
@@ -16,7 +18,7 @@
 //! | `Asked`: the system's window | the request's time | that is closed, or the page that it stands over goes (`asking.rs`); the browser, where they go on there or its page is open still and hands it over |
 //! | `Opened`: the account's page | the request's time | no browser opened, or its window was closed; the system's window, where they press for that |
 //! | `Signed`: the log of the account it names | the request's time | |
-//! | `Seen`: that its person adds this computer | the request's time | they let go of it |
+//! | `Seen`: that its person adds this computer | the request's time | the page's own end |
 //! | `Brought`: what the home says to it | the request's time | |
 //!
 //! **Nothing is opened but by a press, and by the last one alone.** A home may
@@ -48,7 +50,7 @@ use super::{Act, Enrolled, Homes};
 use crate::links::{AttemptId, Return};
 use crate::outside::{Millis, Now, Steady};
 use crate::passkeys::{Ask, Given, Ungiven};
-use crate::signin::{Called, Directory, Unverified, is_in_time, is_signed_by, verified};
+use crate::signin::{Called, Directory, Unverified, is_in_time, is_over, is_signed_by, verified};
 use crate::system::page::{Computer, LetsIn, Note, Page, Passkey};
 use crate::system::port::AccountFace;
 use crate::wire::Text;
@@ -71,7 +73,8 @@ const LAST_READ_AGAIN_MS: Millis = 8_000;
 /// What a home waits for, until its person let this device in there.
 pub(super) struct Confirming {
     waits: Waits,
-    /// By this device's own clock, whatever the home's says.
+    /// At the latest, by this device's own clock. What its person signs is over by the
+    /// wall too, as it says itself (`is_over`).
     until: Steady,
 }
 
@@ -147,6 +150,20 @@ impl Confirming {
 
     fn is_pressed(&self) -> bool {
         matches!(self.waits, Waits::Pressed { .. })
+    }
+
+    /// Whether it is over, by whichever clock is first: the steady one stands still
+    /// while the computer sleeps, and the wall's may be put back.
+    fn is_over(&self, now: Now) -> bool {
+        let request = self.waits.request();
+        now.steady >= self.until || request.is_some_and(|it| is_over(it.expires_at, now.wall))
+    }
+
+    /// When that is, as both clocks stand now.
+    fn ends_at(&self, now: Now) -> Steady {
+        let request = self.waits.request();
+        let by_wall = request.map(|it| now.steady_at(it.expires_at));
+        by_wall.map_or(self.until, |it| it.min(self.until))
     }
 
     /// When the log that it is held to is read again.
@@ -254,26 +271,32 @@ impl Homes {
         self.homes[at].confirms.as_ref()?.waits.says()
     }
 
-    /// Whether somebody whom this computer does not know is in their browser for a home,
-    /// or what they signed there is on its way. Once it asks them something they are
-    /// back.
+    /// What the homes wait for that somebody gave whom this computer does not know.
+    fn first_waits(&self) -> impl Iterator<Item = &Waits> {
+        let homes = self.homes.iter().filter(|_| self.is_first);
+        homes.filter_map(|it| Some(&it.confirms.as_ref()?.waits))
+    }
+
+    /// Whether they are in their browser for one, or what they signed there is looked at.
+    /// Once they are asked something they are back.
     pub(super) fn is_first_under_way(&self) -> bool {
-        let is_away = |it: &Confirming| {
-            let waits = &it.waits;
-            matches!(
-                waits,
-                Waits::Opened { .. } | Waits::Signed { .. } | Waits::Brought(_)
-            )
-        };
-        let mut confirms = self.homes.iter().filter_map(|it| it.confirms.as_ref());
-        self.is_first && confirms.any(is_away)
+        self.first_waits()
+            .any(|it| matches!(it, Waits::Opened { .. } | Waits::Signed { .. }))
+    }
+
+    /// Whether they are that, or are asked whose it is.
+    pub(super) fn is_first_asked(&self) -> bool {
+        self.is_first_under_way()
+            || self
+                .first_waits()
+                .any(|it| matches!(it, Waits::Seen { .. }))
     }
 
     /// When the next of them is over, or the log of one is read again.
-    pub(super) fn confirming_is_due(&self) -> Option<Steady> {
+    pub(super) fn confirming_is_due(&self, now: Now) -> Option<Steady> {
         let confirms = self.homes.iter().filter_map(|it| it.confirms.as_ref());
         confirms
-            .flat_map(|it| [Some(it.until), it.reads_at()])
+            .flat_map(|it| [Some(it.ends_at(now)), it.reads_at()])
             .flatten()
             .min()
     }
@@ -282,7 +305,7 @@ impl Homes {
     /// anything that came for one, too: that may be here before the clock was
     /// looked at, as after a sleep.
     pub(super) fn confirming_is_over(&mut self, now: Now, acts: &mut Vec<Act>) {
-        let is_over = |_: &Home, it: &Confirming| now.steady >= it.until;
+        let is_over = |_: &Home, it: &Confirming| it.is_over(now);
         while self.ends_waiting(is_over, Some(Passkey::Over {}), now, acts) {}
     }
 
@@ -482,9 +505,9 @@ impl Homes {
     }
 
     /// Whether the account's page that `back` comes from is open for a home here.
-    pub(super) fn awaits_confirmed(&self, back: &Return, now: Steady) -> bool {
+    pub(super) fn awaits_confirmed(&self, back: &Return, now: Now) -> bool {
         let confirms = self.homes.iter().filter_map(|it| it.confirms.as_ref());
-        let in_time = confirms.filter(|it| now < it.until);
+        let in_time = confirms.filter(|it| !it.is_over(now));
         in_time
             .filter_map(Confirming::opened)
             .any(|request| match back {

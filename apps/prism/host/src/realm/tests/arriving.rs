@@ -70,6 +70,88 @@ fn one_touch_says_who_they_are_and_lets_this_computer_in() {
     assert_eq!(app.carol().heard[0], "renew");
 }
 
+/// A home says that it let this computer in, and nobody has said who they are: that is no
+/// home's to say. It is left, nothing of it is shown or kept, and they are told. However
+/// they go on, nothing of it is there.
+#[test]
+fn a_home_that_says_who_is_here_is_left() {
+    for (has_passkeys, is_late) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut app = new(has_passkeys);
+        if !is_late {
+            app.carol().lets = Lets::In;
+        }
+        app.adds(CAROL);
+        let request = (is_late && !has_passkeys).then(|| app.page_opened());
+        if is_late {
+            let (admits, now) = (app.carol().admits(), app.now());
+            let at = app.homes.at(&origin("carol")).unwrap();
+            let socket = app.homes.homes[at].socket(Line::Device);
+            let acts = app.homes.text(&origin("carol"), socket, &admits, now);
+            app.done(acts);
+        }
+        assert_eq!(app.came_of(), "unusable");
+        assert!(app.homes.homes.is_empty() && app.homes.shown().is_none());
+        assert!(is_nowhere(&app) && !app.homes.is_signed_in());
+        assert!(app.carol().open.is_empty());
+        // What they sign for it all the same is for nothing.
+        if let Some(request) = request {
+            app.signs_as(&FakeLog::new(1), &request);
+            assert!(app.shown["page"].get("computer").is_none());
+        }
+        act(&mut app, "sign_in");
+        assert!(app.homes.homes.is_empty() && app.homes.shown().is_none());
+        act_of_sign_in(&mut app, "cancel");
+        app.starts_again();
+        assert_eq!(app.shown["page"]["step"], "start");
+    }
+}
+
+fn act_of_sign_in(app: &mut App, name: &str) {
+    app.submits(&json!({"page": "sign_in", "act": {name: {}}}));
+}
+
+/// The lid is closed over what they signed, or over whose it is, and opened the next
+/// morning. The steady clock stood still meanwhile, and the request is over all the same:
+/// it says itself when, by the wall.
+#[test]
+fn what_was_signed_last_night_signs_nobody_in() {
+    for has_passkeys in [true, false] {
+        for is_read in [true, false] {
+            let mut app = new(has_passkeys);
+            app.adds(CAROL);
+            let log = FakeLog::new(1);
+            if has_passkeys {
+                app.gives(&log);
+            } else {
+                let request = app.page_opened();
+                app.comes_back(&confirming::link_of(&log.lets_in(&request)));
+            }
+            if is_read && !has_passkeys {
+                app.reads_log(&log);
+                assert!(app.shown["page"].get("computer").is_some());
+            } else {
+                app.is_answered(&Directory::Unreachable);
+            }
+            let enters = |app: &mut App, state: DeviceState| {
+                app.watch.enter(state);
+                let now = app.now();
+                let acts = app.homes.device(state, now);
+                app.done(acts);
+            };
+            enters(&mut app, DeviceState::Suspended);
+            app.clock.set_wall(app.now().wall + 10 * 3_600_000);
+            enters(&mut app, DeviceState::Unlocked);
+            // Whichever comes first: the next look at the clock, or the log.
+            app.reads_log(&log);
+            act(&mut app, "add_computer");
+            app.pass(1_000);
+            assert!(is_nowhere(&app) && !app.homes.is_signed_in());
+            let note = &app.shown["page"]["adding"]["note"]["waits"]["passkey"];
+            assert_eq!(*note, json!({"over": {}}));
+        }
+    }
+}
+
 /// Another user of this computer may have had a passkey of their own sign what was
 /// opened in a browser. So whose it is stands there before anything is done by it.
 #[test]
@@ -230,6 +312,18 @@ fn a_link_that_is_pressed_meanwhile_waits_for_the_first() {
     assert!(app.shown["page"].get("offered").is_none());
     assert_eq!(app.shown["page"]["adding"]["home"], CAROL);
     app.signs_as(&FakeLog::new(1), &request);
+    act(&mut app, "add_computer");
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    assert_eq!(app.shown["page"]["offered"], LINK);
+
+    // So it does where they are back, and are asked whose that is.
+    let mut app = new(false);
+    app.adds(CAROL);
+    let request = app.page_opened();
+    app.signs_as(&FakeLog::new(1), &request);
+    app.comes_back(LINK);
+    assert!(app.shown["page"].get("offered").is_none());
+    assert!(app.shown["page"].get("computer").is_some());
     act(&mut app, "add_computer");
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     assert_eq!(app.shown["page"]["offered"], LINK);

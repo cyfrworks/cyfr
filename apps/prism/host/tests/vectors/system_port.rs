@@ -137,6 +137,7 @@ fn note(json: &Json) -> Note {
         "ended" => Note::Ended { code: code() },
         "no_home" => Note::NoHome {},
         "other_directory" => Note::OtherDirectory {},
+        "unusable" => Note::Unusable {},
         "app_older" => Note::AppOlder {},
         "home_older" => Note::HomeOlder {},
         "unlike" => Note::Unlike {},

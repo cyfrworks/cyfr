@@ -278,6 +278,8 @@ fn a_home_whose_person_has_to_let_the_device_in_is_waited_for_and_opens_by_itsel
         if lets_go {
             app.stops();
             assert_eq!(app.shown["page"].get("adding"), None);
+            let mut waits = waits.clone();
+            waits["waits"].as_object_mut().unwrap().remove("passkey");
             assert_eq!(app.row(CAROL)["note"], waits, "it is theirs, and waits");
         }
         // It lets it in by itself.

@@ -47,10 +47,16 @@ pub const ATTEMPT_MS: Millis = 600_000;
 /// How far apart this device's clock and that of whoever asks may be.
 pub const CLOCK_MS: Millis = 300_000;
 
+/// Whether what ends at `expires_at` is over at `now`, both by the wall: an attempt, and
+/// what a home has signed. A steady clock stands still while the computer sleeps.
+pub(crate) fn is_over(expires_at: Wall, now: Wall) -> bool {
+    now >= expires_at
+}
+
 /// Whether a request that ends at `expires_at` may be signed at `now`: it is not
 /// over, and is good for no longer than the account's pages take.
 pub fn is_in_time(expires_at: Wall, now: Wall) -> bool {
-    now < expires_at && expires_at - now <= ATTEMPT_MS + CLOCK_MS
+    !is_over(expires_at, now) && expires_at - now <= ATTEMPT_MS + CLOCK_MS
 }
 
 /// For how long after its end an attempt is known for the app's own.
@@ -85,7 +91,7 @@ impl Attempt {
 
     /// Whether a late return of it is known.
     fn is_of_late(&self, now: Wall) -> bool {
-        now < self.expires_at.saturating_add(KEPT_MS)
+        !is_over(self.expires_at.saturating_add(KEPT_MS), now)
     }
 
     /// What is kept of one, so that its return is matched even once the process
@@ -620,7 +626,7 @@ impl SignIn {
         let Phase::Waiting(attempt, By::Passkey(_)) = self.phase else {
             return Vec::new();
         };
-        if !self.is_asking_for(challenge) || now >= attempt.expires_at {
+        if !self.is_asking_for(challenge) || is_over(attempt.expires_at, now) {
             return Vec::new();
         }
         let given = match came {
@@ -658,7 +664,7 @@ impl SignIn {
             Return::None { attempt } => *attempt == open.id,
             Return::LetIn(_) | Return::Grant { .. } => false,
         };
-        is_its && now < open.expires_at
+        is_its && !is_over(open.expires_at, now)
     }
 
     /// A link came back. One that the open attempt does not wait for changes
@@ -767,7 +773,7 @@ impl SignIn {
             return Vec::new();
         }
         // Too late it signs nobody in, and its person hears that.
-        if now >= attempt.expires_at {
+        if is_over(attempt.expires_at, now) {
             return self.ends(Step::Failed(Failure::HeldUp));
         }
         let state = match verified(directory, account, self.seen_of(account)) {
@@ -875,7 +881,7 @@ impl SignIn {
         match &mut self.phase {
             Phase::Idle => Vec::new(),
             Phase::Waiting(..) => self.ends(Step::Failed(Failure::Expired)),
-            Phase::Reading { attempt, .. } if now >= attempt.expires_at => {
+            Phase::Reading { attempt, .. } if is_over(attempt.expires_at, now) => {
                 self.ends(Step::Failed(Failure::HeldUp))
             }
             Phase::Reading { answer, again, .. } => {

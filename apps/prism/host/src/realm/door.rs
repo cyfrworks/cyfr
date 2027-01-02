@@ -78,6 +78,7 @@ impl Homes {
         let Some(at) = self.at(home).filter(|_| self.goes_to_homes()) else {
             return Vec::new();
         };
+        let is_somebodys = self.is_signed_in();
         let enrolled = &mut self.homes[at];
         let at_home = enrolled.routes.by().home();
         let device = Device {
@@ -85,6 +86,7 @@ impl Homes {
             home: &at_home,
             directory: self.sign_in.directory(),
             name: &self.device,
+            is_somebodys,
         };
         let out = then(&mut enrolled.channel, &device);
         let mut acts = Vec::new();
@@ -161,7 +163,11 @@ impl Homes {
                     // It has answered, and lets nobody in for now.
                     if matches!(
                         door,
-                        Door::NoHome | Door::OtherDirectory | Door::Refused { .. } | Door::Waits(_)
+                        Door::NoHome
+                            | Door::OtherDirectory
+                            | Door::Unusable
+                            | Door::Refused { .. }
+                            | Door::Waits(_)
                     ) {
                         self.ends(home, State::SignedOut, now, acts);
                     }
