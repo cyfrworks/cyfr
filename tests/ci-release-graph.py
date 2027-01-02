@@ -669,7 +669,7 @@ tests/prism-app-proof/tries.sh
 node tests/prism-app-proof/proof.mjs packages/ours.deb packages "$RUNNER_TEMP/pictures" --x11
 """}
 RUNS_NONE = {
-    "workspace", "workspace-tests", "parts", "prism-native", "prism-native-documents", "prism-native-systems", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
+    "workspace", "workspace-tests", "parts", "prism-native", "prism-native-documents", "prism-native-desktop", "prism-native-systems", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
     "test-programs", "directlaunch", "directlaunch-builds", "seed", "tooling", "tooling-host", "codex", "hostd", "harness",
     "rings", "update-plan",
     # These two build an older commit's, which is no release's.

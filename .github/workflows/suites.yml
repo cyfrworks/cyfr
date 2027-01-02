@@ -355,6 +355,29 @@ jobs:
       - name: Test them
         run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
 
+      - *cargo-deny-cache
+      - *cargo-deny
+
+      - name: Check its dependency bans, licences and sources
+        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
+
+  # Beside its tests and not behind them: each takes as long as the other.
+  prism-native-desktop:
+    name: Prism's native client at a Linux desktop
+    needs: prism-native-documents
+    if: contains(format(' {0} ', inputs.suites), ' prism-native ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *rust
+      - *webview-version
+      - *webview-cached
+      - *webview-mirrored
+      - *webview-kept
+      - *webview
+      - *native-documents
+
       - name: Test what Linux brings at a desktop's own services
         run: apps/prism/platform/proof/linux/run.sh platform
 
@@ -364,12 +387,6 @@ jobs:
         run: |
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           apps/prism/platform/proof/linux/run.sh sandbox
-
-      - *cargo-deny-cache
-      - *cargo-deny
-
-      - name: Check its dependency bans, licences and sources
-        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
 
   # What each of the two systems brings is compiled there alone, and the lints
   # that have each piece of unsafe code say why it is sound are clippy's.
