@@ -3,8 +3,11 @@
 
 //! What a person does in a home whose transactions have the time they have
 //! where it is served, and not as long as they take: a statement that still
-//! runs after a quarter of a second is stopped, and none is written that is
-//! not at its end by two. Every other test of Aqua has a home that lets them.
+//! runs a quarter of a second after it began is stopped, and none is written
+//! that is not at its end by two. Every other test of Aqua has a home that
+//! lets them.
+
+use std::time::Duration;
 
 use opus::testkit::Scripted;
 use sanctum::testing::person;
@@ -15,8 +18,10 @@ use aqua::ops::MessageSendAnswer;
 use super::assistant::{attached, piece};
 use super::turns::{Home, ended, home, lines, me, says};
 
-/// As many messages of a thread as a turn is told at most.
-const TOLD: usize = 40;
+/// How many messages are said in a thread before the one that is asked of.
+const BEFORE: usize = 24;
+/// How much longer each statement of a slow home takes.
+const SLOWER: Duration = Duration::from_millis(12);
 
 /// A home whose transactions have the time they have where it is served.
 fn served(script: Scripted) -> Home {
@@ -25,29 +30,28 @@ fn served(script: Scripted) -> Home {
     home
 }
 
-/// `me` says `said` under `key`. Where the Gate had no time to decide, which
-/// a machine that is busy enough has it be, they ask again as a person would.
-async fn sends(home: &Home, key: &str, said: &Value) -> MessageSendAnswer {
-    loop {
-        match home.send(&person(me()), key, said.clone()).await {
-            Ok(sent) => return sent,
-            Err(why) => assert!(why.says_nothing(), "{why:?}"),
-        }
-    }
+/// `me` says `said` under `key` while each statement of the home takes
+/// `SLOWER` longer, and is answered at the first asking.
+async fn says_slowly(home: &Home, key: &str, said: Value) -> MessageSendAnswer {
+    let store = home.sanctum.store();
+    arca::testkit::slows(store, SLOWER);
+    let sent = home.send(&person(me()), key, said).await;
+    arca::testkit::slows(store, Duration::ZERO);
+    sent.unwrap()
 }
 
-/// The first thing that is said in a home is said there for the first time,
-/// which takes it longer than ever after: on a slow machine longer than the
-/// quarter second, and the store writes what came to its end late. It is
-/// said and answered, with what it attaches.
+/// A home that is slow all through takes a statement at a time longer, and
+/// is at the end of saying a message later than the quarter second. It is
+/// said at the first asking all the same, with what it attaches, and
+/// answered once.
 #[tokio::test]
-async fn the_first_message_of_a_home_is_said_and_answered_in_the_time_it_has() {
+async fn a_slow_home_says_its_first_message_at_the_first_asking() {
     let home = served(Scripted::default().then(ended(&says("Hello."))));
     let (bytes, file) = attached("cat.png", 900);
     let said = json!({ "body": "See this", "attachments": [file] });
     let MessageSendAnswer::Sent {
         thread, message, ..
-    } = sends(&home, "k1", &said).await;
+    } = says_slowly(&home, "k1", said).await;
     home.carry().await;
     let read = lines([
         (1, "person: See this"),
@@ -59,17 +63,23 @@ async fn the_first_message_of_a_home_is_said_and_answered_in_the_time_it_has() {
     assert_eq!(kept.unwrap().0, bytes);
 }
 
-/// A turn is told as much of its thread as it is at most, in the transaction
-/// that says what it answers. That one has its time for it as well.
+/// The same after much was said in the thread. The turn is then told what
+/// was said before, by a statement of so many steps that SQLite looks at the
+/// clock in it, later than a quarter second after the transaction began. A
+/// statement has its time from when it begins itself, so that one is not
+/// stopped.
 #[tokio::test]
-async fn a_message_is_said_in_the_time_it_has_after_all_that_a_turn_is_told() {
-    let answers = (0..=TOLD).map(|_| ended(&says("Hello.")));
-    let script = answers.fold(Scripted::default(), Scripted::then);
-    let home = served(script);
-    let long = "All of this is told again. ".repeat(100);
-    for nth in 0..=TOLD {
-        sends(&home, &format!("k{nth}"), &json!({ "body": long })).await;
+async fn a_slow_home_says_a_message_after_many_at_the_first_asking() {
+    let answers = (0..=BEFORE).map(|_| ended(&says("Hello.")));
+    let home = served(answers.fold(Scripted::default(), Scripted::then));
+    let long = "All of this is told again. ".repeat(20);
+    for nth in 0..BEFORE {
+        let said = json!({ "body": long });
+        let sent = home.send(&person(me()), &format!("k{nth}"), said).await;
+        sent.unwrap();
         home.carry().await;
     }
-    assert_eq!(home.runs.started().len(), TOLD + 1);
+    says_slowly(&home, "last", json!({ "body": "And now?" })).await;
+    home.carry().await;
+    assert_eq!(home.runs.started().len(), BEFORE + 1);
 }

@@ -59,10 +59,13 @@ struct Wires {
     /// Whose rows the views show.
     scope: Mutex<Option<String>>,
     since: Instant,
-    /// In microseconds after `since`, from when a statement that runs is
+    /// In microseconds after `since`, from when the statement that runs is
     /// stopped.
     deadline: AtomicU64,
-    /// The same, by when a transaction is at its end or comes to nothing.
+    /// How many microseconds a statement has from when it begins.
+    own: AtomicU64,
+    /// In microseconds after `since`, by when a transaction is at its end or
+    /// comes to nothing.
     last: AtomicU64,
     /// How many frames the journal had after the last commit.
     frames: AtomicU64,
@@ -183,6 +186,7 @@ impl Db {
             scope: Mutex::default(),
             since: Instant::now(),
             deadline: AtomicU64::new(NO_DEADLINE),
+            own: AtomicU64::new(NO_DEADLINE),
             last: AtomicU64::new(NO_DEADLINE),
             frames: AtomicU64::new(0),
         });
@@ -222,8 +226,20 @@ impl Db {
     ) -> T {
         *lock(&self.wires.mode) = mode;
         *lock(&self.wires.scope) = scope.map(str::to_owned);
+        self.begins();
         let _shutting = Shutting(&self.wires);
         work(&self.conn)
+    }
+
+    /// Gives the statement that begins its own time, which ends no later
+    /// than what is open has to be at its end.
+    fn begins(&self) {
+        let own = self.wires.own.load(Ordering::Relaxed);
+        if own != NO_DEADLINE {
+            let last = self.wires.last.load(Ordering::Relaxed);
+            let until = self.wires.micros().saturating_add(own).min(last);
+            self.wires.deadline.store(until, Ordering::Relaxed);
+        }
     }
 
     /// Prepares `sql` as it was never prepared, for a look at it.
@@ -236,20 +252,23 @@ impl Db {
         self.under(mode, None, |conn| Ok(look(&conn.prepare(sql)?)))
     }
 
-    /// Stops a statement that runs from `budget` on, and has what is open be
-    /// at its end by the longest time a transaction may take, or lets it run.
-    /// SQLite looks once in many steps of a statement, however often that is
-    /// run, and knows nothing of what was done beside its statements.
+    /// Gives each statement `budget` from when it begins, and has what is
+    /// open be at its end by the longest time a transaction may take, or
+    /// lets it run. A statement that still runs once its time is up is
+    /// stopped: SQLite looks once in many steps of a statement, however often
+    /// that is run, and knows nothing of what was done beside its statements.
     pub(crate) fn limit(&self, budget: Option<Duration>) {
+        let micros = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(NO_DEADLINE);
         let now = self.wires.micros();
-        let after = |time: Duration| {
-            let time = u64::try_from(time.as_micros()).unwrap_or(NO_DEADLINE);
-            now.saturating_add(time)
-        };
-        let deadline = budget.map_or(NO_DEADLINE, after);
-        let last = budget.map_or(NO_DEADLINE, |budget| after(budget.max(LONGEST)));
-        self.wires.deadline.store(deadline, Ordering::Relaxed);
+        let own = budget.map_or(NO_DEADLINE, micros);
+        let last = budget.map_or(NO_DEADLINE, |budget| {
+            now.saturating_add(micros(budget.max(LONGEST)))
+        });
+        self.wires.own.store(own, Ordering::Relaxed);
         self.wires.last.store(last, Ordering::Relaxed);
+        self.wires
+            .deadline
+            .store(now.saturating_add(own).min(last), Ordering::Relaxed);
     }
 
     /// Whether what is open is past the time by which it had to be at its

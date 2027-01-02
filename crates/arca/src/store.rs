@@ -34,8 +34,8 @@ use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
 use crate::witness::SecurityCap;
 
-/// How long a transaction has: a statement of it that still runs then is
-/// stopped.
+/// How long a statement of a transaction has from when it begins: one that
+/// still runs then is stopped.
 pub(crate) const BUDGET: Duration = Duration::from_millis(250);
 /// How long one has that says it needs longer (`Store::write_within`), and by
 /// when every one is at its end or comes to nothing. A renewal of the lease
@@ -453,12 +453,13 @@ impl Store {
     /// Runs `f` as one transaction of the writer. It commits when `f`
     /// answers `Ok`, even if nobody waits for it any more.
     ///
-    /// `f` has a quarter of a second. A statement of it that still runs
-    /// then is stopped, and `f` is undone and answers `Timeout`, whatever it
-    /// says itself. One that comes to its end later than that is what it
-    /// would have been in time, if it does within two seconds: undoing what
-    /// is done gains nothing. After those it begins no statement, and is
-    /// undone. The home's log says each that took longer than it had.
+    /// Each statement of `f` has a quarter of a second from when it begins.
+    /// One that still runs then is stopped, and `f` is undone and answers
+    /// `Timeout`, whatever it says itself. `f` has two seconds for all it
+    /// does: at its end within those it is what it says, however long its
+    /// statements took together, since undoing what is done gains nothing.
+    /// After them it begins no statement, and is undone. The home's log
+    /// says each that took longer than a quarter of a second.
     ///
     /// Between two statements nothing can stop it, and the writer does
     /// nothing else until it returns. So `f` works on its rows and waits

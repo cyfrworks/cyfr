@@ -806,9 +806,9 @@ pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<bool, Refusal> {
 }
 
 /// What `f` does in a transaction of the writer, which does it again where that
-/// ran past its time: it was undone, and a machine that stood still for a moment
-/// is no reason why a run cannot be. Whoever asked for the run is told that once,
-/// and the same by the same key for good.
+/// was refused for its time: it was undone, and a machine that stood still for
+/// a moment is no reason why a run cannot be. Whoever asked for the run is told
+/// that once, and the same by the same key for good.
 pub(crate) async fn insists<T: Send + 'static>(
     store: &Store,
     f: impl Fn(&WriteTx<'_>) -> Result<T, Refusal> + Send + Sync + 'static,
