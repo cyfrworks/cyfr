@@ -158,8 +158,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.models(str("id"))
 	case "reply":
 		return d.reply(brainwire.ReadReply(members))
-	case "forget":
-		return d.forget(str("id"), str("session"))
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }

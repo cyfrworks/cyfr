@@ -56,10 +56,6 @@ exactly its members.
   load's replay reaches the wire.
 - A resume of a session the folder does not hold is `gone`, and a fresh
   start runs in the same driver.
-- `forget` is the program's own removal, proved by a new server's word that
-  it has no such session: that one is gone, another, the index every
-  session shares and the sign-in stay, and so do its logs, which agy
-  keeps and CYFR never touches; the running session is not forgotten.
 - Every command line the vectors refuse (their `refuse` lines from the
   holder) ends the driver, its one line its `ending`, `broken`; a start
   naming an access the driver does not list, fresh or resuming, ends it
@@ -106,9 +102,6 @@ FILES = {
 SYSTEM = "You are a crew member of this athanor."
 WORK = "trn_brain_1"
 CLI = ".gemini/antigravity-cli"
-# The program's index of every session, by the names fake-acp.mjs keeps it
-# under, as Antigravity does.
-SHARED = (f"{CLI}/*_summaries.db", f"{CLI}/*_summaries_proto.pb")
 SIGNIN = ".gemini/oauth_creds.json"
 PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
 LEVELS = ["low", "medium", "high", "xhigh"]
@@ -184,15 +177,6 @@ def home_has(c, path):
     word = probe_run(c, "folder", f'for f in "$HOME"/{path}; do test -e "$f" && echo present && exit; done; echo absent').strip()
     expect(word in ("present", "absent"), f"the probe of {path} answers", word)
     return word == "present"
-
-
-def database(session):
-    """The session's database, by a pattern that leaves out the program's own word for its folder."""
-    return f"{CLI}/*/{session}.db"
-
-
-def logs(session):
-    return f"{CLI}/brain/{session}"
 
 
 def ending_event(why):
@@ -402,23 +386,9 @@ def main():
         d.send({"t": "start", "gen": 7, "session": str(uuid.uuid4()), "config": {}})
         d.expect("gone", "a resume of a session the folder does not hold is gone")
         d.send({"t": "start", "gen": 8, "config": {}, "tools": [FILES]})
-        third = d.expect("started", "a fresh start runs after gone")["session"]
+        d.expect("started", "a fresh start runs after gone")
         fresh_turn(d, "trn_brain_4", "stp_post_9", "say hello")
 
-        # ————— forget —————
-        kept = (database(second), logs(first), logs(second)) + SHARED + (SIGNIN,)
-        expect(all(home_has(c, f) for f in (database(first),) + kept),
-               "both sessions, their logs, the shared index and the sign-in are in the folder (a positive control)")
-        for obx in ("obx_1", "obx_again"):
-            d.send({"t": "forget", "id": obx, "session": first})
-            expect(d.expect("forgot", "forget is answered, and again of one already absent") == {"t": "forgot", "id": obx, "session": first},
-                   "by its id and the session")
-        expect(not home_has(c, database(first)), "the forgotten session is gone")
-        expect(all(home_has(c, f) for f in kept),
-               "another session, the index every session shares and the sign-in stay, and the logs agy keeps")
-        d.send({"t": "forget", "id": "obx_2", "session": third})
-        expect(d.expect("refused", "the running session is not forgotten")["id"] == "obx_2", "by its id")
-        expect(home_has(c, database(third)), "the running session stays")
         seen += d.lines
         d.close()
 

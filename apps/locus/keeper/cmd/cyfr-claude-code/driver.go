@@ -35,8 +35,8 @@ const (
 )
 
 // answerWait bounds Claude Code's answer to a start, CYFR's tools reaching
-// it included, and to a listing or a removal: a session opens within a
-// second (measured), and a program's first start may fetch what it needs.
+// it included: a session opens within a second (measured), and a program's first
+// start may fetch what it needs.
 // askedWait bounds the end of a turn stopped for a question. Vars, so a test
 // can shorten them.
 var (
@@ -63,8 +63,8 @@ type driver struct {
 
 	inbox chan func() error
 	sock  *toolsock.Server
-	// aside is the bridge of a listing or a removal, and closed
-	// says the driver takes no more of one's answer.
+	// aside is the bridge of a listing, and closed says the driver takes no
+	// more of its answer.
 	aside  *aside
 	closed chan struct{}
 
@@ -170,8 +170,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.models(str("id"))
 	case "reply":
 		return d.reply(brainwire.ReadReply(members))
-	case "forget":
-		return d.forget(str("id"), str("session"))
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
@@ -321,26 +319,6 @@ func (d *driver) emitModels(id string, listing []listedModel) error {
 		models = brainwire.AppendModel(models, m.Value, m.DisplayName, m.Efforts)
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices))
-}
-
-// forget asks for the SDK's own removal of the session, and says it is
-// forgotten once the bridge has found the session nowhere. What the removal
-// leaves, plans and the session's environment folder, is the declaration's
-// (`leaves`).
-func (d *driver) forget(id, session string) error {
-	if d.h != nil && (session == d.session || d.starting != nil && session == d.starting.session) {
-		return d.c.Refuse(id, "The session runs, so it is not removed.")
-	}
-	return d.ask(map[string]any{"op": "forget", "session": session}, answerWait, func(r *reply, err error) error {
-		// Its bridge fails only before the removal is asked for.
-		if errors.Is(err, brainwire.ErrNotStarted) || err == nil && r.T == "failed" {
-			return d.c.Refuse(id, "Claude Code could not be asked, so the session was not removed.")
-		}
-		if err != nil || r.T != "forgot" {
-			return d.c.RefuseAs(id, brainwire.Uncertain, "Claude Code did not confirm that the session was removed.")
-		}
-		return d.c.Emit(brainwire.NewEvent("forgot").Set("id", id).Set("session", session))
-	})
 }
 
 // ---------------------------------------------------------------------------

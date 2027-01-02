@@ -1010,14 +1010,9 @@ func TestATurnsErrorIsTypedByWhatItsResultSays(t *testing.T) {
 			if fmt.Sprint(errs) != fmt.Sprintf("[%s: %s]", want[0], want[1]) {
 				t.Fatalf("one error, %s: %v", want[0], errs)
 			}
-			// No error ends the session, nor has it removed.
+			// No error ends the session.
 			postText(s, "stp_again", "hello")
 			s.until("idle")
-			for _, job := range s.jobs() {
-				if job["op"] == "forget" {
-					t.Fatalf("a session is never dropped for an error: %v", job)
-				}
-			}
 		})
 	}
 }
@@ -1361,17 +1356,10 @@ func TestModelsAreListedWithOrWithoutAStart(t *testing.T) {
 	}
 }
 
-// A listing or a removal whose bridge asks the person, says nothing
-// in time, ends or is killed has no answer, and is refused: a removal as
-// uncertain once it may have been asked for, and plainly when it was not.
-func TestAJobThatIsNotAnsweredIsRefused(t *testing.T) {
-	was := answerWait
-	answerWait = 300 * time.Millisecond
-	t.Cleanup(func() { answerWait = was })
-	for reply, uncertain := range map[string]any{
-		`{"t":"asked"}`: "uncertain", "silence": "uncertain", "end": "uncertain", "killed": "uncertain", `{"t":"left"}`: "uncertain",
-		`{"t":"failed","words":"PROGRAM-WORDS"}`: nil,
-	} {
+// A listing whose bridge asks the person, ends, is killed or fails has no
+// answer, and is refused.
+func TestAListingThatIsNotAnsweredIsRefused(t *testing.T) {
+	for _, reply := range []string{`{"t":"asked"}`, "silence", "end", "killed", `{"t":"failed","words":"PROGRAM-WORDS"}`} {
 		t.Run(reply, func(t *testing.T) {
 			t.Setenv("FAKE_REPLY", reply)
 			s := startDriver(t)
@@ -1380,47 +1368,10 @@ func TestAJobThatIsNotAnsweredIsRefused(t *testing.T) {
 			if e := s.expect("refused"); e["id"] != "j" || e["why"] != nil {
 				t.Fatalf("a listing is refused plainly: %v", e)
 			}
-			s.send(map[string]any{"t": "forget", "id": "f", "session": "0b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30"})
-			if e := s.expect("refused"); e["id"] != "f" || e["why"] != uncertain {
-				t.Fatalf("a removal is refused %v: %v", uncertain, e)
-			}
 			if status := s.end(); status != 0 {
 				t.Fatalf("the driver goes on until its input ends: %d", status)
 			}
 		})
-	}
-}
-
-// A session is forgotten by a bridge of its own, beside the one that runs,
-// whose own session is not; the driver closed meanwhile ends that bridge and
-// answers nothing.
-func TestASessionIsForgottenBesideTheOneThatRuns(t *testing.T) {
-	s := startDriver(t)
-	running, other := startFresh(s, map[string]any{}), "0b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30"
-	s.send(map[string]any{"t": "forget", "id": "f1", "session": running})
-	if e := s.expect("refused"); e["why"] != nil {
-		t.Fatalf("the running session is refused plainly, to be asked again: %v", e)
-	}
-	s.send(map[string]any{"t": "forget", "id": "f2", "session": other})
-	if e := s.expect("forgot"); e["id"] != "f2" || e["session"] != other {
-		t.Fatalf("the other is forgotten: %v", e)
-	}
-	if jobs := s.jobs(); jobs[len(jobs)-1]["op"] != "forget" || jobs[len(jobs)-1]["session"] != other {
-		t.Fatalf("the removal is of that session: %v", jobs)
-	}
-	postText(s, "stp_post", "hello")
-	s.until("idle")
-	s.end()
-
-	t.Setenv("FAKE_REPLY", "silence")
-	closed := startDriver(t)
-	closed.expect("hello")
-	closed.send(map[string]any{"t": "forget", "id": "stp_unanswered", "session": other})
-	for len(closed.jobs()) == 0 {
-		time.Sleep(5 * time.Millisecond) // sleep-ok: the condition is the stand-in's own record of the job
-	}
-	if status := closed.end(); status != 0 || strings.Contains(closed.output(), "stp_unanswered") {
-		t.Fatalf("a closed driver answers nothing: %d %s", status, closed.output())
 	}
 }
 
@@ -1440,7 +1391,7 @@ func TestTheBridgeIsGivenThePersonsOwnClaudeCodeAlone(t *testing.T) {
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	s := startDriverWith(t, home, []string{"claude"})
 	s.expect("hello")
-	for _, command := range []map[string]any{{"t": "models", "id": "j"}, {"t": "forget", "id": "j", "session": "x"}, {"t": "start", "gen": 0, "config": map[string]any{}}} {
+	for _, command := range []map[string]any{{"t": "models", "id": "j"}, {"t": "start", "gen": 0, "config": map[string]any{}}} {
 		s.send(command)
 		s.next()
 	}
@@ -1452,7 +1403,7 @@ func TestTheBridgeIsGivenThePersonsOwnClaudeCodeAlone(t *testing.T) {
 	more := startDriverWith(t, home, []string{"claude", "--dangerously-skip-permissions"})
 	more.expect("hello")
 	more.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
-	if status := more.exit(); status != 1 || more.why() != "unrunnable" || len(more.jobs()) != 3 {
+	if status := more.exit(); status != 1 || more.why() != "unrunnable" || len(more.jobs()) != 2 {
 		t.Fatalf("a command of more than its path runs nothing: %d %s", status, more.output())
 	}
 }

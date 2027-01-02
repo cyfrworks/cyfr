@@ -54,9 +54,6 @@ exactly its members.
 - A new process, started resuming the session, holds it: the session's
   history, the start's tools and instructions, and `held` naming none.
 - A resume of a session no page of the store's listing has is `gone`, and a fresh start runs in the same driver.
-- `forget` has the program delete that session from its store, proved by
-  its listing, and leaves another session and the sign-in
-  the store holds; the running session is not forgotten.
 - A start naming an access the driver does not list ends the driver, its one
   line its `ending`, `unfit`.
 - Nothing of the program's standard error, its folder or its sign-in
@@ -365,24 +362,9 @@ def main():
         d = Driver(c, "brain-three")
         d.expect("hello", "another process says hello")
         d.send({"t": "start", "gen": 8, "config": {}, "tools": [FILES]})
-        third = d.expect("started", "a fresh start runs")["session"]
+        d.expect("started", "a fresh start runs")
         fresh_turn(d, "trn_brain_4", "stp_post_9", "say hello")
 
-        # ————— forget —————
-        before = store(c)
-        expect({first, second, third} <= set(before["sessions"]),
-               "every session is in the program's store (a positive control)", list(before["sessions"]))
-        d.send({"t": "forget", "id": "obx_1", "session": first})
-        expect(d.expect("forgot", "forget is answered") == {"t": "forgot", "id": "obx_1", "session": first},
-               "by its id and the session")
-        after = store(c)
-        expect(first not in after["sessions"] and {second, third} <= set(after["sessions"])
-               and after["signin"] == before["signin"],
-               "the program deleted the forgotten session, and another session and the sign-in stay",
-               list(after["sessions"]))
-        d.send({"t": "forget", "id": "obx_2", "session": third})
-        expect(d.expect("refused", "the running session is not forgotten")["id"] == "obx_2", "by its id")
-        expect(third in store(c)["sessions"], "the running session stays")
         seen += d.lines
         d.close()
 

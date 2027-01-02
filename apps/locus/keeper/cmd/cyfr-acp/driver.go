@@ -325,8 +325,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.c.Accept(str("id"))
 	case "models":
 		return d.models(str("id"))
-	case "forget":
-		return d.forget(str("id"), str("session"))
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
@@ -677,10 +675,36 @@ func (d *driver) startStep(s *starting, m rpc) error {
 	return nil
 }
 
+// word is what the program's refusal to go on with a session says of it.
+type word int
+
+const (
+	// unsaid is a refusal that says nothing of it by its types: the program's
+	// whole listing does.
+	unsaid word = iota
+	lacksIt
+	somethingElse
+)
+
+// says reads what a refusal to go on with `session` says of it: that the program lacks it, by ACP's typed word naming
+// this very one; something else, by that word of another or the program's own
+// typed one (profile.saysElse), after which no listing says it is gone; or
+// nothing.
+func (p *profile) says(e *rpcError, session string) word {
+	missing, named := e.notFound()
+	switch {
+	case missing && named == session:
+		return lacksIt
+	case missing && named != "", p.saysElse != nil && p.saysElse(e):
+		return somethingElse
+	}
+	return unsaid
+}
+
 // notGiven is a session the program did not give. Of one to go on with, its
 // typed word that it lacks it is `gone`, and of anything else is uncertain;
 // a resume it refused with neither is tried as a load, and after that its
-// whole listing is read (session.go's says).
+// whole listing is read (says).
 func (d *driver) notGiven(s *starting, e *rpcError) error {
 	said := d.p.says(e, s.session)
 	switch {
@@ -696,7 +720,7 @@ func (d *driver) notGiven(s *starting, e *rpcError) error {
 		return d.askSession(s, stageLoad)
 	case offered(d.caps.Session.List):
 		s.cursors = map[string]bool{}
-		return d.ask(s, stageList, "session/list", listParams("", ""))
+		return d.ask(s, stageList, "session/list", listParams(""))
 	}
 	return d.uncertain()
 }
@@ -716,7 +740,7 @@ func (d *driver) lookedFor(s *starting, m rpc) error {
 		return d.gone()
 	}
 	s.cursors[next] = true
-	return d.ask(s, stageList, "session/list", listParams("", next))
+	return d.ask(s, stageList, "session/list", listParams(next))
 }
 
 func (d *driver) gone() error {

@@ -649,7 +649,7 @@ pub(crate) fn not_taken(how: &BrainNo) -> Refusal {
             signed_out: true, ..
         } => SIGNED_OUT,
         BrainNo::Uncertain => PERHAPS_TOLD,
-        BrainNo::NotDone { .. } | BrainNo::Unsupported | BrainNo::Skipped => BRAIN_FAILED,
+        BrainNo::NotDone { .. } | BrainNo::Unsupported => BRAIN_FAILED,
     }
 }
 

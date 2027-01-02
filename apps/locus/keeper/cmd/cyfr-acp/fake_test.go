@@ -128,9 +128,9 @@ import (
 // FAKE_HOLD keeps running after its input ends, until a TERM, and
 // FAKE_DEAF_CANCEL answers no cancel. FAKE_LISTING changes its listing of
 // its sessions: `error` refuses it, `endless` never ends, `torn` answers no
-// list; FAKE_LISTS is a session it lists beside those it has. FAKE_CLEAN changes its removal: `skip` leaves the session and
-// ends well, `fail` leaves it and ends with 1, `hang` never ends. Each
-// session's request, cancel and TERM is logged in `$HOME/fake-acp.log`.
+// list; FAKE_LISTS is a session it lists beside those it has. FAKE_CLEAN
+// set to `skip` has its removal leave the session and end well. Each session's
+// request, cancel and TERM is logged in `$HOME/fake-acp.log`.
 //
 // FAKE_GROK makes it Grok Build instead (grok_test.go's fakeGrok).
 //
@@ -150,8 +150,7 @@ import (
 //	direct    calls CYFR's `files` as `<server>_files`, as it lists them to
 //	          a person who denies `execute`
 //
-// FAKE_DELETE refuses a delete (`refuse`), answers one {} and keeps the
-// session (`keeps`), or never answers one (`silent`).
+// FAKE_DELETE set to `keeps` answers a delete {} and keeps the session.
 // FAKE_SILENT_SELECT never answers a model's selection.
 const fakeEnv = "CYFR_FAKE_ACP"
 
@@ -1161,17 +1160,11 @@ func fakeACP() int {
 				answer(m.ID, map[string]any{"configOptions": options()})
 			case m.Method == "session/delete" && oc:
 				id := str("sessionId")
-				switch {
-				case os.Getenv("FAKE_DELETE") == "refuse":
-					failWith(m.ID, -32603, "HARNESS-WORDS Internal error: the store is locked")
-				case os.Getenv("FAKE_DELETE") == "silent":
-				case os.Getenv("FAKE_DELETE") == "keeps":
-					answer(m.ID, map[string]any{})
-				default:
+				if os.Getenv("FAKE_DELETE") != "keeps" {
 					fakeKeep(home, slices.DeleteFunc(fakeSessions(home), func(s [2]string) bool { return s[0] == id }))
 					logLine("delete " + id)
-					answer(m.ID, map[string]any{})
 				}
+				answer(m.ID, map[string]any{})
 			case m.Method == "session/prompt":
 				words := ""
 				prompt, _ := m.Params["prompt"].([]any)
@@ -1328,15 +1321,9 @@ func fakeClean(home string, args []string) int {
 			return 1
 		}
 	}
-	switch os.Getenv("FAKE_CLEAN") {
-	case "skip":
+	if os.Getenv("FAKE_CLEAN") == "skip" {
 		fmt.Println("Skipped 1 open in another process.")
 		return 0
-	case "fail":
-		return 1
-	case "hang":
-		_ = os.WriteFile(filepath.Join(home, "cleaning"), []byte(strconv.Itoa(os.Getpid())), 0o600)
-		time.Sleep(time.Hour) // sleep-ok: a removal that does not end, until its process is killed
 	}
 	if !yes {
 		fmt.Fprintln(os.Stderr, "Error: pass --yes")

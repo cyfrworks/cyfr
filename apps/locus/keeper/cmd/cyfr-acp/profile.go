@@ -49,13 +49,13 @@ type profile struct {
 	binds [3]int
 	// removal are the words of the program's documented command that removes
 	// the session named after them, nil for one that does by ACP's
-	// session/delete, where it advertises it. forgets is the first version
-	// that has it.
-	removal []string
-	forgets [3]int
+	// session/delete, where it advertises it. hasRemoval is the first
+	// version that has it.
+	removal    []string
+	hasRemoval [3]int
 	// saysElse, where it is set, says a refusal to go on with a session is
 	// the program's typed word of something else than that it lacks it
-	// (session.go's says).
+	// (driver.go's says).
 	saysElse func(*rpcError) bool
 	// mcpCall is the server and tool a tool call names when it is a call of
 	// an MCP server's, by the tool's name and its input.
@@ -148,9 +148,9 @@ var antigravity = &profile{
 	// name it renames CYFR's and tells no client the name it
 	// gave (1.5.26, 1.6.1). A call is CYFR's by exactly the name this process gave
 	// (mcpCall).
-	binds:   [3]int{1, 5, 26},
-	removal: agyRemoval,
-	forgets: [3]int{1, 5, 19},
+	binds:      [3]int{1, 5, 26},
+	removal:    agyRemoval,
+	hasRemoval: [3]int{1, 5, 19},
 	mcpCall: func(_ *driver, name string, input json.RawMessage) (string, string, bool) {
 		var call struct {
 			Server string `json:"ServerName"`
@@ -343,9 +343,9 @@ var grok = &profile{
 	// Beside a server of its name in the person's own settings the client's is
 	// the one called; beside one in the folder's neither starts, and a start
 	// whose tools were not listed ends (2.0.25).
-	binds:   [3]int{2, 0, 25},
-	removal: []string{"sessions", "delete"},
-	forgets: [3]int{2, 0, 25},
+	binds:      [3]int{2, 0, 25},
+	removal:    []string{"sessions", "delete"},
+	hasRemoval: [3]int{2, 0, 25},
 	// Seen in 2.0.25: a session it lacks is FS_NOT_FOUND, which names none, and
 	// one another of its processes holds is held_by_other_process, which its
 	// listing leaves out.

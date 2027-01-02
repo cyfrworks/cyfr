@@ -81,11 +81,9 @@ const (
 	Unchanged = "unchanged"
 	// What a `refused` that is no plain refusal says (the vector's
 	// `refusals`): the program has no documented way to do it at the version
-	// installed; it may have been done, so nobody asks it again; and its own
-	// documented removal passed over the session, as it will again.
+	// installed, and it may have been done, so nobody asks it again.
 	Unsupported = "unsupported"
 	Uncertain   = "uncertain"
-	Skipped     = "skipped"
 	// uuidPrefix starts what a post's uuid is derived from.
 	uuidPrefix = "cyfr-brain-post\x00"
 	// MaxToolsBytes bounds a start's tools as the line writes them
@@ -171,7 +169,7 @@ var programs = []string{Missing, Blocked, Outdated, Available, Unknown}
 var changes = []string{Installed, Changed, Unchanged, Unknown}
 var offers = []string{"install", "update"}
 var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "usage_limited", "overloaded", "timed_out", "provider_error", "unknown_model"}
-var refusals = []string{Unsupported, Uncertain, Skipped}
+var refusals = []string{Unsupported, Uncertain}
 
 // Providers are whose key a program may ask with, Methods what it may ask
 // with one, and unsents why a request came to nothing (the vector's).
@@ -238,7 +236,6 @@ var Commands = map[string]Spec{
 	"answer": {[]string{"t", "id", "ask", "content", "is_error"}, nil,
 		map[string]fieldType{"id": tID, "ask": tID, "content": tString, "is_error": tBoolean}},
 	"models": {[]string{"t", "id"}, []string{"keys"}, map[string]fieldType{"id": tID, "keys": tKeys}},
-	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"status": {[]string{"t", "id"}, []string{"keys"}, map[string]fieldType{"id": tID, "keys": tKeys}},
 	"reply": {[]string{"t", "id", "question", "outcome"}, []string{"choice"},
@@ -285,7 +282,6 @@ var Events = map[string]Spec{
 		map[string]fieldType{"id": tID, "models": tModels, "access": tChoices, "default": tID}},
 	"status": {[]string{"t", "id", "program", "offers"}, []string{"version", "account", "plan", "connections"},
 		map[string]fieldType{"id": tID, "program": tProgram, "offers": tOffers, "version": tID, "account": tAccount, "plan": tPlan, "connections": tIDs}},
-	"forgot": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"updated": {[]string{"t", "id", "change"}, []string{"before", "after"},
 		map[string]fieldType{"id": tID, "change": tChange, "before": tID, "after": tID}},
 	"woke":       {[]string{"t"}, nil, map[string]fieldType{}},

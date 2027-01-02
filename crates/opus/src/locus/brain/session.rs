@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::command::{Command, Forget, Query};
+use super::command::{Command, Query};
 use super::event::{Ending, Event, Hello, Idle, Native, Phase, Refusal, Refused, Started, Stop};
 use super::question::Question;
 use super::value::Id;
@@ -361,11 +361,7 @@ impl Session {
         let given = match (&self.program, command) {
             (
                 _,
-                Command::Models(_)
-                | Command::Forget(_)
-                | Command::Update(_)
-                | Command::Status(_)
-                | Command::Relay(_),
+                Command::Models(_) | Command::Update(_) | Command::Status(_) | Command::Relay(_),
             ) => return Err(NotWritten::Elsewhere),
             (Program::Down, Command::Start(start)) => {
                 let resumes = start.session.clone();
@@ -418,7 +414,6 @@ impl Session {
             }
             Command::Start(_)
             | Command::Models(_)
-            | Command::Forget(_)
             | Command::Update(_)
             | Command::Status(_)
             | Command::Relay(_) => Err(NotWritten::Elsewhere),
@@ -531,7 +526,6 @@ impl Session {
             | Event::Hello(_)
             | Event::Models(_)
             | Event::Status(_)
-            | Event::Forgot(_)
             | Event::Updated { .. }
             // Whoever passes those on takes them before the session reads.
             | Event::Relay(_) => false,
@@ -742,8 +736,8 @@ pub(crate) enum Told {
     Answer(Event),
 }
 
-/// A process of a driver for one command: a listing, a status, an update or
-/// the removal of a session. It starts no session, and no work writes it.
+/// A process of a driver for one command: a listing, a status or an update.
+/// It starts no session, and no work writes it.
 pub(crate) struct Exchange {
     command: Command,
     line: String,
@@ -754,7 +748,7 @@ pub(crate) struct Exchange {
 impl Exchange {
     pub(crate) fn of(command: Command) -> Result<Self, NotWritten> {
         match command {
-            Command::Models(_) | Command::Forget(_) | Command::Update(_) | Command::Status(_) => {}
+            Command::Models(_) | Command::Update(_) | Command::Status(_) => {}
             Command::Start(_)
             | Command::Work(_)
             | Command::Post(_)
@@ -772,7 +766,7 @@ impl Exchange {
 
     /// Takes one line of the driver's. Once it answered or ended, nothing
     /// more is acted on. An end with no answer after the command was written
-    /// says nothing of what was done: an update or a removal may have been.
+    /// says nothing of what was done: an update may have been.
     pub(crate) fn read(&mut self, line: &[u8]) -> Result<Option<Told>, End> {
         if self.over {
             return Ok(None);
@@ -802,16 +796,12 @@ fn answers(event: &Event, command: &Command) -> bool {
         (
             Command::Models(Query { id, .. })
             | Command::Status(Query { id, .. })
-            | Command::Update(id)
-            | Command::Forget(Forget { id, .. }),
+            | Command::Update(id),
             Event::Refused(refused),
         ) => refused.id == *id,
         (Command::Models(of), Event::Models(listing)) => listing.id == of.id,
         (Command::Status(of), Event::Status(status)) => status.id == of.id,
         (Command::Update(id), Event::Updated { id: of, .. }) => of == id,
-        (Command::Forget(forget), Event::Forgot(forgot)) => {
-            forgot.id == forget.id && forgot.session == forget.session
-        }
         _ => false,
     }
 }
@@ -1320,7 +1310,7 @@ mod tests {
             json!({"t": "text", "gen": 2, "work": "trn", "message": "m", "delta": "x"}),
             json!({"t": "text", "gen": 3, "work": "other", "message": "m", "delta": "x"}),
             json!({"t": "models", "id": "m", "models": [], "access": []}),
-            json!({"t": "forgot", "id": "f", "session": "s"}),
+            json!({"t": "updated", "id": "u", "change": "installed", "after": "1.2.3"}),
         ] {
             assert_eq!(Held::at_work().breaks(line), End::OutOfTurn);
         }
@@ -1447,12 +1437,6 @@ mod tests {
             assert!(matches!(line, Ok(Some(Told::Write(_)))), "{line:?}");
             exchange
         };
-        let forget = || {
-            Command::Forget(Forget {
-                id: id("c"),
-                session: id("s"),
-            })
-        };
         let refused = json!({"t": "refused", "id": "c", "reason": "No."});
         for (command, answer) in [
             (
@@ -1467,7 +1451,6 @@ mod tests {
                 Command::Update(id("c")),
                 json!({"t": "updated", "id": "c", "change": "installed", "after": "1.2.3"}),
             ),
-            (forget(), json!({"t": "forgot", "id": "c", "session": "s"})),
         ] {
             for answer in [&answer, &refused] {
                 let mut exchange = asked(command.clone());
@@ -1480,12 +1463,7 @@ mod tests {
             }
             let mut other = answer.clone();
             other["id"] = json!("other");
-            for line in [
-                other,
-                json!({"t": "accepted", "id": "c"}),
-                json!({"t": "forgot", "id": "c", "session": "another"}),
-                hello.clone(),
-            ] {
+            for line in [other, json!({"t": "accepted", "id": "c"}), hello.clone()] {
                 let told = asked(command.clone()).read(line.to_string().as_bytes());
                 assert_eq!(told, Err(End::OutOfTurn), "{line}");
             }
@@ -1493,7 +1471,7 @@ mod tests {
             let told = asked(command).read(ending.as_bytes());
             assert_eq!(told, Err(End::Said(Ending::Unrunnable)));
         }
-        let mut old = Exchange::of(forget()).unwrap();
+        let mut old = Exchange::of(Command::Update(id("c"))).unwrap();
         let hello = json!({"t": "hello", "v": 1, "driver": "d", "boot": "b"}).to_string();
         assert_eq!(old.read(hello.as_bytes()), Err(End::OldDriver));
         assert_eq!(old.read(hello.as_bytes()), Ok(None));

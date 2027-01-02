@@ -219,8 +219,6 @@ pub enum BrainNo {
     Unsupported,
     /// It may have been done. Nobody asks again by itself.
     Uncertain,
-    /// The program's own removal passed over the session, as it will again.
-    Skipped,
 }
 
 /// What a brain says, in the order it says it.
@@ -625,7 +623,6 @@ impl From<&event::Refused> for BrainRefused {
             },
             event::Refusal::Unsupported => BrainNo::Unsupported,
             event::Refusal::Uncertain => BrainNo::Uncertain,
-            event::Refusal::Skipped => BrainNo::Skipped,
         };
         Self {
             how,

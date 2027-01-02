@@ -37,9 +37,6 @@ exactly its members.
 - A resume holds the session under its own instructions, and `held` names the
   post its history holds. One the folder does not hold is `gone`; one whose
   folder is not there or cannot be listed is `uncertain`, and never gone.
-- `forget` removes that session and its subagents' folder, and leaves
-  another's, the plans and the sign-in; one it cannot confirm is refused
-  `uncertain`.
 - Another athanor, another person or the same one in another CYFR, runs in a
   folder and under a sign-in of its own: the first's session is not there,
   and without a sign-in of its own its turn is refused.
@@ -201,11 +198,6 @@ def folder(c, script, *args, owner=OWNER, home=HOME):
 def plant(c, path, text, **whose):
     """Writes `text` to `path` in the folder, as the person would in the program's own terminal."""
     folder(c, 'mkdir -p "$(dirname "$2")" && printf %s "$1" > "$2"', text, path, **whose)
-
-
-def of_session(c, session):
-    """Every path of the folder whose name begins with the session's."""
-    return folder(c, 'find .claude/projects -name "$1*"', session).split()
 
 
 # The person's own servers, in the folder's `.claude.json` as Claude Code
@@ -432,21 +424,7 @@ def main():
             unlisted = Driver(c, f"brain-unlisted-{how.split()[0]}")
             unlisted.send({"t": "start", "gen": 5, "session": session, "config": {}})
             unlisted.ended("uncertain", f"a session whose folder {how} is uncertain, never gone")
-            refused = d.ask("forget", session=session)
-            expect(refused.get("why") == "uncertain", "nor is its removal confirmed", refused)
             folder(c, show)
-
-        # ————— forget —————
-        plant(c, ".claude/plans/a-plan.md", "a plan")
-        expect(len(of_session(c, session)) == 2 and len(of_session(c, other)) == 2,
-               "both sessions' transcripts and folders are there (a positive control)")
-        for what in ("the session is forgotten", "one already absent is forgotten too"):
-            answer = d.ask("forget", session=session)
-            expect(answer == {"t": "forgot", "id": "forget_1", "session": session}, what, answer)
-        expect(of_session(c, session) == [] and len(of_session(c, other)) == 2, "that session is gone, and another's stays")
-        folder(c, 'test -s "$1" && test -e .claude/plans/a-plan.md', SIGN_IN)
-        running = d.ask("forget", session=other)
-        expect(running["t"] == "refused" and "why" not in running, "the running session is not forgotten", running)
 
         # ————— another athanor: its own folder and sign-in —————
         theirs = Driver(c, "brain-other", owner=OTHER, home=OTHER_HOME)

@@ -213,8 +213,7 @@ type rpc struct {
 
 // invalidRequest is the code Codex refuses a request with before it acts
 // on it (0.167.0 to 0.179.0: a steer of no active turn, a thread it does
-// not hold, a removal of one another process has open). Any other code is
-// a failure of its own, which may have come part way.
+// not hold). Any other code is a failure of its own, which may have come part way.
 const invalidRequest = -32600
 
 // item is a thread item, as far as the driver reads one: an own tool's as

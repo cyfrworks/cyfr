@@ -16,8 +16,8 @@ import (
 )
 
 // client asks one app-server one request at a time, away from the driver's
-// loop: a start until its thread is open, and a listing, a removal or a
-// status for as long as each takes. Its errors are the driver's own
+// loop: a start until its thread is open, and a listing or a status for as
+// long as each takes. Its errors are the driver's own
 // sentences, never Codex's or the system's words, since a refusal carries
 // them to the wire.
 type client struct {
@@ -250,15 +250,12 @@ type aside struct{ stop, ended chan struct{} }
 
 // once runs `work` with an app-server of its own, closed before what it
 // answers is written; `failed` answers one that did not start. All of it ends
-// at `bound`, where that is set, and each answer at its own.
+// at `bound`.
 func (d *driver) once(bound time.Duration, failed func(error) error, work func(c *client) func() error) error {
 	d.apart(func(stop <-chan struct{}) (func() error, *client) {
-		if bound > 0 {
-			within, done := brainwire.Within(bound, stop)
-			defer done()
-			stop = within
-		}
-		c, err := openClient(d.spawn, stop)
+		within, done := brainwire.Within(bound, stop)
+		defer done()
+		c, err := openClient(d.spawn, within)
 		if err != nil {
 			return func() error { return failed(err) }, nil
 		}

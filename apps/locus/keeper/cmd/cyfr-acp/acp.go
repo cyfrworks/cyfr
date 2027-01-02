@@ -155,12 +155,6 @@ func offered(capability json.RawMessage) bool {
 	return len(capability) > 0 && string(capability) != "null"
 }
 
-// disposable says the program deletes a session and lists those it has, so
-// that a session of the driver's own can be made and shown gone.
-func (c agentCapabilities) disposable() bool {
-	return offered(c.Session.Delete) && offered(c.Session.List)
-}
-
 // qualify is why the program's initialize answer does not qualify it, with
 // what the person reads of it, or "": protocol 1, and a way to go on with a
 // session. The words are the driver's, for its standard error; only the

@@ -85,10 +85,9 @@ import (
 // refused while FAKE_INJECT_FAIL is set or a turn runs. A steer is refused
 // as Codex refuses one it did not take (-32600) while FAKE_STEER_REFUSE is
 // set, and with an error of another code (-32603) while FAKE_STEER_UNKNOWN
-// is; so is a turn's start, by FAKE_TURN_REFUSE and FAKE_TURN_UNKNOWN, and
-// a removal, by FAKE_DELETE_REFUSE and FAKE_DELETE_FAIL, while
-// FAKE_DELETE_DIES ends the process in one. `skills/extraRoots/set` keeps
-// its roots for the process, and is refused while FAKE_ROOTS_REFUSE is set.
+// is; so is a turn's start, by FAKE_TURN_REFUSE and FAKE_TURN_UNKNOWN.
+// `skills/extraRoots/set` keeps its roots for the process, and is refused
+// while FAKE_ROOTS_REFUSE is set.
 //
 // It never answers the method FAKE_SILENT_ON names, and waits FAKE_SLOW
 // before it reads each line. Once it has answered config/read it
@@ -781,15 +780,6 @@ func fakeCodex() int {
 					continue
 				}
 				ok(map[string]any{"data": threads[page : page+1], "nextCursor": fmt.Sprint(page + 1)})
-			case m.Method == "thread/read":
-				path := cmp.Or(rolloutOf(str("threadId")), find("archived_sessions", str("threadId")))
-				meta, _ := threadOf(path)
-				if path == "" || meta == nil {
-					fail(-32600, "thread not loaded: "+str("threadId"))
-					continue
-				}
-				ok(map[string]any{"thread": map[string]any{"id": meta["id"], "source": "vscode", "originator": meta["originator"],
-					"parentThreadId": meta["parent"], "turns": []any{}}})
 			case m.Method == "thread/turns/list":
 				// One turn a page, the last first, each its first message alone
 				// unless asked for whole.
@@ -947,26 +937,6 @@ func fakeCodex() int {
 				}
 				userMessage(active, str("clientUserMessageId"), words)
 				thread.steered <- words
-			case m.Method == "thread/delete":
-				id := str("threadId")
-				switch {
-				case os.Getenv("FAKE_DELETE_DIES") != "":
-					return 3
-				case os.Getenv("FAKE_DELETE_FAIL") != "":
-					fail(-32603, "failed to delete thread: thread-store internal error: database is locked")
-					continue
-				case os.Getenv("FAKE_DELETE_REFUSE") != "":
-					fail(-32600, "thread "+id+" already has an active writer")
-					continue
-				}
-				path := rolloutOf(id)
-				if path == "" {
-					fail(-32600, "no rollout found for thread id "+id)
-					continue
-				}
-				_ = os.Remove(path)
-				ok(map[string]any{})
-				notify("thread/deleted", map[string]any{"threadId": id})
 			default:
 				fail(-32601, "fake-codex does not answer "+m.Method)
 			}
