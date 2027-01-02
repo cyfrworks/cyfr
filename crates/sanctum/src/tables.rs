@@ -32,11 +32,11 @@ use crate::entropy;
 use crate::events::authority_reduced;
 use crate::ops::system::Verdict;
 use crate::rows::{
-    AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
+    AnswerRow, Asking, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
     CardState, Carried, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door,
-    DoorRow, EntryRow, EntryState, Kept, LinkPeerRow, NamedRow, Paused, PendingCode, PendingGrant,
-    PersonRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow,
-    StandingRow, StandingState, ThreadKind, ThreadState, Through,
+    DoorRow, EntryRow, EntryState, Grantee, Kept, LinkPeerRow, NamedRow, Paused, PendingCode,
+    PendingGrant, PersonRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse,
+    SharedThreadRow, StandingRow, StandingState, ThreadKind, ThreadState, Through,
 };
 use crate::witness::takes::{Takes, shuts};
 
@@ -225,15 +225,15 @@ arca::statements! { SanctumTables;
     ADD_SHARE_USE = insert sanctum_share_uses (share_id, person_id, day, athanor_id, uses);
     SET_SHARE_USE = update sanctum_share_uses set "uses = :uses" where "share_id = :share_id AND person_id = :person_id AND day = :day";
 
-    CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE card_id = :card_id";
-    CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
-    CARDS_LATE = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE state = 'open' AND deadline <= :now ORDER BY deadline LIMIT :most";
+    CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE card_id = :card_id";
+    CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
+    CARDS_LATE = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE state = 'open' AND deadline <= :now ORDER BY deadline LIMIT :most";
     FIRST_END = query "SELECT deadline FROM sanctum_cards WHERE state = 'open' AND deadline IS NOT NULL ORDER BY deadline LIMIT 1";
-    CARDS_WAITING_FOR = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE entry = :entry AND state IN ('open', 'left') ORDER BY seq";
-    CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
+    CARDS_WAITING_FOR = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE entry = :entry AND state IN ('open', 'left') ORDER BY seq";
+    CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
     // By the first change to each, which is that it was made (`raise`).
-    CARDS_ABOUT = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND digest = :digest ORDER BY (SELECT min(e.seq) FROM sanctum_card_events e WHERE e.card_id = sanctum_cards.card_id) DESC";
-    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
+    CARDS_ABOUT = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND digest = :digest ORDER BY (SELECT min(e.seq) FROM sanctum_card_events e WHERE e.card_id = sanctum_cards.card_id) DESC";
+    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
     CARD_EVENTS_AFTER = query "SELECT e.seq, e.athanor_id, e.card_id, e.revision, e.state, e.verdict, e.deadline FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.athanor_id = :athanor_id AND e.seq > :seq AND (c.asked_of IS NULL OR c.asked_of = :through) AND (c.kept_from IS NULL OR c.kept_from IS NOT :through) ORDER BY e.seq LIMIT 500";
     LAST_CARD_SEQ = query "SELECT coalesce(max(last), 0) AS seq FROM sanctum_card_places";
     LAST_CARD_TOLD = query "SELECT coalesce(max(e.seq), :last) AS seq FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.seq > :last AND c.asked_of = :through";
@@ -241,8 +241,8 @@ arca::statements! { SanctumTables;
     ADD_CARD_SEQ = insert sanctum_card_places (id, last);
     SET_CARD_SEQ = update sanctum_card_places set "last = :last" where "id = 1";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
-    ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on);
-    SET_CARD = update sanctum_cards set "tool = :tool, entry = :entry, shown = :shown, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq, put_away = :put_away, answered_on = :answered_on" where "card_id = :card_id";
+    ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, code, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, kept_from, put_away, answered_on);
+    SET_CARD = update sanctum_cards set "code = :code, entry = :entry, shown = :shown, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq, put_away = :put_away, answered_on = :answered_on" where "card_id = :card_id";
 
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE answer_id = :answer_id";
@@ -250,7 +250,7 @@ arca::statements! { SanctumTables;
     ANSWERS_ALOUD = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND kind = 'aloud' AND thread = :thread ORDER BY line";
     ANSWERS_OF_KIND = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND kind = :kind";
     ANSWERS_SIGNED_WITH = query "SELECT answer_id, athanor_id, caller, line, kind, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE entry = :entry AND definition IS NOT NULL ORDER BY named, line";
-    DROP_ANSWERS_TO = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller";
+    DROP_ANSWERS_TO = delete sanctum_answers where "athanor_id = :athanor_id AND instr(caller, :tool) > 0";
     DROP_ANSWER = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller AND line = :line";
     DROP_ANSWERS_OF = delete sanctum_answers where "athanor_id = :athanor_id AND definition = :definition";
     DROP_ANSWERS_SIGNED = delete sanctum_answers where "athanor_id = :athanor_id AND definition IS NOT NULL";
@@ -989,8 +989,7 @@ impl Record for CardRow {
             asker: read.text("asker")?.to_owned(),
             number: read.maybe_number("number")?,
             digest: read.parsed("digest", Digest::parse)?,
-            manifest: read.maybe_parsed("manifest", Digest::parse)?,
-            tool: read.maybe_parsed("tool", Digest::parse)?,
+            code: read.parsed("code", asking_of)?,
             line: read.maybe_text("line")?.map(str::to_owned),
             entry: read.maybe_parsed("entry", EntryId::parse)?,
             stood: read.maybe_parsed("stood", Digest::parse)?,
@@ -1013,6 +1012,36 @@ impl Record for CardRow {
     }
 }
 
+/// What asked a card, as its row keeps it: each version by its manifest and the tool
+/// it is, if it is one.
+fn asking(code: &[Asking]) -> String {
+    let of = |it: &Asking| {
+        let tool = it.tool.map(|tool| tool.to_string());
+        format!("{}/{}", it.manifest, tool.unwrap_or_default())
+    };
+    code.iter().map(of).collect::<Vec<_>>().join(" ")
+}
+
+fn asking_of(text: &str) -> Result<Vec<Asking>, ()> {
+    let of = |it: &str| {
+        let (manifest, tool) = it.split_once('/')?;
+        let tool = (!tool.is_empty()).then(|| Digest::parse(tool));
+        Some(Asking {
+            manifest: Digest::parse(manifest).ok()?,
+            tool: tool.transpose().ok()?,
+        })
+    };
+    text.split_whitespace()
+        .map(of)
+        .collect::<Option<_>>()
+        .ok_or(())
+}
+
+/// Whom an answer is to, or any caller.
+fn called_by(caller: Option<&Grantee>) -> Bound {
+    caller.map_or_else(|| text(ANY_CALLER), text)
+}
+
 /// What is kept as JSON in a column of its own.
 fn kept_as(value: &impl serde::Serialize) -> String {
     serde_json::to_string(value).unwrap_or_default()
@@ -1031,8 +1060,7 @@ fn card(row: &CardRow) -> Binds {
         ("asker", text(&row.asker)),
         ("number", maybe(row.number, number)),
         ("digest", text(row.digest)),
-        ("manifest", maybe(row.manifest, text)),
-        ("tool", maybe(row.tool, text)),
+        ("code", text(asking(&row.code))),
         ("line", maybe(row.line.as_ref(), text)),
         ("entry", maybe(row.entry, text)),
         ("stood", maybe(row.stood, text)),
@@ -1080,7 +1108,7 @@ impl Record for AnswerRow {
         };
         let caller = match read.text("caller")? {
             ANY_CALLER => None,
-            caller => Some(Digest::parse(caller).map_err(|_| corrupt(read.table))?),
+            caller => Some(Grantee::parse(caller).ok_or_else(|| corrupt(read.table))?),
         };
         Ok(Self {
             id: read.text("answer_id")?.to_owned(),
@@ -1190,7 +1218,7 @@ fn decision(row: &DecisionRow) -> Binds {
 fn answer_key(row: &AnswerRow) -> Vec<(&'static str, Bound)> {
     vec![
         ("athanor_id", text(row.athanor)),
-        ("caller", row.caller.map_or_else(|| text(ANY_CALLER), text)),
+        ("caller", called_by(row.caller.as_ref())),
         ("line", text(&row.line)),
     ]
 }
@@ -2151,12 +2179,12 @@ impl Rows<'_, '_> {
     pub(crate) fn answer(
         &self,
         athanor: AthanorId,
-        caller: Option<&Digest>,
+        caller: Option<&Grantee>,
         line: &str,
     ) -> Kept<Option<AnswerRow>> {
         let binds = Binds(vec![
             ("athanor_id", text(athanor)),
-            ("caller", caller.map_or_else(|| text(ANY_CALLER), text)),
+            ("caller", called_by(caller)),
             ("line", text(line)),
         ]);
         self.one(ANSWER, binds)
@@ -2166,7 +2194,7 @@ impl Rows<'_, '_> {
     pub(crate) fn answers_aloud(
         &self,
         athanor: AthanorId,
-        caller: &Digest,
+        caller: &Grantee,
         thread: SharedThreadId,
     ) -> Kept<Vec<AnswerRow>> {
         let binds = Binds(vec![
@@ -2778,7 +2806,7 @@ impl RowsMut<'_, '_> {
         self.replaces(self.card(row.id)?, row)?;
         let names = [
             "card_id",
-            "tool",
+            "code",
             "entry",
             "shown",
             "revision",
@@ -2849,12 +2877,9 @@ impl RowsMut<'_, '_> {
         self.run(ADD_ANSWER, Binds(binds))
     }
 
-    /// Drops every standing answer to what `caller` asks.
-    pub(crate) fn drop_answers_to(&self, athanor: AthanorId, caller: &Digest) -> Kept<()> {
-        let binds = Binds(vec![
-            ("athanor_id", text(athanor)),
-            ("caller", text(caller)),
-        ]);
+    /// Drops every standing answer to `tool`, and to each caller that it is one of.
+    pub(crate) fn drop_answers_to(&self, athanor: AthanorId, tool: &Digest) -> Kept<()> {
+        let binds = Binds(vec![("athanor_id", text(athanor)), ("tool", text(tool))]);
         self.takes(DROP_ANSWERS_TO, binds)
     }
 

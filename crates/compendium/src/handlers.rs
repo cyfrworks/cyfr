@@ -38,7 +38,7 @@ use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND, UNUSABLE};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
 use crate::started::{self, DELIVERY_ARGUMENT, Start, takes_delivery};
-use crate::version::Origin;
+use crate::version::{Maker, Origin};
 use crate::{Compendium, Core};
 
 const NO_FUNCTIONS: Refusal = Refusal::new(
@@ -293,6 +293,9 @@ fn described(
             .map(|it| entry::Stored {
                 digest: it.manifest.to_string(),
                 origin: it.origin.into(),
+                // One from a registry is its maker's own, and says so itself.
+                others: (it.pulled.is_none() && !it.others.is_empty())
+                    .then(|| it.others.iter().map(Maker::to_string).collect()),
                 pulled: it.pulled.map(from_a_registry),
                 stored_at: it.stored_at,
                 version: it.version,

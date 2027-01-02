@@ -19,7 +19,7 @@ use prima::op::TurnCard;
 use prima::{CardId, Class, EntryRef, OpName, Operation, Reason, Refusal, ScopeId};
 
 use crate::Admitted;
-use crate::cards::{Cards, Checked, Code, Fact, Line, LineKind, Registry, StorageAction};
+use crate::cards::{Cards, Chain, Checked, Fact, Line, LineKind, Registry, StorageAction};
 use crate::gate::Execution;
 use crate::writes::Writes;
 
@@ -35,8 +35,8 @@ const TOO_OFTEN: Refusal = Refusal::new(
 
 /// What names the Aqua of the person whose athanor is `own`: each has the one,
 /// and what is allowed to it is known by this.
-pub fn aqua(own: ScopeId) -> Code {
-    Code::whole(Digest::of(own.to_string().as_bytes()))
+pub fn aqua(own: ScopeId) -> Chain {
+    Chain::whole(Digest::of(own.to_string().as_bytes()))
 }
 
 /// The number `question` is asked under: the same question is asked under
@@ -209,8 +209,7 @@ impl Cards {
             by,
             fence,
             number: number(digest, |it| self.is_used_up(tx, by, fence, it))?,
-            code: aqua(own),
-            entry: None,
+            chain: aqua(own),
             digest,
             kind,
             facts,

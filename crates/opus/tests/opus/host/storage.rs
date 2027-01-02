@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use arca::testkit::{by_hand, read_by_hand};
 use arca::{Quota, StorageCeiling};
+use compendium::Acted;
+use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use opus::Origin;
 use opus::ops::{FileDelete, FileHandlers, FileWrite};
 use opus::testkit::starts;
@@ -26,7 +28,7 @@ use tokio::sync::oneshot;
 use super::children::guest;
 use super::questions::left;
 use super::*;
-use crate::support::{Folder, raised};
+use crate::support::{Folder, raised, shipped};
 
 const KEEPER: &str = "r:local.keeper";
 
@@ -772,6 +774,184 @@ async fn a_delete_is_asked_about_each_time_whatever_stands() {
     assert_eq!(done.ok(), json_of(deleted));
     home.closes().await;
     assert_eq!(stand(), [written]);
+}
+
+/// A home whose reagents start one another: `outer` starts `middle`, which starts
+/// what reads and writes, and either starts that by itself.
+async fn live_family(folder: &Path) -> (Home, Worker, Caller) {
+    let (home, worker, browser) = live_keeper(folder).await;
+    for (name, starts) in [
+        ("middle", vec![KEPT]),
+        ("outer", vec!["r:local.middle:1.0.0", KEPT]),
+    ] {
+        let storage = json!({ "paths": ["data/notes/"], "actions": ["read", "write"] });
+        let held = json!({
+            "caps": { "storage": storage },
+            "dependencies": { "static": starts },
+        });
+        home.holds_reagent(name, held).await;
+    }
+    (home, worker, browser)
+}
+
+/// A run of the first of `named`, each of which starts the next: the runner of the
+/// last, and its run. The others have to be held, or they end.
+async fn through(
+    home: &Home,
+    worker: &mut Worker,
+    browser: &Caller,
+    named: &[&str],
+) -> (Vec<Runner>, RunId, Runner) {
+    let began = home.start_as(browser, None, named[0], "api#go", json!({}));
+    let mut run = began.await.unwrap();
+    let mut asks = attaches(home, worker).await;
+    let mut above = Vec::new();
+    for named in &named[1..] {
+        let (id, _, next) = super::children::child(&mut asks, "ck_1", named).await;
+        above.push(std::mem::replace(&mut asks, next));
+        run = id;
+    }
+    (above, run, asks)
+}
+
+const KEPT: &str = "r:local.keeper:1.0.0";
+const MIDDLE: &str = "r:local.middle:1.0.0";
+const OUTER: &str = "r:local.outer:1.0.0";
+
+/// What its person always allows a reagent holds for no other that starts it: each is
+/// asked about with all that it was started by, its card names them, and what is always
+/// allowed then is allowed to just these.
+#[tokio::test]
+async fn a_reagent_that_starts_another_may_not_what_that_one_may() {
+    let folder = Folder::new();
+    let path = "data/notes/a.md";
+    let (home, mut worker, browser) = live_family(&folder).await;
+    let (run, mut itself) = begins(&home, &mut worker, &browser).await;
+    let write = brings(1, "write", path, b"one");
+    for act in [&write, &act(2, "read", path)] {
+        let card = asks(&home, run, &mut itself, act).await;
+        allows(&home, &browser, card, "allow_always").await;
+        itself.call(Callback::Storage, act).await.ok();
+    }
+
+    let read = act(1, "read", path);
+    for chain in [&[MIDDLE, KEPT][..], &[OUTER, KEPT], &[OUTER, MIDDLE, KEPT]] {
+        let (_held, run, mut last) = through(&home, &mut worker, &browser, chain).await;
+        let card = asks(&home, run, &mut last, &read).await;
+        let facts = raised(&home.sanctum, &browser, card).await.facts;
+        let said = |label: &str| facts.iter().find(|it| it.label == label);
+        assert_eq!(said("Asked by").unwrap().value, chain[0]);
+        assert_eq!(said("Through").unwrap().value, chain[1..].join(", "));
+        // Waiting, it has been told nothing, and goes on by the answer.
+        allows(&home, &browser, card, "allow_always").await;
+        last.call(Callback::Storage, &read).await.ok();
+
+        let (_held, _, mut again) = through(&home, &mut worker, &browser, chain).await;
+        again.call(Callback::Storage, &read).await.ok();
+    }
+    // None of it is for what they would do themselves, and by itself it is as it was.
+    let (_held, run, mut outer) = through(&home, &mut worker, &browser, &[OUTER]).await;
+    asks(&home, run, &mut outer, &read).await;
+    let (_, mut itself) = begins(&home, &mut worker, &browser).await;
+    itself.call(Callback::Storage, &read).await.ok();
+}
+
+/// A version that nobody chose is allowed nothing for good, whatever it starts, though
+/// that was chosen, and though the one before it may always do the same through it. A
+/// run goes by what is so as it asks: once the version is chosen, and once what it was
+/// started by is switched off while it goes on.
+#[tokio::test]
+async fn what_an_unchosen_reagent_starts_is_allowed_nothing_for_good() {
+    const NEXT: &str = "r:local.middle:2.0.0";
+    let folder = Folder::new();
+    let path = "data/notes/a.md";
+    let (home, mut worker, browser) = live_family(&folder).await;
+    puts(&home, &browser, path, "one").await;
+    let starts = json!({ "dependencies": { "static": [KEPT] } });
+    home.holds_version("middle", "2.0.0", starts).await;
+    let (_held, run, mut last) = through(&home, &mut worker, &browser, &[MIDDLE, KEPT]).await;
+    let card = asks(&home, run, &mut last, &act(1, "read", path)).await;
+    allows(&home, &browser, card, "allow_always").await;
+    for read in [act(1, "read", path), act(2, "read", path)] {
+        last.call(Callback::Storage, &read).await.ok();
+    }
+
+    let (_next, run, mut next) = through(&home, &mut worker, &browser, &[NEXT, KEPT]).await;
+    let card = asks(&home, run, &mut next, &act(1, "read", path)).await;
+    let refused = says(&home, &browser, card, "allow_always").await;
+    assert_eq!(refused, Err("version_not_chosen".to_owned()));
+    allows(&home, &browser, card, "allow_once").await;
+    next.call(Callback::Storage, &act(1, "read", path))
+        .await
+        .ok();
+
+    // As it is chosen it is the tool that was always allowed this.
+    let (gate, entries) = (home.sanctum.gate(), home.compendium.entries());
+    let call = RawCall::new(to_raw_value(&json!({ "entry": NEXT })).unwrap().into());
+    let call = gate.admit::<EntryActivate>(&browser, call).await.unwrap();
+    assert!(matches!(entries.activate(call).await, Ok(Acted::Done(_))));
+    next.call(Callback::Storage, &act(2, "read", path))
+        .await
+        .ok();
+
+    // And once it is switched off, what it started asks again.
+    let call = json!({ "entry": "r:local.middle" });
+    let call = RawCall::new(to_raw_value(&call).unwrap().into());
+    let call = gate.admit::<EntryDeactivate>(&browser, call).await.unwrap();
+    assert!(matches!(entries.deactivate(call).await, Ok(Acted::Done(_))));
+    asks(&home, run, &mut next, &act(3, "read", path)).await;
+}
+
+/// What started a run was removed while that goes on, and another maker's version has
+/// its name since, and its very manifest. What is always allowed for that one is not for
+/// the run of before: it asks for nothing any more.
+#[tokio::test]
+async fn what_was_started_by_code_that_is_gone_goes_by_no_yes_to_what_has_its_name() {
+    let folder = Folder::new();
+    let path = "data/notes/a.md";
+    let (home, mut worker, browser) = live_family(&folder).await;
+    puts(&home, &browser, path, "one").await;
+    let chain = [MIDDLE, KEPT];
+    let (_held, _, mut old) = through(&home, &mut worker, &browser, &chain).await;
+    let (gate, entries) = (home.sanctum.gate(), home.compendium.entries());
+    let call = json!({ "entry": "r:local.middle" });
+    let call = RawCall::new(to_raw_value(&call).unwrap().into());
+    let call = gate.admit::<EntryRemove>(&browser, call).await.unwrap();
+    assert!(matches!(entries.remove(call).await, Ok(Acted::Done(_))));
+    let storage = json!({ "paths": ["data/notes/"], "actions": ["read", "write"] });
+    let declares = json!({
+        "caps": { "storage": storage },
+        "dependencies": { "static": [KEPT] },
+    });
+    // Its bytes have a section more.
+    let bytes = b"\0asm\x0d\0\x01\0\0\x02\x01x";
+    let made = shipped("middle", "1.0.0", declares, bytes);
+    let from = compendium::Provenance::Pulled {
+        registry: "https://registry.example".to_owned(),
+        repository: "local/r/middle".to_owned(),
+        digest: Digest::of(b"an image"),
+        signature: None,
+        signer: None,
+    };
+    let kept = compendium::testkit::keeps(&home.compendium, home.athanor, made, from);
+    kept.await.unwrap();
+    let call = RawCall::new(to_raw_value(&json!({ "entry": MIDDLE })).unwrap().into());
+    let call = gate.admit::<EntryActivate>(&browser, call).await.unwrap();
+    assert!(matches!(entries.activate(call).await, Ok(Acted::Done(_))));
+
+    let (_new, run, mut new) = through(&home, &mut worker, &browser, &chain).await;
+    let read = act(1, "read", path);
+    let refused = old.call(Callback::Storage, &read).await.refused().0;
+    assert_eq!(refused, "unavailable", "nobody is asked either");
+    let card = asks(&home, run, &mut new, &read).await;
+    allows(&home, &browser, card, "allow_always").await;
+    new.call(Callback::Storage, &read).await.ok();
+    let refused = old
+        .call(Callback::Storage, &act(2, "read", path))
+        .await
+        .refused()
+        .0;
+    assert_eq!(refused, "unavailable");
 }
 
 /// A yes to a delete is to the file there was. One that was written over, or
